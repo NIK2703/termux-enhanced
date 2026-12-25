@@ -919,18 +919,6 @@
     <string name="termux_osc133_filter_save">Lưu</string>
 
     <!-- Bộ nhớ đệm cuộn và các tiền tố loại trừ nó. -->
-    <string name="termux_scroll_cache_enabled_title">Bộ nhớ đệm cho cuộn đầu ra</string>
-    <string name="termux_scroll_cache_prefix_filters_title">Loại trừ bộ nhớ đệm cuộn cho các thẻ có tiền tố</string>
-    <string name="termux_scroll_cache_summary">Bộ nhớ đệm cuộn cải thiện hiệu suất khi cuộn terminal bằng cử chỉ dọc, nhưng khi các cập nhật của terminal không gắn với dịch chuyển dòng theo chiều dọc thì nó gây thêm tải không cần thiết.</string>
-    <string name="termux_scroll_cache_filters_dialog_title">Tiền tố của các thẻ bị loại trừ khỏi bộ nhớ đệm cuộn</string>
-    <string name="termux_scroll_cache_filters_close">Đóng</string>
-    <string name="termux_scroll_cache_filters_empty">Không có bộ lọc</string>
-    <string name="termux_scroll_cache_filter_dialog_title">Bộ lọc</string>
-    <string name="termux_scroll_cache_filter_prefix">Tiền tố</string>
-    <string name="termux_scroll_cache_filter_prefix_required">Nhập tiền tố</string>
-    <string name="termux_scroll_cache_filter_duplicate">Bộ lọc này đã tồn tại</string>
-    <string name="termux_scroll_cache_filter_add">Thêm</string>
-    <string name="termux_scroll_cache_filter_save">Lưu</string>
     <string name="command_notification_success">Thành công</string>
     <string name="command_notification_error">Lỗi</string>
 </resources>

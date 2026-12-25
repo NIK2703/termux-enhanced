@@ -103,6 +103,18 @@ public final class TermuxBackupUtils {
      *                  classify warnings from stderr must not treat a truncated buffer as
      *                  proof that every diagnostic was benign.
      */
+    /** Per-process stderr capture and pump error state shared by backup and restore. */
+    private static final class TarPump {
+        final StringBuilder stderr = new StringBuilder();
+        final AtomicBoolean stderrTruncated = new AtomicBoolean(false);
+        final AtomicReference<IOException> pumpError = new AtomicReference<>();
+        final Thread errPump;
+
+        TarPump(@NonNull Process process) {
+            errPump = startStderrPump(process, stderr, stderrTruncated);
+        }
+    }
+
     private static Thread startStderrPump(Process process, StringBuilder stderr,
                                           @Nullable AtomicBoolean truncated) {
         Thread errPump = new Thread(() -> {
@@ -466,11 +478,8 @@ public final class TermuxBackupUtils {
             return f.length();
         }
         long total = 0;
-        File[] children = f.listFiles();
-        if (children != null) {
-            for (File c : children) {
+        for (File c : FileUtils.listFilesOrEmpty(f)) {
             total += sizeOf(c);
-        }
         }
         return total;
     }
@@ -483,11 +492,7 @@ public final class TermuxBackupUtils {
         if (!dir.isDirectory()) {
             return;
         }
-        File[] children = dir.listFiles();
-        if (children == null) {
-            return;
-        }
-        for (File child : children) {
+        for (File child : FileUtils.listFilesOrEmpty(dir)) {
             Error err = FileUtils.deleteFile(label, child.getAbsolutePath(), true, false,
                 FileTypes.FILE_TYPE_ANY_FLAGS);
             if (err != null) {
@@ -542,36 +547,30 @@ public final class TermuxBackupUtils {
                 return;
             }
 
-            final StringBuilder stderr = new StringBuilder();
-            final AtomicBoolean stderrTruncated = new AtomicBoolean(false);
-            final Thread errPump = startStderrPump(process, stderr, stderrTruncated);
-
-            final AtomicReference<IOException> pumpError = new AtomicReference<>();
+            final TarPump pump = new TarPump(process);
             // totalBytes for restore is unknown here — the caller (fragment) gets
             // the archive size from SAF and passes it via the ProgressCallback if it wants.
             final Thread dataPump = new Thread(() -> pumpArchiveToProcess(in, process, progress,
-                cancelled, pumpError));
+                cancelled, pump.pumpError));
             dataPump.start();
 
             // If cancellation was requested, kill tar now and report a clean "cancelled".
             if (cancelled != null && cancelled.get()) {
                 process.destroy();
-                rollbackRestore(filesDir);
-                listener.onResult(Result.failure(CANCELLED_ERROR));
+                rollbackAndReport(filesDir, listener, CANCELLED_ERROR);
                 return;
             }
 
-            final int exitCode = waitForTarProcess(process, errPump, dataPump);
+            final int exitCode = waitForTarProcess(process, pump.errPump, dataPump);
 
             // Diagnostic: state AFTER extraction.
             logDirState("AFTER extract (exit=" + exitCode + ")", filesDir);
             logDirState("AFTER extract (tar binary)", tarBinary);
 
-            handleRestoreOutcome(context, listener, filesDir, tarBinary, exitCode, stderr,
-                stderrTruncated, pumpError, cancelled);
+            handleRestoreOutcome(context, listener, filesDir, tarBinary, exitCode, pump.stderr,
+                pump.stderrTruncated, pump.pumpError, cancelled);
         } catch (Exception e) {
-            rollbackRestore(filesDir);
-            listener.onResult(Result.failure(new Error(e.getMessage(), e)));
+            rollbackAndReport(filesDir, listener, new Error(e.getMessage(), e));
         }
     }
 
@@ -610,24 +609,21 @@ public final class TermuxBackupUtils {
                                              @Nullable AtomicBoolean cancelled) {
         IOException pErr = pumpError.get();
         if (pErr != null) {
-            rollbackRestore(filesDir);
-            listener.onResult(Result.failure(
-                new Error(context.getString(com.termux.R.string.error_restore_io, pErr.getMessage()), pErr)));
+            rollbackAndReport(filesDir, listener,
+                new Error(context.getString(com.termux.R.string.error_restore_io, pErr.getMessage()), pErr));
             return;
         }
         if (cancelled != null && cancelled.get()) {
             // Cancelled mid-pump (process.destroy() above): report a clean cancel and roll
             // back the partially-extracted files, exactly like the pre-pump cancel branch.
-            rollbackRestore(filesDir);
-            listener.onResult(Result.failure(CANCELLED_ERROR));
+            rollbackAndReport(filesDir, listener, CANCELLED_ERROR);
             return;
         }
         if (finishTarOutcome(context, listener, tarBinary, exitCode, stderr,
                 stderrTruncated, false)) {
             return;
         }
-        rollbackRestore(filesDir);
-        listener.onResult(Result.failure(buildTarFailureError(context, stderr, exitCode)));
+        rollbackAndReport(filesDir, listener, buildTarFailureError(context, stderr, exitCode));
     }
 
     private static boolean finishTarOutcome(Context context, ResultListener listener,
@@ -655,6 +651,12 @@ public final class TermuxBackupUtils {
             msg = context.getString(com.termux.R.string.error_tar_exit_code, exitCode);
         }
         return new Error(msg);
+    }
+
+    private static void rollbackAndReport(final String filesDir, ResultListener listener,
+                                          final Error error) {
+        rollbackRestore(filesDir);
+        listener.onResult(Result.failure(error));
     }
 
     private static void rollbackRestore(final String filesDir) {
@@ -726,35 +728,40 @@ public final class TermuxBackupUtils {
             pb.directory(resolveTarWorkingDir(context, tarBinary, workingDir));
             final Process process = pb.start();
 
-            final StringBuilder stderr = new StringBuilder();
-            final AtomicBoolean stderrTruncated = new AtomicBoolean(false);
-            final Thread errPump = startStderrPump(process, stderr, stderrTruncated);
-
-            final AtomicReference<IOException> pumpError = new AtomicReference<>();
+            final TarPump pump = new TarPump(process);
             final Thread dataPump;
             if (out != null) {
                 dataPump = new Thread(() -> pumpTarOutput(out, process, progress, totalBytes,
-                    cancelled, pumpError));
+                    cancelled, pump.pumpError));
             } else {
                 dataPump = new Thread(() -> pumpInputToTar(in, process, progress, totalBytes,
-                    pumpError));
+                    pump.pumpError));
             }
             dataPump.start();
 
             // If cancellation arrived before tar finished, kill it and report cleanly.
-            if (cancelled != null && cancelled.get()) {
-                process.destroy();
-                listener.onResult(Result.failure(CANCELLED_ERROR));
+            if (abortIfCancelled(cancelled, process, listener)) {
                 return;
             }
 
-            final int exitCode = waitForTarProcess(process, errPump, dataPump);
+            final int exitCode = waitForTarProcess(process, pump.errPump, dataPump);
 
-            handleBackupOutcome(context, listener, tarBinary, exitCode, stderr,
-                stderrTruncated, pumpError, cancelled, process);
+            handleBackupOutcome(context, listener, tarBinary, exitCode, pump.stderr,
+                pump.stderrTruncated, pump.pumpError, cancelled, process);
         } catch (Exception e) {
             listener.onResult(Result.failure(new Error(e.getMessage(), e)));
         }
+    }
+
+    private static boolean abortIfCancelled(@Nullable AtomicBoolean cancelled,
+                                            @NonNull Process process,
+                                            @NonNull ResultListener listener) {
+        if (cancelled != null && cancelled.get()) {
+            process.destroy();
+            listener.onResult(Result.failure(CANCELLED_ERROR));
+            return true;
+        }
+        return false;
     }
 
     private static File resolveTarWorkingDir(Context context, String tarBinary,
@@ -847,9 +854,7 @@ public final class TermuxBackupUtils {
                 new Error(context.getString(com.termux.R.string.error_backup_io, pErr.getMessage()), pErr)));
             return;
         }
-        if (cancelled != null && cancelled.get()) {
-            process.destroy();
-            listener.onResult(Result.failure(CANCELLED_ERROR));
+        if (abortIfCancelled(cancelled, process, listener)) {
             return;
         }
         if (finishTarOutcome(context, listener, tarBinary, exitCode, stderr,

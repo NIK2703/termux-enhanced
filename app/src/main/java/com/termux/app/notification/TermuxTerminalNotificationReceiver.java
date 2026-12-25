@@ -1,10 +1,12 @@
 package com.termux.app.notification;
 
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
+import androidx.annotation.NonNull;
+
 import com.termux.shared.logger.Logger;
+import com.termux.shared.receiver.SafeBroadcastReceiver;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.terminal.TerminalNotification;
 import com.termux.terminal.TerminalSession;
@@ -14,15 +16,12 @@ import com.termux.terminal.TerminalSession;
  * {@code report} action of kitty OSC 99. Not exported and has no intent-filter: it is only ever
  * built with an explicit intent, the same shape as {@code TermuxBubbleReceiver}.
  */
-public class TermuxTerminalNotificationReceiver extends BroadcastReceiver {
+public class TermuxTerminalNotificationReceiver extends SafeBroadcastReceiver {
 
     private static final String LOG_TAG = "TermuxTerminalNotificationReceiver";
 
     @Override
-    public void onReceive(Context context, Intent intent) {
-        if (intent == null) {
-            return;
-        }
+    protected void onReceiveNonNull(Context context, @NonNull Intent intent) {
         if (!TermuxConstants.ACTION_TERMINAL_NOTIFICATION_ACTIVATED.equals(intent.getAction())) {
             return;
         }

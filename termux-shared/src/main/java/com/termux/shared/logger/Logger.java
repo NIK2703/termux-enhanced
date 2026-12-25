@@ -9,9 +9,6 @@ import com.termux.shared.R;
 import com.termux.shared.data.DataUtils;
 import com.termux.shared.interact.ToastUtils;
 
-import java.io.IOException;
-import java.io.PrintWriter;
-import java.io.StringWriter;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -58,18 +55,8 @@ public class Logger {
 
     /** Whether a message with the given {@link Log} priority would actually reach logcat. */
     public static boolean isLoggable(int logPriority) {
-        switch (logPriority) {
-            case Log.ERROR:
-            case Log.WARN:
-            case Log.INFO:
-                return currentLogLevel >= LOG_LEVEL_NORMAL;
-            case Log.DEBUG:
-                return currentLogLevel >= LOG_LEVEL_DEBUG;
-            case Log.VERBOSE:
-                return currentLogLevel >= LOG_LEVEL_VERBOSE;
-            default:
-                return currentLogLevel >= LOG_LEVEL_NORMAL;
-        }
+        final int required = requiredLevelFor(logPriority);
+        return currentLogLevel >= (required == Integer.MAX_VALUE ? LOG_LEVEL_NORMAL : required);
     }
 
     public static void logMessage(int logPriority, String tag, String message) {
@@ -249,43 +236,11 @@ public class Logger {
     }
 
     public static String getMessageAndStackTraceString(String message, Throwable throwable) {
-        if (message == null && throwable == null)
-        {
-            return null;
-        }
-        else if (message != null && throwable != null)
-        {
-            return message + ":\n" + getStackTraceString(throwable);
-        }
-        else if (throwable == null)
-        {
-            return message;
-        }
-        else
-        {
-            return getStackTraceString(throwable);
-        }
+        return com.termux.terminal.Logger.getMessageAndStackTraceString(message, throwable);
     }
 
     public static String getStackTraceString(Throwable throwable) {
-        if (throwable == null) {
-            return null;
-        }
-
-        String stackTraceString = null;
-
-        try {
-            StringWriter errors = new StringWriter();
-            PrintWriter pw = new PrintWriter(errors);
-            throwable.printStackTrace(pw);
-            pw.close();
-            stackTraceString = errors.toString();
-            errors.close();
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
-
-        return stackTraceString;
+        return com.termux.terminal.Logger.getStackTraceString(throwable);
     }
 
     public static String[] getStackTracesStringArray(Throwable throwable) {
@@ -304,71 +259,49 @@ public class Logger {
     }
 
     public static String getStackTracesString(String label, String[] stackTraceStringArray) {
-        if (label == null) {
-            label = "StackTraces:";
-        }
-        StringBuilder stackTracesString = new StringBuilder(label);
-
-        if (stackTraceStringArray == null || stackTraceStringArray.length == 0) {
-            stackTracesString.append(" -");
-        } else {
-            for (int i = 0; i != stackTraceStringArray.length; i++) {
-                if (stackTraceStringArray.length > 1)
-                {
-                    stackTracesString.append("\n\nStacktrace ").append(i + 1);
-                }
-
-                stackTracesString.append("\n```\n").append(stackTraceStringArray[i]).append("\n```\n");
-            }
-        }
-
-        return stackTracesString.toString();
+        return formatStackTraces(label != null ? label : "StackTraces:", stackTraceStringArray,
+            " -", "\n\nStacktrace ", "\n```\n", "\n```\n", "");
     }
 
     public static String getStackTracesMarkdownString(String label, String[] stackTraceStringArray) {
-        if (label == null) {
-            label = "StackTraces";
-        }
-        StringBuilder stackTracesString = new StringBuilder("### " + label);
+        return formatStackTraces("### " + (label != null ? label : "StackTraces"),
+            stackTraceStringArray, "\n\n`-`", "\n\n\n#### Stacktrace ", "\n\n```\n", "\n```",
+            "\n##\n");
+    }
 
+    private static String formatStackTraces(String label, String[] stackTraceStringArray,
+                                            String emptySuffix, String header,
+                                            String blockStart, String blockEnd, String trailing) {
+        final StringBuilder stackTracesString = new StringBuilder(label);
         if (stackTraceStringArray == null || stackTraceStringArray.length == 0) {
-            stackTracesString.append("\n\n`-`");
+            stackTracesString.append(emptySuffix);
         } else {
             for (int i = 0; i != stackTraceStringArray.length; i++) {
-                if (stackTraceStringArray.length > 1)
-                {
-                    stackTracesString.append("\n\n\n#### Stacktrace ").append(i + 1);
+                if (stackTraceStringArray.length > 1) {
+                    stackTracesString.append(header).append(i + 1);
                 }
-
-                stackTracesString.append("\n\n```\n").append(stackTraceStringArray[i]).append("\n```");
+                stackTracesString.append(blockStart).append(stackTraceStringArray[i])
+                    .append(blockEnd);
             }
         }
-
-        stackTracesString.append("\n##\n");
-
+        stackTracesString.append(trailing);
         return stackTracesString.toString();
     }
 
     public static String getSingleLineLogStringEntry(String label, Object object, String def) {
-        if (object != null)
-        {
-            return label + ": `" + object + "`";
-        }
-        else
-        {
-            return  label + ": "  +  def;
-        }
+        return getLogStringEntry(label, object, def, ": `", "`");
     }
 
     public static String getMultiLineLogStringEntry(String label, Object object, String def) {
-        if (object != null)
-        {
-            return label + ":\n```\n" + object + "\n```\n";
+        return getLogStringEntry(label, object, def, ":\n```\n", "\n```\n");
+    }
+
+    private static String getLogStringEntry(String label, Object object, String def,
+                                            String prefix, String suffix) {
+        if (object != null) {
+            return label + prefix + object + suffix;
         }
-        else
-        {
-            return  label + ": "  +  def;
-        }
+        return label + ": " + def;
     }
 
     public static void showToast(final Context context, final String toastText, boolean longDuration) {

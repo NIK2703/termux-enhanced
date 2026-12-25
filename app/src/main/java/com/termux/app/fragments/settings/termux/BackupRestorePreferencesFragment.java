@@ -3,6 +3,7 @@ package com.termux.app.fragments.settings.termux;
 import com.termux.app.TermuxAppConstants;
 
 import android.app.ProgressDialog;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -27,9 +28,8 @@ import com.termux.app.TermuxBackupService;
 import com.termux.app.TermuxSettingsBackupUtils;
 import com.termux.shared.errors.Error;
 
+import java.io.Closeable;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -55,12 +55,7 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
     private boolean mExcludeTmpFromBackup;
 
     @Override
-    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-        Context context = getContext();
-        if (context == null) {
-            return;
-        }
-
+    protected void onCreatePreferencesWithContext(Bundle savedInstanceState, String rootKey, Context context) {
         setPreferencesFromResource(R.xml.termux_backup_restore_preferences, rootKey);
 
         configureBackupPreference();
@@ -83,7 +78,8 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
             }
 
             final boolean[] includeTmp = { false };
-            new MaterialAlertDialogBuilder(activity, R.style.ThemeOverlay_TermuxActivity_Dialog)
+            TermuxActivityUtils.showCancelableDialog(new MaterialAlertDialogBuilder(activity,
+                R.style.ThemeOverlay_TermuxActivity_Dialog)
                 .setTitle(R.string.backup_restore_dialog_title)
                 .setMessage(R.string.backup_restore_warning_backup)
                 .setMultiChoiceItems(
@@ -95,21 +91,23 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
                     // opposite flag.
                     mExcludeTmpFromBackup = !includeTmp[0];
                     startBackupFileChooser();
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                }));
             return true;
         });
     }
 
     private void configureRestorePreference() {
-        final Preference pref = findPreference("restore_container");
+        bindConfirmPreference("restore_container", R.string.backup_restore_warning_restore,
+            this::startRestoreFileChooser);
+    }
+
+    private void bindConfirmPreference(String key, int messageRes, Runnable onConfirm) {
+        final Preference pref = findPreference(key);
         if (pref == null) {
             return;
         }
         pref.setOnPreferenceClickListener(preference ->
-            showConfirmWarningDialog(R.string.backup_restore_warning_restore,
-                this::startRestoreFileChooser));
+            showConfirmWarningDialog(messageRes, onConfirm));
     }
 
     private void startBackupFileChooser() {
@@ -129,23 +127,13 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
     // ---- Settings backup ----
 
     private void configureBackupSettingsPreference() {
-        final Preference pref = findPreference("backup_settings_container");
-        if (pref == null) {
-            return;
-        }
-        pref.setOnPreferenceClickListener(preference ->
-            showConfirmWarningDialog(R.string.settings_backup_warning,
-                this::startBackupSettingsFileChooser));
+        bindConfirmPreference("backup_settings_container", R.string.settings_backup_warning,
+            this::startBackupSettingsFileChooser);
     }
 
     private void configureRestoreSettingsPreference() {
-        final Preference pref = findPreference("restore_settings_container");
-        if (pref == null) {
-            return;
-        }
-        pref.setOnPreferenceClickListener(preference ->
-            showConfirmWarningDialog(R.string.settings_restore_warning,
-                this::startRestoreSettingsFileChooser));
+        bindConfirmPreference("restore_settings_container", R.string.settings_restore_warning,
+            this::startRestoreSettingsFileChooser);
     }
 
     private boolean showConfirmWarningDialog(int messageRes, Runnable onConfirm) {
@@ -318,19 +306,20 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
     @Override
     public void onPause() {
         super.onPause();
-        if (mBackupController != null) {
-            mBackupController.detach();
-        }
-        dismissSettingsDialog();
+        detachBackupControllerAndDismissDialog();
     }
 
     @Override
     public void onDestroy() {
+        detachBackupControllerAndDismissDialog();
+        super.onDestroy();
+    }
+
+    private void detachBackupControllerAndDismissDialog() {
         if (mBackupController != null) {
             mBackupController.detach();
         }
         dismissSettingsDialog();
-        super.onDestroy();
     }
 
     /** Query the size of a SAF content URI (or -1 if unknown). */
@@ -382,16 +371,24 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
             }, threadName).start();
         }
 
+        private interface StreamOpener<T extends Closeable> {
+            @Nullable T open(@NonNull ContentResolver resolver, @NonNull Uri uri) throws IOException;
+        }
+
+        private interface StreamTask<T extends Closeable> {
+            void run(@NonNull T stream, @NonNull TermuxSettingsBackupUtils.ResultListener onResult);
+        }
+
         @Nullable
-        private static Error export(@NonNull Context appContext, @NonNull Uri uri,
-                                    @NonNull String openError) {
+        private static <T extends Closeable> Error runWithStream(
+            @NonNull Context appContext, @NonNull Uri uri, @NonNull String openError,
+            @NonNull StreamOpener<T> opener, @NonNull StreamTask<T> task) {
             final Error[] result = new Error[1];
-            try (OutputStream os = appContext.getContentResolver().openOutputStream(uri)) {
-                if (os == null) {
+            try (T stream = opener.open(appContext.getContentResolver(), uri)) {
+                if (stream == null) {
                     result[0] = new Error(openError);
                 } else {
-                    TermuxSettingsBackupUtils.exportSettings(appContext, os,
-                        error -> result[0] = error, null, new AtomicBoolean(false));
+                    task.run(stream, error -> result[0] = error);
                 }
             } catch (IOException e) {
                 result[0] = new Error(e.getMessage(), e);
@@ -400,20 +397,19 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
         }
 
         @Nullable
+        private static Error export(@NonNull Context appContext, @NonNull Uri uri,
+                                    @NonNull String openError) {
+            return runWithStream(appContext, uri, openError, ContentResolver::openOutputStream,
+                (os, onResult) -> TermuxSettingsBackupUtils.exportSettings(appContext, os,
+                    onResult, null, new AtomicBoolean(false)));
+        }
+
+        @Nullable
         private static Error importSettings(@NonNull Context appContext, @NonNull Uri uri,
                                             @NonNull String openError) {
-            final Error[] result = new Error[1];
-            try (InputStream is = appContext.getContentResolver().openInputStream(uri)) {
-                if (is == null) {
-                    result[0] = new Error(openError);
-                } else {
-                    TermuxSettingsBackupUtils.importSettings(appContext, is,
-                        error -> result[0] = error, null, new AtomicBoolean(false));
-                }
-            } catch (IOException e) {
-                result[0] = new Error(e.getMessage(), e);
-            }
-            return result[0];
+            return runWithStream(appContext, uri, openError, ContentResolver::openInputStream,
+                (is, onResult) -> TermuxSettingsBackupUtils.importSettings(appContext, is,
+                    onResult, null, new AtomicBoolean(false)));
         }
     }
 

@@ -403,11 +403,7 @@ public final class TabPanelOverlayController {
             mTabPanel.removeOnLayoutChangeListener(mTabPanelLayoutListener);
             mTabPanel.animate().cancel();
         }
-        if (mLiftAnimator != null) {
-            final ValueAnimator running = mLiftAnimator;
-            mLiftAnimator = null;
-            running.cancel();
-        }
+        cancelLiftAnimator();
         clearLiftHold();
         applyLift(0);
     }
@@ -545,7 +541,7 @@ public final class TabPanelOverlayController {
      * Move every over-terminal control to {@code -lift} on Y. A single animator owns all of them
      * so the pencil, the action row and a floating input panel can never drift apart mid-fade.
      */
-    private void animateLift(int targetLift, long duration) {
+    private void cancelLiftAnimator() {
         if (mLiftAnimator != null) {
             // Clear the field first: cancel() delivers onAnimationEnd synchronously, and the
             // listener below would otherwise snap the lift to the OLD target before the new
@@ -554,6 +550,10 @@ public final class TabPanelOverlayController {
             mLiftAnimator = null;
             running.cancel();
         }
+    }
+
+    private void animateLift(int targetLift, long duration) {
+        cancelLiftAnimator();
         mLiftAnimatorTarget = targetLift;
         if (duration <= 0 || mCurrentLift == targetLift) {
             mCurrentLift = targetLift;

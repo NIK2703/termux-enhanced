@@ -212,8 +212,7 @@ public final class MessageHistoryController {
         }
         if (!enabled) {
             mStore.useGlobal();
-            mHistoryVersion++;
-            rebuildSpansCache();
+            markHistoryChanged();
         } else {
             boolean changed = false;
             // Leaving global mode: the entries the user just saw are global history.
@@ -230,12 +229,20 @@ public final class MessageHistoryController {
             } else {
                 changed |= beginPerDirectorySelection(".");
             }
-            if (changed) {
-                schedulePersist();
-            }
-            mHistoryVersion++;
-            rebuildSpansCache();
+            finishSelectionChange(changed);
         }
+    }
+
+    private void finishSelectionChange(boolean changed) {
+        if (changed) {
+            schedulePersist();
+        }
+        markHistoryChanged();
+    }
+
+    private void markHistoryChanged() {
+        mHistoryVersion++;
+        rebuildSpansCache();
     }
 
     public boolean isPerDirectoryEnabled() {
@@ -296,6 +303,15 @@ public final class MessageHistoryController {
     @NonNull
     public List<String> getHistoryList() {
         return HistoryStore.textView(mStore.current());
+    }
+
+    /**
+     * Newest at most {@code limit} entries as a live read-only view. The returned
+     * list's size is capped, so iterating it never touches older history records.
+     */
+    @NonNull
+    public List<String> getHistoryList(int limit) {
+        return HistoryStore.textView(mStore.current(), limit);
     }
 
     /** Records backing {@link #getHistoryList()}, for the snapshot builder. */
@@ -385,7 +401,7 @@ public final class MessageHistoryController {
     /** Whether {@code message}, ignoring edge whitespace, is already in the history. */
     public boolean containsMessage(@Nullable String message) {
         String normalized = trimMessage(message);
-        return !normalized.isEmpty() && mStore.currentIndexOf(normalized) >= 0;
+        return !normalized.isEmpty() && mStore.currentContains(normalized);
     }
 
     /** Whether {@code message} is null or consists only of whitespace. */
@@ -462,12 +478,7 @@ public final class MessageHistoryController {
         } else {
             removed = mStore.clearCurrent();
         }
-        mHistoryVersion++;
-        dropSpans(removed);
-        mDismissals.retainIds(mStore.allIds());
-        // A clear is a durability barrier: the caller expects the removed entries to
-        // be gone from disk when this returns.
-        saveNow(true);
+        finishClear(removed);
     }
 
     /**
@@ -477,6 +488,10 @@ public final class MessageHistoryController {
     public void clearAllPerDirectory() {
         List<HistoryEntry> removed = mStore.clearAll();
         mStore.setPerDirInitialized(false);
+        finishClear(removed);
+    }
+
+    private void finishClear(@NonNull List<HistoryEntry> removed) {
         mHistoryVersion++;
         dropSpans(removed);
         mDismissals.retainIds(mStore.allIds());
@@ -507,11 +522,28 @@ public final class MessageHistoryController {
         } else {
             changed = selectDirectory(cwd);
         }
-        if (changed) {
-            schedulePersist();
+        finishSelectionChange(changed);
+    }
+
+    /**
+     * Perform the one-time legacy/global-to-pending migration when per-directory storage is not
+     * initialized yet.
+     *
+     * @param markInitialized true when a real directory is being selected, false for the pending
+     *                        {@code "."} selection that keeps the store waiting for a real cwd.
+     * @return whether the stored document changed.
+     */
+    private boolean initializePerDirectoryStore(boolean markInitialized) {
+        if (mStore.isPerDirInitialized()) {
+            return false;
         }
-        mHistoryVersion++;
-        rebuildSpansCache();
+        HistoryStore.MergeResult legacy = mStore.mergeGlobalIntoPending();
+        mDismissals.remap(legacy.idRemap);
+        if (markInitialized) {
+            mStore.setPerDirInitialized(true);
+            return true;
+        }
+        return legacy.changed;
     }
 
     /**
@@ -519,14 +551,7 @@ public final class MessageHistoryController {
      * pending buffer. Returns whether the stored document changed.
      */
     private boolean selectDirectory(@NonNull String cwd) {
-        boolean changed = false;
-        if (!mStore.isPerDirInitialized()) {
-            HistoryStore.MergeResult legacy = mStore.mergeGlobalIntoPending();
-            mDismissals.remap(legacy.idRemap);
-            changed |= legacy.changed;
-            mStore.setPerDirInitialized(true);
-            changed = true;
-        }
+        boolean changed = initializePerDirectoryStore(true);
         HistoryStore.MergeResult pending = mStore.mergePendingIntoDirectory(cwd);
         mDismissals.remap(pending.idRemap);
         changed |= pending.changed;
@@ -548,12 +573,7 @@ public final class MessageHistoryController {
             return selectDirectory(fallbackCwd);
         }
 
-        boolean changed = false;
-        if (!mStore.isPerDirInitialized()) {
-            HistoryStore.MergeResult legacy = mStore.mergeGlobalIntoPending();
-            mDismissals.remap(legacy.idRemap);
-            changed |= legacy.changed;
-        }
+        boolean changed = initializePerDirectoryStore(false);
         mStore.usePending();
         if (trimCurrent()) {
             changed = true;
@@ -589,17 +609,29 @@ public final class MessageHistoryController {
     }
 
     public void addToMessageHistory(@NonNull String message, @Nullable String cwd) {
+        addToCurrentHistory(message, cwd, false);
+    }
+
+    private void addToCurrentHistory(@NonNull String message, @Nullable String cwd,
+                                     boolean newOnTop) {
         final String normalized = prepareCurrentMessage(message, cwd);
         if (normalized == null) {
             return;
         }
 
         final List<HistoryEntry> absorbed = removeCurrentPrefixes(normalized);
-        boolean changed = mStore.addCurrent(normalized);
-        dropSpans(absorbed);
-        cacheSpans(normalized);
-        boolean trimmed = trimCurrent();
-        finishAdd(changed, trimmed, absorbed);
+        final boolean changed;
+        if (newOnTop) {
+            final boolean added = mStore.addNewOnTopCurrent(normalized);
+            if (!added && absorbed.isEmpty()) {
+                return;
+            }
+            changed = added || !absorbed.isEmpty();
+        } else {
+            changed = mStore.addCurrent(normalized);
+        }
+        final boolean trimmed = trimCurrent();
+        finishAdd(changed, trimmed, absorbed, normalized);
     }
 
     private boolean isCurrentDirectory(@Nullable String cwd) {
@@ -607,7 +639,9 @@ public final class MessageHistoryController {
     }
 
     private void finishAdd(boolean changed, boolean trimmed,
-                           @NonNull List<HistoryEntry> absorbed) {
+                           @NonNull List<HistoryEntry> absorbed, @NonNull String normalized) {
+        dropSpans(absorbed);
+        cacheSpans(normalized);
         if (!changed && !trimmed && absorbed.isEmpty()) {
             return;
         }
@@ -639,10 +673,8 @@ public final class MessageHistoryController {
                 ? mStore.removeDirectoryPrefixes(cwd, normalized)
                 : Collections.<HistoryEntry>emptyList();
         boolean changed = mStore.addToDirectory(cwd, normalized);
-        dropSpans(absorbed);
-        cacheSpans(normalized);
         boolean trimmed = trimDirectory(cwd);
-        finishAdd(changed, trimmed, absorbed);
+        finishAdd(changed, trimmed, absorbed, normalized);
     }
 
     /**
@@ -651,25 +683,7 @@ public final class MessageHistoryController {
      * keeps its exact position.
      */
     public void addNewOnTop(@NonNull String message, @Nullable String cwd) {
-        final String normalized = prepareCurrentMessage(message, cwd);
-        if (normalized == null) {
-            return;
-        }
-
-        final List<HistoryEntry> absorbed = removeCurrentPrefixes(normalized);
-        boolean added = mStore.addNewOnTopCurrent(normalized);
-        if (!added && absorbed.isEmpty()) {
-            return;
-        }
-
-        dropSpans(absorbed);
-        cacheSpans(normalized);
-        boolean trimmed = trimCurrent();
-        if (!absorbed.isEmpty() && !trimmed) {
-            mDismissals.retainIds(mStore.allIds());
-        }
-        schedulePersist();
-        mHistoryVersion++;
+        addToCurrentHistory(message, cwd, true);
     }
 
     /**
@@ -724,8 +738,7 @@ public final class MessageHistoryController {
         } else if (selectDirectory(cwd)) {
             schedulePersist();
         }
-        mHistoryVersion++;
-        rebuildSpansCache();
+        markHistoryChanged();
     }
 
     private boolean trimCurrent() {

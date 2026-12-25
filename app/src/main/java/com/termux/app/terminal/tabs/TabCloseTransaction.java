@@ -1,7 +1,5 @@
 package com.termux.app.terminal.tabs;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.view.View;
@@ -12,6 +10,7 @@ import android.widget.ImageButton;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.view.support.AnimatorUtils;
 import com.termux.R;
 import com.termux.app.TermuxAppConstants;
 import com.termux.app.terminal.tabs.TabClosePolicy.CloseMode;
@@ -230,14 +229,11 @@ public final class TabCloseTransaction {
         ObjectAnimator fade = ObjectAnimator.ofFloat(run.tabView, View.ALPHA, 1f, 0f);
         fade.setDuration(TabClosePolicy.FADE_MS);
         fade.setInterpolator(ACCELERATE_DECELERATE);
-        fade.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (run.finished) {
-                    return;
-                }
-                afterFade.run();
+        AnimatorUtils.onEnd(fade, () -> {
+            if (run.finished) {
+                return;
             }
+            afterFade.run();
         });
         fade.start();
     }
@@ -297,12 +293,7 @@ public final class TabCloseTransaction {
                     }
                 }
             });
-            gap.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation1) {
-                    finishClose(run, true, true);
-                }
-            });
+            AnimatorUtils.onEnd(gap, () -> finishClose(run, true, true));
             gap.start();
         });
     }
@@ -343,12 +334,9 @@ public final class TabCloseTransaction {
                 tabView.setLayoutParams(lp);
                 mHost.onCoupledCloseProgress(tabView, animation1.getAnimatedFraction());
             });
-            collapse.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation1) {
-                    mHost.onCoupledCloseProgress(tabView, 1f);
-                    finishClose(run, false, false);
-                }
+            AnimatorUtils.onEnd(collapse, () -> {
+                mHost.onCoupledCloseProgress(tabView, 1f);
+                finishClose(run, false, false);
             });
             collapse.start();
         });

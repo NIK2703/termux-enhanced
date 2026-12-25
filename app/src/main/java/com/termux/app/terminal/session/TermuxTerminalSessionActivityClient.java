@@ -26,6 +26,7 @@ import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.shared.termux.interact.TextInputDialogUtils;
 import com.termux.app.TermuxActivity;
+import com.termux.app.TermuxActivityUtils;
 import com.termux.shared.termux.terminal.TermuxTerminalSessionClientBase;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.app.TermuxService;
@@ -147,11 +148,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * (and every explicit invalidation) still resolves synchronously; only cache expiry uses it.
      */
     private final java.util.concurrent.ExecutorService mSchemeValidationExecutor =
-            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "termux-scheme-validation");
-                t.setDaemon(true);
-                return t;
-            });
+            TermuxActivityUtils.newDaemonSingleThreadExecutor("termux-scheme-validation");
     /** Main-thread-only flag: a background validation is queued or running for the current generation. */
     private boolean mSchemeValidationInFlight;
     /** Bumped by invalidateAppliedScheme() so results computed before an invalidation are dropped. */
@@ -412,31 +409,29 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         if (mActivity.isFinishing()) {
             return;
         }
-        TermuxService service = mActivity.getTermuxService();
-        if (service == null) {
-            return;
-        }
-        TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
-        if (tabs != null) {
-            tabs.ops.refreshTabAppearance(service.getTermuxSessions());
-        }
-        mActivity.onSessionOverviewTitlesChanged();
-        // For unnamed sessions the (animated) title doubles as the session name for the
-        // extra-keys profile match; the reloadMap=false variant never touches disk. While an
-        // overview selection is in flight the pager still points at the old session, but the
-        // profile already belongs to the target — keep refreshing the target's name instead of
-        // letting the old title put the panel back on the old profile.
-        TerminalSession profileSession = (mPendingExtraKeysSession != null)
-                ? mPendingExtraKeysSession : mActivity.getCurrentSession();
-        if (profileSession != null) {
-            if (mActivity.isPagerScrollInProgress()) {
-                // Do not re-parse the extra-keys session profile inside a swipe/settle frame.
-                // Flushed on IDLE by onPagerSettled() (and superseded by the landing apply).
-                mPendingTitleExtraKeysRefresh = true;
-            } else {
-                applySessionExtraKeys(profileSession, false);
+        mActivity.runWithTermuxService(service -> {
+            TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
+            if (tabs != null) {
+                tabs.ops.refreshTabAppearance(service.getTermuxSessions());
             }
-        }
+            mActivity.onSessionOverviewTitlesChanged();
+            // For unnamed sessions the (animated) title doubles as the session name for the
+            // extra-keys profile match; the reloadMap=false variant never touches disk. While an
+            // overview selection is in flight the pager still points at the old session, but the
+            // profile already belongs to the target — keep refreshing the target's name instead of
+            // letting the old title put the panel back on the old profile.
+            TerminalSession profileSession = (mPendingExtraKeysSession != null)
+                    ? mPendingExtraKeysSession : mActivity.getCurrentSession();
+            if (profileSession != null) {
+                if (mActivity.isPagerScrollInProgress()) {
+                    // Do not re-parse the extra-keys session profile inside a swipe/settle frame.
+                    // Flushed on IDLE by onPagerSettled() (and superseded by the landing apply).
+                    mPendingTitleExtraKeysRefresh = true;
+                } else {
+                    applySessionExtraKeys(profileSession, false);
+                }
+            }
+        });
     }
 
     /**
@@ -751,7 +746,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 mSoundId = mSoundPool.load(context, com.termux.shared.R.raw.bell, 1);
             } catch (Exception e) {
                 // Catch java.lang.RuntimeException: Unable to resume activity {com.termux/com.termux.app.TermuxActivity}: android.content.res.Resources$NotFoundException: File res/raw/bell.ogg from drawable resource ID
-                Logger.logStackTraceWithMessage(LOG_TAG, "Failed to load bell sound pool", e);
+                logFailure("Failed to load bell sound pool", e);
             }
         }
 
@@ -829,11 +824,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             return;
         }
 
-        TermuxService service = mActivity.getTermuxService();
-        if (service == null) {
-            return;
-        }
-        int index = service.getIndexOfSession(session);
+        int index = TermuxService.indexOfSession(mActivity.getTermuxService(), session);
         if (index < 0) {
             return;
         }
@@ -874,15 +865,31 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     /**
-     * Main-thread inputs captured when a pager landing starts. Immutable; handed to the switch
-     * worker so it never reads activity state concurrently.
+     * Snapshot fields shared by the captured inputs and the worker-prepared selection for a
+     * pager landing. Both are immutable hand-offs across the switch worker boundary.
      */
-    public static final class PageSwitchInputs {
+    abstract static class PageSwitchSnapshot {
         final TerminalSession session;
         @Nullable final String sessionName;
         final boolean isNight;
         final boolean deferFocusApply;
         final boolean forceSchemeReapply;
+
+        PageSwitchSnapshot(TerminalSession session, @Nullable String sessionName, boolean isNight,
+                           boolean deferFocusApply, boolean forceSchemeReapply) {
+            this.session = session;
+            this.sessionName = sessionName;
+            this.isNight = isNight;
+            this.deferFocusApply = deferFocusApply;
+            this.forceSchemeReapply = forceSchemeReapply;
+        }
+    }
+
+    /**
+     * Main-thread inputs captured when a pager landing starts. Immutable; handed to the switch
+     * worker so it never reads activity state concurrently.
+     */
+    public static final class PageSwitchInputs extends PageSwitchSnapshot {
         final boolean reloadExtraKeysMap;
         @Nullable final String lastExtraKeysSessionName;
         final Context appContext;
@@ -898,11 +905,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                          TermuxAppSharedProperties properties,
                          @Nullable TermuxTerminalExtraKeys extraKeys,
                          @Nullable String knownTypefaceKey) {
-            this.session = session;
-            this.sessionName = sessionName;
-            this.isNight = isNight;
-            this.deferFocusApply = deferFocusApply;
-            this.forceSchemeReapply = forceSchemeReapply;
+            super(session, sessionName, isNight, deferFocusApply, forceSchemeReapply);
             this.reloadExtraKeysMap = reloadExtraKeysMap;
             this.lastExtraKeysSessionName = lastExtraKeysSessionName;
             this.appContext = appContext;
@@ -917,12 +920,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * Worker-prepared result of a page switch. Filled on the switch worker and consumed on the
      * main thread after the pager reaches IDLE.
      */
-    public static final class PreparedPageSelection {
-        final TerminalSession session;
-        @Nullable final String sessionName;
-        final boolean isNight;
-        final boolean deferFocusApply;
-        final boolean forceSchemeReapply;
+    public static final class PreparedPageSelection extends PageSwitchSnapshot {
         @Nullable final String schemeKey;
         @Nullable final String fontKey;
         @Nullable final Typeface newTypeface;
@@ -938,11 +936,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                               boolean updateExtraKeysSessionName,
                               @Nullable TermuxTerminalExtraKeys extraKeys,
                               @Nullable TermuxTerminalExtraKeys.PreparedSessionProfile extraKeysProfile) {
-            this.session = session;
-            this.sessionName = sessionName;
-            this.isNight = isNight;
-            this.deferFocusApply = deferFocusApply;
-            this.forceSchemeReapply = forceSchemeReapply;
+            super(session, sessionName, isNight, deferFocusApply, forceSchemeReapply);
             this.schemeKey = schemeKey;
             this.fontKey = fontKey;
             this.newTypeface = newTypeface;
@@ -993,27 +987,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      */
     @NonNull
     public PreparedPageSelection preparePageSelectionOnWorker(@NonNull PageSwitchInputs in) {
-        String schemeKey = null;
-        try {
-            ColorSchemeUtils.warmUpMonet(in.appContext, in.isNight);
-            schemeKey = buildSchemeKey(in.isNight, in.appContext, in.prefs);
-        } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG,
-                    "Background scheme key preparation failed", e);
-        }
-
-        String fontKey = null;
-        Typeface newTypeface = null;
-        try {
-            final File fontFile = TermuxConstants.TERMUX_FONT_FILE;
-            fontKey = fileSignature(fontFile);
-            if (!fontKey.equals(in.knownTypefaceKey)) {
-                newTypeface = loadTerminalTypefaceInBackground(fontFile);
-            }
-        } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG,
-                    "Background typeface preparation failed", e);
-        }
+        String schemeKey = prepareSchemeKeyOnWorker(in.isNight, in.appContext, in.prefs,
+                "Background scheme key preparation failed");
+        final PreparedFont font = prepareFontOnWorker(in.knownTypefaceKey,
+                "Background typeface preparation failed");
 
         String cwd = null;
         try {
@@ -1033,7 +1010,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         return new PreparedPageSelection(
                 in.session, in.sessionName, in.isNight, in.deferFocusApply,
-                in.forceSchemeReapply, schemeKey, fontKey, newTypeface, cwd,
+                in.forceSchemeReapply, schemeKey, font.key, font.typeface, cwd,
                 updateExtraKeysSessionName, in.extraKeys, extraKeysProfile);
     }
 
@@ -1212,15 +1189,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         {
             setCurrentSession(termuxSession.getTerminalSession());
         }
-    }
-
-    /** Index of {@code session} in the live service list, or -1 when there is no service/session. */
-    private int indexOfSession(TerminalSession session) {
-        TermuxService service = mActivity.getTermuxService();
-        if (service == null) {
-            return -1;
-        }
-        return service.getIndexOfSession(session);
     }
 
     /** Run {@code action} on the active terminal view when one exists. */
@@ -1918,6 +1886,54 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         return file == null ? "-" : file.lastModified() + ":" + file.length();
     }
 
+    @Nullable
+    private static String prepareSchemeKeyOnWorker(boolean isNight, @NonNull Context appContext,
+                                                   @Nullable TermuxAppSharedPreferences prefs,
+                                                   @NonNull String failureMessage) {
+        try {
+            ColorSchemeUtils.warmUpMonet(appContext, isNight);
+            return buildSchemeKey(isNight, appContext, prefs);
+        } catch (Exception e) {
+            logFailure(failureMessage, e);
+            return null;
+        }
+    }
+
+    private static final class PreparedFont {
+        @Nullable final String key;
+        @Nullable final Typeface typeface;
+
+        PreparedFont(@Nullable String key, @Nullable Typeface typeface) {
+            this.key = key;
+            this.typeface = typeface;
+        }
+    }
+
+    @NonNull
+    private static PreparedFont prepareFontOnWorker(@Nullable String knownTypefaceKey,
+                                                    @NonNull String failureMessage) {
+        try {
+            final String fontKey = fileSignature(TermuxConstants.TERMUX_FONT_FILE);
+            return new PreparedFont(fontKey, loadChangedTypeface(fontKey, knownTypefaceKey));
+        } catch (Exception e) {
+            logFailure(failureMessage, e);
+            return new PreparedFont(null, null);
+        }
+    }
+
+    @Nullable
+    private static Typeface loadChangedTypeface(@NonNull String fontKey,
+                                                @Nullable String knownTypefaceKey) {
+        if (fontKey.equals(knownTypefaceKey)) {
+            return null;
+        }
+        return loadTerminalTypefaceInBackground(TermuxConstants.TERMUX_FONT_FILE);
+    }
+
+    private static void logFailure(@NonNull String message, @NonNull Exception e) {
+        Logger.logStackTraceWithMessage(LOG_TAG, message, e);
+    }
+
     /** Parse the custom font off the main thread, falling back to monospace on any failure. */
     @NonNull
     private static Typeface loadTerminalTypefaceInBackground(@Nullable File fontFile) {
@@ -1927,8 +1943,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         try {
             return Typeface.createFromFile(fontFile);
         } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG,
-                    "Failed to load terminal font in background", e);
+            logFailure("Failed to load terminal font in background", e);
             return Typeface.MONOSPACE;
         }
     }
@@ -2017,26 +2032,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         final TermuxAppSharedPreferences prefs = mActivity.getPreferences();
         final String knownTypefaceKey = sCachedTypefaceKey;
         mSchemeValidationExecutor.execute(() -> {
-            String key = null;
-            String fontKey = null;
-            Typeface newTypeface = null;
-            try {
-                ColorSchemeUtils.warmUpMonet(appContext, isNight);
-                key = buildSchemeKey(isNight, appContext, prefs);
-                final File fontFile = TermuxConstants.TERMUX_FONT_FILE;
-                fontKey = fileSignature(fontFile);
-                if (!fontKey.equals(knownTypefaceKey)) {
-                    newTypeface = loadTerminalTypefaceInBackground(fontFile);
-                }
-            } catch (Exception e) {
-                Logger.logStackTraceWithMessage(LOG_TAG,
-                        "Background scheme validation failed", e);
-            }
-            final String validatedKey = key;
-            final String validatedFontKey = fontKey;
-            final Typeface validatedTypeface = newTypeface;
-            mMainHandler.post(() -> onSchemeValidated(generation, isNight, validatedKey,
-                    validatedFontKey, validatedTypeface));
+            final String key = prepareSchemeKeyOnWorker(isNight, appContext, prefs,
+                    "Background scheme validation failed");
+            final PreparedFont font = prepareFontOnWorker(knownTypefaceKey,
+                    "Background typeface validation failed");
+            mMainHandler.post(() -> onSchemeValidated(generation, isNight, key,
+                    font.key, font.typeface));
         });
     }
 
@@ -2259,7 +2260,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // input-panel toggle button — ignores the element-opacity sliders.
             applyScrollbarStyleTo(terminalView, mActivity.isCachedSchemeLight());
         } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Error in checkForFontAndColorsForView()", e);
+            logFailure("Error in checkForFontAndColorsForView()", e);
         }
     }
 
@@ -2310,7 +2311,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // which is what getCurrentTerminalColor() reads the new palette from.
             mActivity.applyPlaceholderColors();
         } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Error in applyTerminalColorScheme()", e);
+            logFailure("Error in applyTerminalColorScheme()", e);
         }
     }
 

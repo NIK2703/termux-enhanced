@@ -13,13 +13,17 @@ import androidx.preference.PreferenceCategory;
 import androidx.preference.PreferenceDataStore;
 import androidx.preference.PreferenceFragmentCompat;
 import androidx.preference.PreferenceScreen;
+import androidx.preference.SwitchPreferenceCompat;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
+import com.termux.app.TermuxActivityUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
+
+import java.util.function.Consumer;
 
 /**
  * Base class for all Termux settings fragments. Removes the default AndroidX
@@ -27,6 +31,22 @@ import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
  * preference category (sub-section) on a settings screen.
  */
 public abstract class TermuxPreferenceFragmentBase extends PreferenceFragmentCompat {
+
+    @Override
+    public final void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
+        final Context context = getContext();
+        if (context != null) {
+            onCreatePreferencesWithContext(savedInstanceState, rootKey, context);
+        }
+    }
+
+    /**
+     * Populate preferences when the fragment is attached to a context. Subclasses implement this
+     * instead of repeating the null-context guard in every {@link #onCreatePreferences} override.
+     */
+    protected void onCreatePreferencesWithContext(Bundle savedInstanceState, String rootKey,
+                                                  @NonNull Context context) {
+    }
 
     @Override
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
@@ -61,9 +81,56 @@ public abstract class TermuxPreferenceFragmentBase extends PreferenceFragmentCom
         return logLevelListPreference;
     }
 
+    /**
+     * Find a preference and switch it to manual persistence. Returns {@code null} when the key is
+     * absent from the current screen.
+     */
+    @Nullable
+    protected final <T extends Preference> T findNonPersistentPreference(@Nullable String key) {
+        final T pref = findPreference(key);
+        if (pref != null) {
+            pref.setPersistent(false);
+        }
+        return pref;
+    }
+
     protected void setupPreferences(@NonNull PreferenceDataStore dataStore, int preferencesResId, String rootKey) {
         getPreferenceManager().setPreferenceDataStore(dataStore);
         setPreferencesFromResource(preferencesResId, rootKey);
+    }
+
+    /**
+     * Find a non-persistent switch preference and initialize its displayed checked state.
+     * Callers that need to update styling or another host window wire their own change listener.
+     */
+    @Nullable
+    protected SwitchPreferenceCompat prepareSwitchPreference(@Nullable String key, boolean current) {
+        if (key == null) {
+            return null;
+        }
+        final SwitchPreferenceCompat pref = findPreference(key);
+        if (pref == null) {
+            return null;
+        }
+        pref.setPersistent(false);
+        pref.setChecked(current);
+        return pref;
+    }
+
+    /**
+     * Attach a preference click listener that only runs while the fragment has a context.
+     * The click is always consumed so the preference does not fall through to default handling.
+     */
+    protected final void setPreferenceClickListenerWithContext(@NonNull Preference pref,
+                                                               @NonNull Consumer<Context> action) {
+        pref.setOnPreferenceClickListener(preference -> {
+            final Context context = getContext();
+            if (context == null) {
+                return true;
+            }
+            action.accept(context);
+            return true;
+        });
     }
 
     protected void configureLoggingPreferences(@NonNull Context context, int logLevel) {
@@ -89,12 +156,11 @@ public abstract class TermuxPreferenceFragmentBase extends PreferenceFragmentCom
         if (context == null) {
             return;
         }
-        final Preference pref = findPreference(
+        final Preference pref = findNonPersistentPreference(
             TermuxPreferenceConstants.TERMUX_APP.KEY_OSC94_PROGRESS_DISPLAY_MODE);
         if (pref == null) {
             return;
         }
-        pref.setPersistent(false);
 
         final String[] modeValues = {
             TermuxPreferenceConstants.TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR,
@@ -120,7 +186,7 @@ public abstract class TermuxPreferenceFragmentBase extends PreferenceFragmentCom
                 ? prefs.getOsc94ProgressDisplayMode()
                 : TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE;
             final int selectedIndex = indexOf(modeValues, mode);
-            new MaterialAlertDialogBuilder(context,
+            TermuxActivityUtils.showCancelableDialog(new MaterialAlertDialogBuilder(context,
                 R.style.ThemeOverlay_TermuxActivity_Dialog)
                 .setTitle(R.string.terminal_osc94_progress_display_title)
                 .setSingleChoiceItems(modeLabels, selectedIndex, (dialog, which) -> {
@@ -134,9 +200,7 @@ public abstract class TermuxPreferenceFragmentBase extends PreferenceFragmentCom
                     pref.setSummary(modeLabels[which]);
                     TermuxActivity.updateTermuxActivityStyling(context, true);
                     dialog.dismiss();
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
+                }));
             return true;
         });
     }

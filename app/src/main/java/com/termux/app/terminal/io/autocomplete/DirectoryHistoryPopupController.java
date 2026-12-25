@@ -232,10 +232,7 @@ public final class DirectoryHistoryPopupController {
 
         // Measure first so the popup is placed in one window transaction: showAsDropDown(below)
         // + update(above) flashed a frame in the wrong spot and paid a second IPC/re-layout.
-        content.measure(
-                View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int contentHeight = content.getMeasuredHeight();
+        int contentHeight = TermuxActivityUtils.measurePopupContent(content, popupWidth);
         int[] anchorLoc = new int[2];
         anchor.getLocationOnScreen(anchorLoc);
         int popupGap = TermuxActivityUtils.dpToPx(mContext, mPopupGapDp);
@@ -340,12 +337,8 @@ public final class DirectoryHistoryPopupController {
             return null;
         }
         for (TextView tv : mItemViews) {
-            final int tvTop = scrollTop + tv.getTop();
-            final int tvBottom = tvTop + tv.getHeight();
-            final int tvLeft = scrollLeft + tv.getLeft();
-            final int tvRight = tvLeft + tv.getWidth();
-            if (rawX >= tvLeft && rawX <= tvRight
-                    && rawY >= tvTop && rawY <= tvBottom) {
+            if (TermuxActivityUtils.isPointInsideScrolledChild(
+                    tv, rawX, rawY, scrollTop, scrollLeft)) {
                 final Object tag = tv.getTag();
                 return tag instanceof Integer ? tv : null;
             }
@@ -363,10 +356,7 @@ public final class DirectoryHistoryPopupController {
         tv.setPadding(padH, padV, padH, padV);
         tv.setClickable(true);
         tv.setTag(index);
-        content.addView(tv, new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        mItemViews.add(tv);
+        addItemRow(content, tv);
     }
 
     private void addClearAllRow(LinearLayout content, int padH, int padV) {
@@ -380,6 +370,10 @@ public final class DirectoryHistoryPopupController {
         tv.setPadding(padH, padV, padH, padV);
         tv.setClickable(true);
         tv.setTag(CLEAR_ALL_TAG);
+        addItemRow(content, tv);
+    }
+
+    private void addItemRow(LinearLayout content, TextView tv) {
         content.addView(tv, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT));

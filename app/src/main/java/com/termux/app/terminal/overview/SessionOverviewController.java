@@ -1,7 +1,5 @@
 package com.termux.app.terminal.overview;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.content.res.ColorStateList;
@@ -9,7 +7,6 @@ import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
@@ -38,6 +35,7 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.view.support.AnimatorUtils;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxActivityUtils;
@@ -69,6 +67,7 @@ import java.util.ArrayList;
 import java.util.List;
 import com.termux.app.terminal.shared.FrameTiming;
 import com.termux.app.terminal.shared.FloatingShadow;
+import com.termux.app.terminal.shared.BaseAlphaDrawable;
 import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.app.terminal.shared.TabStripMetrics;
 import com.termux.app.terminal.pager.SessionPagerManager;
@@ -91,6 +90,8 @@ public final class SessionOverviewController {
 
     private final OverviewHost mHost;
     private final OverviewHost.Views mViews;
+    /** One shared adapter for the overview's small Host interfaces; delegates to the controller. */
+    private final SharedHost mSharedHost = new SharedHost();
     private final List<View> mLiveHiddenViews = new ArrayList<>();
     private final List<Float> mLiveHiddenAlphas = new ArrayList<>();
     private final FocusController mFocusController;
@@ -279,9 +280,7 @@ public final class SessionOverviewController {
     private float mPendingGestureReleaseX;
     private float mPendingGestureReleaseY;
     /** Edge auto-scroll of the grid while the drop finger is parked near its top/bottom. */
-    private boolean mAutoScrollPosted;
-    /** Timestamp of the previous scroll frame, for vsync-independent step sizing. */
-    private long mAutoScrollLastTimeMs;
+    private final EdgeAutoScrollState mAutoScroll = new EdgeAutoScrollState();
     /** Edge band and peak step resolved once per controller instead of once per frame. */
     private final int mAutoScrollBandPx;
     private final int mAutoScrollMaxStepPx;
@@ -389,395 +388,19 @@ public final class SessionOverviewController {
     public SessionOverviewController(@NonNull OverviewHost host) {
         mHost = host;
         mViews = host.getViews();
-        mOpeningPreparation = new ImeOpeningPreparation(new ImeOpeningPreparation.Host() {
-            @Nullable
-            @Override
-            public TerminalView activeTerminalView() {
-                return mHost.getActiveTerminalView();
-            }
-
-            @NonNull
-            @Override
-            public int[] terminalContentViewportForOverview() {
-                return mHost.getTerminalContentViewportForOverview();
-            }
-
-            @Override
-            public boolean computeImeVisibility() {
-                return mHost.computeImeVisibility();
-            }
-
-            @Override
-            public void applyTerminalGrid(@NonNull TerminalView terminal) {
-                applyGridToSession(terminalGridForViewport(terminal), mHost.getCurrentSession());
-            }
-
-            @Override
-            public void onOpeningPreparationFinished() {
-                finishOpeningPreparation();
-            }
-        });
-        mFocusController = new FocusController(new FocusController.Host() {
-            @Nullable
-            @Override
-            public View currentFocus() {
-                return mHost.getCurrentFocus();
-            }
-            @Override
-            public boolean computeImeVisibility() {
-                return mHost.computeImeVisibility();
-            }
-            @Nullable
-            @Override
-            public View activeTerminalView() {
-                return mHost.getActiveTerminalView();
-            }
-            @Nullable
-            @Override
-            public Window window() {
-                return mHost.getWindow();
-            }
-            @Nullable
-            @Override
-            public View overlay() {
-                return mViews.overlay;
-            }
-            @NonNull
-            @Override
-            public Context context() {
-                return mHost.getContext();
-            }
-            @Override
-            public boolean isShowing() {
-                return mShowing;
-            }
-            @Override
-            public void setRestoringFocus(boolean restoring) {
-                mHost.setSessionOverviewRestoringFocus(restoring);
-            }
-        });
-        mCardTabMetrics = new OverviewCardTabMetrics(new OverviewCardTabMetrics.Host() {
-            @NonNull
-            @Override
-            public Resources resources() {
-                return mHost.getResources();
-            }
-            @Nullable
-            @Override
-            public TabStripMetrics.Ops tabs() {
-                return mHost.getTabsStripOps();
-            }
-        });
-        mCardBinder = new OverviewCardBinder(new OverviewCardBinder.Host() {
-            @NonNull
-            @Override
-            public TermuxColorSchemeManager colors() {
-                return mHost.getColorSchemeManager();
-            }
-            @NonNull
-            @Override
-            public Context context() {
-                return mHost.getContext();
-            }
-            @NonNull
-            @Override
-            public String getString(int resId, Object... formatArgs) {
-                return mHost.getString(resId, formatArgs);
-            }
-            @NonNull
-            @Override
-            public Resources resources() {
-                return mHost.getResources();
-            }
-            @Override
-            public boolean isSchemeLight() {
-                return mHost.isCachedSchemeLight();
-            }
-            @Override
-            public int floatingButtonStroke() {
-                return mHost.getFloatingButtonStroke();
-            }
-            @Override
-            public int cardStrokeWidth() {
-                return mCardStrokeWidth;
-            }
-            @Override
-            public float activeTerminalHighlight() {
-                return mActiveTerminalHighlight;
-            }
-        }, mCardTabMetrics);
+        mOpeningPreparation = new ImeOpeningPreparation(mSharedHost);
+        mFocusController = new FocusController(mSharedHost);
+        mCardTabMetrics = new OverviewCardTabMetrics(mSharedHost);
+        mCardBinder = new OverviewCardBinder(mSharedHost, mCardTabMetrics);
         mAddButtonMorph = new OverviewAddButtonMorphController(host, mViews.addButton);
-        mAddButtonHover = new AddButtonHoverController(
-                new AddButtonHoverController.Host() {
-                    @Nullable
-                    @Override
-                    public ImageButton button() {
-                        return mViews.addButton;
-                    }
-                    @NonNull
-                    @Override
-                    public Resources resources() {
-                        return mHost.getResources();
-                    }
-                    @Override
-                    public boolean isSchemeLight() {
-                        return mHost.isCachedSchemeLight();
-                    }
-                    @Override
-                    public boolean canHover() {
-                        return isAddButtonHoverTarget();
-                    }
-                    @Override
-                    public boolean isButtonHiding() {
-                        return mAddButtonVisibility.isHiding();
-                    }
-                    @Override
-                    public boolean isSelectionArmed() {
-                        return mGestureSelectionArmed;
-                    }
-                    @Override
-                    public void performHoverFeedback() {
-                        if (mViews.addButton != null) {
-                            TerminalHapticFeedback.performTick(mViews.addButton);
-                        }
-                    }
-                });
-        mAddButtonVisibility = new AddButtonVisibilityController(
-                new AddButtonVisibilityController.Host() {
-                    @Nullable
-                    @Override
-                    public ImageButton button() {
-                        return mViews.addButton;
-                    }
-                    @Override
-                    public boolean isShowing() {
-                        return mShowing;
-                    }
-                    @Override
-                    public boolean isAtSessionLimit() {
-                        return SessionOverviewController.this.isAtSessionLimit();
-                    }
-                    @Override
-                    public boolean isTabAddButtonMorphOpening() {
-                        return mTabAddFlight.isMorphOpening();
-                    }
-                    @Override
-                    public void cancelAddButtonMorph() {
-                        mAddButtonMorph.cancel();
-                    }
-                    @Override
-                    public void resetAddButtonHover() {
-                        mAddButtonHover.reset();
-                    }
-                    @Override
-                    public void stopAutoScroll() {
-                        SessionOverviewController.this.stopAutoScroll();
-                    }
-                });
-        mPreviewScheduler = new OverviewPreviewScheduler(mRasterizer,
-                new OverviewPreviewScheduler.Host() {
-                    @NonNull
-                    @Override
-                    public List<SessionOverviewCardView.Card> cards() {
-                        return mCards;
-                    }
-                    @Override
-                    public boolean isShowing() {
-                        return mShowing;
-                    }
-                    @Override
-                    public boolean isActivityStopped() {
-                        return mActivityStopped;
-                    }
-                    @Override
-                    public boolean isPreviewBlocked() {
-                        return mPendingClosingCard != null || mClosingTransition != null;
-                    }
-                    @Nullable
-                    @Override
-                    public SessionOverviewCardView.Card addTabFlightCard() {
-                        return mAddTabFlight.card();
-                    }
-                    @Nullable
-                    @Override
-                    public SessionOverviewGridView grid() {
-                        return mViews.grid;
-                    }
-                    @Nullable
-                    @Override
-                    public ScrollView scrollView() {
-                        return mViews.scrollView;
-                    }
-                    @Override
-                    public int cardWidth() {
-                        return mCardWidth;
-                    }
-                    @Override
-                    public int cardHeight() {
-                        return mCardHeight;
-                    }
-                    @Override
-                    public long previewIntervalMs() {
-                        return mPreviewIntervalMs;
-                    }
-                    @Nullable
-                    @Override
-                    public GridRaster gridRaster() {
-                        return mGridRaster;
-                    }
-                    @Override
-                    public int previewTextSizeDp() {
-                        return SessionOverviewController.this.previewTextSizeDp();
-                    }
-                    @Override
-                    public float previewDensity() {
-                        return SessionOverviewController.this.previewDensity();
-                    }
-                    @NonNull
-                    @Override
-                    public Typeface previewTypeface() {
-                        return SessionOverviewController.this.previewTypeface();
-                    }
-                    @Override
-                    public boolean stretchGlyphGridEnabled() {
-                        return SessionOverviewController.this.stretchGlyphGridEnabled();
-                    }
-                    @Override
-                    public int backgroundTransparency() {
-                        return SessionOverviewController.this.previewBackgroundTransparency();
-                    }
-                    @Override
-                    public int scrollTopRow(@NonNull TerminalSession session) {
-                        return SessionOverviewController.this.scrollTopRow(session);
-                    }
-                });
-        mInsetsController = new OverviewInsetsController(new OverviewInsetsController.Host() {
-            @Nullable
-            @Override
-            public FrameLayout overlay() {
-                return mViews.overlay;
-            }
-            @Nullable
-            @Override
-            public SessionOverviewGridView grid() {
-                return mViews.grid;
-            }
-            @Nullable
-            @Override
-            public ViewGroup rootView() {
-                return mViews.rootView;
-            }
-            @Nullable
-            @Override
-            public Window window() {
-                return mHost.getWindow();
-            }
-            @Override
-            public boolean isSchemeLight() {
-                return mHost.isCachedSchemeLight();
-            }
-        });
-        mTabAddFlight = new OverviewTabAddButtonFlightController(
-                new OverviewTabAddButtonFlightController.Host() {
-                    @Override
-                    public boolean isShowing() {
-                        return mShowing;
-                    }
-                    @Override
-                    public boolean isAtSessionLimit() {
-                        return SessionOverviewController.this.isAtSessionLimit();
-                    }
-                    @Override
-                    public boolean isTabPanelAtBottom() {
-                        return mHost.isTabPanelAtBottom();
-                    }
-                    @Override
-                    public boolean isTextInputToggleButtonEnabled() {
-                        return mHost.isTextInputToggleButtonEnabled();
-                    }
-                    @Override
-                    public boolean isAddButtonMorphPrepared() {
-                        return mAddButtonMorph.isPrepared();
-                    }
-                    @Override
-                    public boolean isAddButtonHiding() {
-                        return mAddButtonVisibility.isHiding();
-                    }
-                    @Nullable
-                    @Override
-                    public ImageButton addButton() {
-                        return mViews.addButton;
-                    }
-                    @Nullable
-                    @Override
-                    public View contentArea() {
-                        return mViews.contentArea;
-                    }
-                    @Nullable
-                    @Override
-                    public View tabButton() {
-                        return mViews.newSessionTabButton;
-                    }
-                    @Nullable
-                    @Override
-                    public View inputPanel() {
-                        return mViews.inputPanel;
-                    }
-                    @NonNull
-                    @Override
-                    public Context context() {
-                        return mHost.getContext();
-                    }
-                    @NonNull
-                    @Override
-                    public Resources resources() {
-                        return mHost.getResources();
-                    }
-                    @Override
-                    public int buttonText() {
-                        return mHost.getButtonText();
-                    }
-                    @Override
-                    public int buttonBg() {
-                        return mHost.getButtonBg();
-                    }
-                    @Override
-                    public int floatingButtonFill() {
-                        return mHost.getFloatingButtonFill();
-                    }
-                    @Override
-                    public int floatingButtonStroke() {
-                        return mHost.getFloatingButtonStroke();
-                    }
-                    @Override
-                    public boolean isCachedSchemeLight() {
-                        return mHost.isCachedSchemeLight();
-                    }
-                    @Override
-                    public void cancelHideAddButton() {
-                        mAddButtonVisibility.cancelHide();
-                    }
-                    @Override
-                    public void setAddButtonVisible(boolean visible) {
-                        mAddButtonVisibility.setVisible(visible);
-                    }
-                    @Override
-                    public void showAddButton() {
-                        mAddButtonVisibility.show();
-                    }
-                    @Override
-                    public void resetAddButtonHover() {
-                        mAddButtonHover.reset();
-                    }
-                    @Override
-                    public void syncAddButtonMorphTranslation() {
-                        mAddButtonMorph.syncTranslation();
-                    }
-                });
-        mAddTabFlight = new OverviewAddTabFlightController(
-                new AddTabFlightHost());
+        mAddButtonHover = new AddButtonHoverController(mSharedHost);
+        mAddButtonVisibility = new AddButtonVisibilityController(mSharedHost);
+        mPreviewScheduler = new OverviewPreviewScheduler(mRasterizer, mSharedHost);
+        mInsetsController = new OverviewInsetsController(mSharedHost);
+        mTabAddFlight = new OverviewTabAddButtonFlightController(mSharedHost);
+        mAddTabFlight = new OverviewAddTabFlightController(mSharedHost);
         mTerminalAddFlight = new OverviewTerminalAddFlightController(
-                new TerminalAddFlightHost(), mAddTabFlight);
+                mSharedHost, mAddTabFlight);
         reloadDimensions();
         updateOverviewBackdropAlpha();
         mAutoScrollBandPx = TermuxActivityUtils.dpToPx(
@@ -788,18 +411,7 @@ public final class SessionOverviewController {
                 ? new SessionOverviewDragController(mViews.grid,
                 mViews.scrollView instanceof SessionOverviewScrollView
                         ? (SessionOverviewScrollView) mViews.scrollView : null,
-                new SessionOverviewDragController.Host() {
-                    @Override
-                    public boolean canStartDrag(@NonNull SessionOverviewCardView card) {
-                        return canStartCardDrag(card);
-                    }
-
-                    @Override
-                    public void onReorderCommitted(int fromIndex, int toIndex,
-                                                   @NonNull List<SessionOverviewCardView> orderedCards) {
-                        commitReorder(fromIndex, toIndex, orderedCards);
-                    }
-                })
+                mSharedHost)
                 : null;
         mLayoutTransition = mViews.grid != null
                 ? new SessionOverviewLayoutTransitionController(mViews.grid,
@@ -807,6 +419,477 @@ public final class SessionOverviewController {
                                 ? (SessionOverviewScrollView) mViews.scrollView : null)
                 : null;
         wireOverviewListeners();
+    }
+
+    /**
+     * Host services for the overview's helper controllers. Each helper has its own interface, but
+     * all of them only ask the controller for the same views, metrics and callbacks; one adapter
+     * keeps those delegations in a single place instead of repeating them in every anonymous Host.
+     */
+    private class SharedHost implements
+            ImeOpeningPreparation.Host,
+            FocusController.Host,
+            OverviewCardTabMetrics.Host,
+            OverviewCardBinder.Host,
+            AddButtonHoverController.Host,
+            AddButtonVisibilityController.Host,
+            OverviewPreviewScheduler.Host,
+            OverviewInsetsController.Host,
+            OverviewTabAddButtonFlightController.Host,
+            OverviewAddTabFlightController.Host,
+            OverviewTerminalAddFlightController.Host,
+            SessionOverviewDragController.Host {
+
+        @Override
+        @Nullable
+        public TerminalView activeTerminalView() {
+            return mHost.getActiveTerminalView();
+        }
+
+        @Override
+        @NonNull
+        public int[] terminalContentViewportForOverview() {
+            return mHost.getTerminalContentViewportForOverview();
+        }
+
+        @Override
+        public boolean computeImeVisibility() {
+            return mHost.computeImeVisibility();
+        }
+
+        @Override
+        public void applyTerminalGrid(@NonNull TerminalView terminal) {
+            applyGridToSession(terminalGridForViewport(terminal), mHost.getCurrentSession());
+        }
+
+        @Override
+        public void onOpeningPreparationFinished() {
+            finishOpeningPreparation();
+        }
+
+        @Override
+        @Nullable
+        public View currentFocus() {
+            return mHost.getCurrentFocus();
+        }
+
+        @Override
+        @Nullable
+        public Window window() {
+            return mHost.getWindow();
+        }
+
+        @Override
+        @Nullable
+        public FrameLayout overlay() {
+            return mViews.overlay;
+        }
+
+        @Override
+        @NonNull
+        public Context context() {
+            return mHost.getContext();
+        }
+
+        @Override
+        @NonNull
+        public Resources resources() {
+            return mHost.getResources();
+        }
+
+        @Override
+        @Nullable
+        public TabStripMetrics.Ops tabs() {
+            return mHost.getTabsStripOps();
+        }
+
+        @Override
+        @NonNull
+        public TermuxColorSchemeManager colors() {
+            return mHost.getColorSchemeManager();
+        }
+
+        @Override
+        @NonNull
+        public String getString(int resId, Object... formatArgs) {
+            return mHost.getString(resId, formatArgs);
+        }
+
+        @Override
+        public boolean isSchemeLight() {
+            return mHost.isCachedSchemeLight();
+        }
+
+        @Override
+        public int floatingButtonStroke() {
+            return mHost.getFloatingButtonStroke();
+        }
+
+        @Override
+        public int cardStrokeWidth() {
+            return mCardStrokeWidth;
+        }
+
+        @Override
+        public float activeTerminalHighlight() {
+            return mActiveTerminalHighlight;
+        }
+
+        @Override
+        @Nullable
+        public ImageButton button() {
+            return mViews.addButton;
+        }
+
+        @Override
+        @Nullable
+        public ImageButton addButton() {
+            return mViews.addButton;
+        }
+
+        @Override
+        public boolean canHover() {
+            return SessionOverviewController.this.isAddButtonHoverTarget();
+        }
+
+        @Override
+        public boolean isButtonHiding() {
+            return mAddButtonVisibility.isHiding();
+        }
+
+        @Override
+        public boolean isSelectionArmed() {
+            return mGestureSelectionArmed;
+        }
+
+        @Override
+        public void performHoverFeedback() {
+            if (mViews.addButton != null) {
+                TerminalHapticFeedback.performTick(mViews.addButton);
+            }
+        }
+
+        @Override
+        public boolean isShowing() {
+            return mShowing;
+        }
+
+        @Override
+        public boolean isAtSessionLimit() {
+            return SessionOverviewController.this.isAtSessionLimit();
+        }
+
+        @Override
+        public boolean isTabAddButtonMorphOpening() {
+            return mTabAddFlight.isMorphOpening();
+        }
+
+        @Override
+        public void cancelAddButtonMorph() {
+            mAddButtonMorph.cancel();
+        }
+
+        @Override
+        public void resetAddButtonHover() {
+            mAddButtonHover.reset();
+        }
+
+        @Override
+        public void stopAutoScroll() {
+            SessionOverviewController.this.stopAutoScroll();
+        }
+
+        @Override
+        @NonNull
+        public List<SessionOverviewCardView.Card> cards() {
+            return mCards;
+        }
+
+        @Override
+        public boolean isActivityStopped() {
+            return mActivityStopped;
+        }
+
+        @Override
+        public boolean isPreviewBlocked() {
+            return mPendingClosingCard != null || mClosingTransition != null;
+        }
+
+        @Override
+        @Nullable
+        public SessionOverviewCardView.Card addTabFlightCard() {
+            return mAddTabFlight.card();
+        }
+
+        @Override
+        @Nullable
+        public SessionOverviewGridView grid() {
+            return mViews.grid;
+        }
+
+        @Override
+        @Nullable
+        public ScrollView scrollView() {
+            return mViews.scrollView;
+        }
+
+        @Override
+        public int cardWidth() {
+            return mCardWidth;
+        }
+
+        @Override
+        public int cardHeight() {
+            return mCardHeight;
+        }
+
+        @Override
+        public long previewIntervalMs() {
+            return mPreviewIntervalMs;
+        }
+
+        @Override
+        @Nullable
+        public GridRaster gridRaster() {
+            return mGridRaster;
+        }
+
+        @Override
+        public int previewTextSizeDp() {
+            return SessionOverviewController.this.previewTextSizeDp();
+        }
+
+        @Override
+        public float previewDensity() {
+            return SessionOverviewController.this.previewDensity();
+        }
+
+        @Override
+        @NonNull
+        public Typeface previewTypeface() {
+            return SessionOverviewController.this.previewTypeface();
+        }
+
+        @Override
+        public boolean stretchGlyphGridEnabled() {
+            return SessionOverviewController.this.stretchGlyphGridEnabled();
+        }
+
+        @Override
+        public int backgroundTransparency() {
+            return SessionOverviewController.this.previewBackgroundTransparency();
+        }
+
+        @Override
+        public int scrollTopRow(@NonNull TerminalSession session) {
+            return SessionOverviewController.this.scrollTopRow(session);
+        }
+
+        @Override
+        @Nullable
+        public ViewGroup rootView() {
+            return mViews.rootView;
+        }
+
+        @Override
+        public boolean isTabPanelAtBottom() {
+            return mHost.isTabPanelAtBottom();
+        }
+
+        @Override
+        public boolean isTextInputToggleButtonEnabled() {
+            return mHost.isTextInputToggleButtonEnabled();
+        }
+
+        @Override
+        public boolean isAddButtonMorphPrepared() {
+            return mAddButtonMorph.isPrepared();
+        }
+
+        @Override
+        public boolean isAddButtonHiding() {
+            return mAddButtonVisibility.isHiding();
+        }
+
+        @Override
+        @Nullable
+        public View contentArea() {
+            return mViews.contentArea;
+        }
+
+        @Override
+        @Nullable
+        public View tabButton() {
+            return mViews.newSessionTabButton;
+        }
+
+        @Override
+        @Nullable
+        public View inputPanel() {
+            return mViews.inputPanel;
+        }
+
+        @Override
+        public int buttonText() {
+            return mHost.getButtonText();
+        }
+
+        @Override
+        public int buttonBg() {
+            return mHost.getButtonBg();
+        }
+
+        @Override
+        public int floatingButtonFill() {
+            return mHost.getFloatingButtonFill();
+        }
+
+        @Override
+        public boolean isCachedSchemeLight() {
+            return mHost.isCachedSchemeLight();
+        }
+
+        @Override
+        public void cancelHideAddButton() {
+            mAddButtonVisibility.cancelHide();
+        }
+
+        @Override
+        public void setAddButtonVisible(boolean visible) {
+            mAddButtonVisibility.setVisible(visible);
+        }
+
+        @Override
+        public void showAddButton() {
+            mAddButtonVisibility.show();
+        }
+
+        @Override
+        public void syncAddButtonMorphTranslation() {
+            mAddButtonMorph.syncTranslation();
+        }
+
+        @Override
+        public void setRestoringFocus(boolean restoring) {
+            mHost.setSessionOverviewRestoringFocus(restoring);
+        }
+
+        @Override
+        @Nullable
+        public FrameLayout ghostLayer() {
+            return mViews.ghostLayer;
+        }
+
+        @Override
+        @NonNull
+        public LayoutInflater inflater() {
+            return mViews.inflater;
+        }
+
+        @Override
+        public boolean isReturnMorphActive() {
+            return mAddButtonMorph.isReturnMorphActive();
+        }
+
+        @Override
+        @Nullable
+        public TermuxService service() {
+            return mHost.getTermuxService();
+        }
+
+        @Override
+        @Nullable
+        public TerminalSession currentSession() {
+            return mHost.getCurrentSession();
+        }
+
+        @Override
+        public void renderPreviewNow(@NonNull SessionOverviewCardView.Card card) {
+            mPreviewScheduler.renderNow(card, previewTextSizeDp(), previewTypeface());
+        }
+
+        @Override
+        @NonNull
+        public OverviewCardTabMetrics cardTabMetrics() {
+            return mCardTabMetrics;
+        }
+
+        @Override
+        @NonNull
+        public OverviewCardBinder cardBinder() {
+            return mCardBinder;
+        }
+
+        @Override
+        public void finishCardAppearance(@NonNull SessionOverviewCardView.Card card) {
+            SessionOverviewController.this.finishCardAppearance(card);
+        }
+
+        @Override
+        public void applyOverviewBackgroundAfterReveal() {
+            SessionOverviewController.this.applyOverviewBackgroundAfterReveal();
+        }
+
+        @Override
+        public void scheduleAllPreviews() {
+            mPreviewScheduler.scheduleAll();
+        }
+
+        @Override
+        public void hideAddButton() {
+            mAddButtonVisibility.setVisible(false);
+        }
+
+        @Override
+        public void resetAddButton() {
+            if (mViews.addButton != null) {
+                OverviewAppearanceAnimation.reset(mViews.addButton);
+            }
+        }
+
+        @Override
+        public boolean isAddButtonHoverTarget() {
+            return mAddButtonHover.isTarget();
+        }
+
+        @Override
+        @Nullable
+        public int[] contentOrigin(@NonNull int[] out) {
+            return SessionOverviewController.this.contentOrigin(out);
+        }
+
+        @Override
+        @Nullable
+        public TermuxTerminalSessionActivityClient client() {
+            return mHost.getTermuxTerminalSessionClient();
+        }
+
+        @Override
+        public int sessionCount() {
+            final TermuxService service = mHost.getTermuxService();
+            return service != null ? service.getTermuxSessionsSize() : 0;
+        }
+
+        @Override
+        public void releaseGridHold(boolean settle) {
+            releaseTerminalAddGridHold(settle);
+        }
+
+        @Override
+        public boolean isClosingTransitionActive() {
+            return mClosingTransition != null;
+        }
+
+        @Override
+        public boolean canStartDrag(@NonNull SessionOverviewCardView card) {
+            return canStartCardDrag(card);
+        }
+
+        @Override
+        public void onReorderCommitted(int fromIndex, int toIndex,
+                                       @NonNull List<SessionOverviewCardView> orderedCards) {
+            commitReorder(fromIndex, toIndex, orderedCards);
+        }
     }
 
     /** Whether a press on this card may start a reorder drag right now. */
@@ -819,7 +902,7 @@ public final class SessionOverviewController {
             return false;
         }
         final TermuxService service = mHost.getTermuxService();
-        return service != null && service.getIndexOfSession(found.model.session) >= 0;
+        return TermuxService.indexOfSession(service, found.model.session) >= 0;
     }
 
     private boolean isDragBlockedByState() {
@@ -1037,30 +1120,31 @@ public final class SessionOverviewController {
             @Override
             public void run() {
                 if (mShowing) {
-                    sRestoreOverviewAfterRecreate = false;
-                    sRecreateScrollY = -1;
-                    mRestoreAfterRecreatePosted = false;
+                    finishRestoreAfterRecreate();
                     return;
                 }
                 if (mRememberedScrollY < 0) {
                     mRememberedScrollY = savedScrollY;
                 }
                 if (show()) {
-                    sRestoreOverviewAfterRecreate = false;
-                    sRecreateScrollY = -1;
-                    mRestoreAfterRecreatePosted = false;
+                    finishRestoreAfterRecreate();
                     return;
                 }
                 if (++mAttempts < MAX_RESTORE_ATTEMPTS) {
                     decor.postDelayed(this, 50L);
                 } else {
-                    sRestoreOverviewAfterRecreate = false;
-                    sRecreateScrollY = -1;
-                    mRestoreAfterRecreatePosted = false;
+                    finishRestoreAfterRecreate();
                 }
             }
         };
         decor.post(attempt);
+    }
+
+    /** Release the process-wide recreate hand-off once the restore succeeds or gives up. */
+    private void finishRestoreAfterRecreate() {
+        sRestoreOverviewAfterRecreate = false;
+        sRecreateScrollY = -1;
+        mRestoreAfterRecreatePosted = false;
     }
 
     /** The overlay view, used by the activity's touch tracking so a tap cannot close the panel. */
@@ -1205,15 +1289,11 @@ public final class SessionOverviewController {
         mTerminalAddGridHeld = false;
         if (!settle) {
             for (SessionOverviewCardView.Card card : mCards) {
-                card.views.root.animate().cancel();
-                card.views.root.setTranslationX(0f);
-                card.views.root.setTranslationY(0f);
+                resetCardRootTranslation(card);
             }
             // The closing cleanup is the last owner of the held snapshot. Any structural offset
             // that was part of that snapshot must be dropped with the translations.
-            if (mViews.scrollView instanceof SessionOverviewScrollView) {
-                ((SessionOverviewScrollView) mViews.scrollView).finishContentTransition();
-            }
+            finishScrollContentTransition();
             return;
         }
 
@@ -1241,9 +1321,20 @@ public final class SessionOverviewController {
             return;
         }
         for (SessionOverviewCardView.Card card : mCards) {
-            card.views.root.animate().cancel();
-            card.views.root.setTranslationX(0f);
-            card.views.root.setTranslationY(0f);
+            resetCardRootTranslation(card);
+        }
+    }
+
+    private static void resetCardRootTranslation(@NonNull SessionOverviewCardView.Card card) {
+        final View root = card.views.root;
+        root.animate().cancel();
+        root.setTranslationX(0f);
+        root.setTranslationY(0f);
+    }
+
+    private void finishScrollContentTransition() {
+        if (mViews.scrollView instanceof SessionOverviewScrollView) {
+            ((SessionOverviewScrollView) mViews.scrollView).finishContentTransition();
         }
     }
 
@@ -1365,6 +1456,12 @@ public final class SessionOverviewController {
         return showNow(service);
     }
 
+    private void dismissTransientPopupsForOverview() {
+        mAddButtonVisibility.cancelHide();
+        mHost.dismissAutoCompleteSuggestions();
+        mHost.dismissMessageHistoryPopup();
+    }
+
     /**
      * Hide the IME before the source pixels are captured.
      *
@@ -1392,9 +1489,7 @@ public final class SessionOverviewController {
         // visible during the wait; only the frame is deferred.
         mOpeningBackgroundPending = true;
         mShowing = true;
-        mAddButtonVisibility.cancelHide();
-        mHost.dismissAutoCompleteSuggestions();
-        mHost.dismissMessageHistoryPopup();
+        dismissTransientPopupsForOverview();
         final View focused = mHost.getCurrentFocus();
         KeyboardUtils.hideSoftKeyboard(mHost.getContext(), focused != null ? focused : mViews.overlay);
         // The keyboard may already have finished hiding while this method was running. Check the
@@ -1447,12 +1542,16 @@ public final class SessionOverviewController {
         mHost.onSessionOverviewClosed(false);
     }
 
+    private void cancelAddButtonOpeningFlights() {
+        mAddButtonMorph.cancel();
+        mHost.releaseOverviewOpeningLift();
+        mTabAddFlight.cancel();
+    }
+
     private void installOpeningAddButton() {
         if (isAtSessionLimit()) {
             // Nothing can be added, so there is no pencil to take over and no plus to reveal.
-            mAddButtonMorph.cancel();
-            mHost.releaseOverviewOpeningLift();
-            mTabAddFlight.cancel();
+            cancelAddButtonOpeningFlights();
             mAddButtonVisibility.setVisible(false);
             return;
         }
@@ -1503,9 +1602,7 @@ public final class SessionOverviewController {
         discardTransition(transition);
         mHost.cancelExtraKeysPanelOverview();
         mAnimatedExtraKeysPanel = null;
-        mAddButtonMorph.cancel();
-        mHost.releaseOverviewOpeningLift();
-        mTabAddFlight.cancel();
+        cancelAddButtonOpeningFlights();
         mHost.restoreTextInputPanelAfterOverview(true);
         mHost.updateToggleTextInputButtonIcon();
         mAddButtonVisibility.setVisible(false);
@@ -1535,9 +1632,7 @@ public final class SessionOverviewController {
         setPtySizeClaimsSuspended(true);
         // A quick close/reopen can still have the previous shrink-and-fade in flight. Drop it
         // before the new opening decides between the pencil morph and the plain reveal.
-        mAddButtonVisibility.cancelHide();
-        mHost.dismissAutoCompleteSuggestions();
-        mHost.dismissMessageHistoryPopup();
+        dismissTransientPopupsForOverview();
         // Capture the always-on extra-keys panel before the input panel hide changes which
         // bottom strip is visible. It gets a slide-and-fade of its own; every other live view
         // is still hidden in one frame.
@@ -1818,15 +1913,17 @@ public final class SessionOverviewController {
         clearScrollRestoreAfterLayout();
     }
 
-    private void cancelRunningTransitions() {
-        // The flight refers to cards and tabs that are about to disappear. Put everything back
-        // in its final place before the overlay is hidden or the card list is released.
+    private void cancelTransitionChain() {
         cancelTransition();
         cancelPendingClosingSelection();
         cancelClosingTransition();
-        if (mViews.scrollView instanceof SessionOverviewScrollView) {
-            ((SessionOverviewScrollView) mViews.scrollView).finishContentTransition();
-        }
+    }
+
+    private void cancelRunningTransitions() {
+        // The flight refers to cards and tabs that are about to disappear. Put everything back
+        // in its final place before the overlay is hidden or the card list is released.
+        cancelTransitionChain();
+        finishScrollContentTransition();
         if (mLayoutTransition != null) {
             mLayoutTransition.finishNow();
         }
@@ -1978,13 +2075,19 @@ public final class SessionOverviewController {
      * {@code GONE}, so making it visible always schedules a traversal; waiting for its global
      * layout avoids computing card targets from the previous window shape.
      */
-    private void scheduleScrollRestoreAfterLayout() {
-        clearScrollRestoreAfterLayout();
+    @Nullable
+    private ViewTreeObserver liveGridObserverOrNull() {
         if (mViews.grid == null) {
-            return;
+            return null;
         }
         final ViewTreeObserver observer = mViews.grid.getViewTreeObserver();
-        if (!observer.isAlive()) {
+        return observer.isAlive() ? observer : null;
+    }
+
+    private void scheduleScrollRestoreAfterLayout() {
+        clearScrollRestoreAfterLayout();
+        final ViewTreeObserver observer = liveGridObserverOrNull();
+        if (observer == null) {
             return;
         }
 
@@ -2096,11 +2199,6 @@ public final class SessionOverviewController {
         return liftStart != null && liftStart.addButtonSource != null;
     }
 
-    private static int indexOfSession(@Nullable TermuxService service,
-                                      @NonNull com.termux.terminal.TerminalSession session) {
-        return service != null ? service.getIndexOfSession(session) : -1;
-    }
-
     /**
      * Apply the target tab's final selection and scroll while the overview still hides the
      * strip, then start the expansion. This gives a background card the same tab flight as the
@@ -2116,7 +2214,7 @@ public final class SessionOverviewController {
         }
         final TermuxService service = mHost.getTermuxService();
         final TabStripMetrics.Ops tabs = mHost.getTabsStripOps();
-        final int index = indexOfSession(service, card.model.session);
+        final int index = TermuxService.indexOfSession(service, card.model.session);
         if (tabs == null || index < 0) {
             beginClosingExpansion(card, liftStart);
             return;
@@ -2229,10 +2327,10 @@ public final class SessionOverviewController {
     private void positionTabStripForSession(@androidx.annotation.NonNull com.termux.terminal.TerminalSession session) {
         com.termux.app.TermuxService service = this.mHost.getTermuxService();
         TabStripMetrics.Ops tabs = this.mHost.getTabsStripOps();
-        if (service == null || tabs == null) {
+        if (tabs == null) {
             return;
         }
-        int index = service.getIndexOfSession(session);
+        int index = TermuxService.indexOfSession(service, session);
         if (index < 0) {
             return;
         }
@@ -2280,16 +2378,13 @@ public final class SessionOverviewController {
         card.views.root.setPivotX(card.views.root.getWidth() / 2.0f);
         card.views.root.setPivotY(card.views.root.getHeight() / 2.0f);
         android.animation.ValueAnimator animator = com.termux.app.terminal.overview.OverviewAppearanceAnimation.hideAnimator(card.views.root);
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mCardCloseAnimator != animation || mClosingCardAnimation != card) {
-                    return;
-                }
-                mCardCloseAnimator = null;
-                mClosingCardAnimation = null;
-                finishCardClose(card);
+        com.termux.view.support.AnimatorUtils.onEnd(animator, animation -> {
+            if (mCardCloseAnimator != animation || mClosingCardAnimation != card) {
+                return;
             }
+            mCardCloseAnimator = null;
+            mClosingCardAnimation = null;
+            finishCardClose(card);
         });
         this.mCardCloseAnimator = animator;
         animator.start();
@@ -2326,13 +2421,17 @@ public final class SessionOverviewController {
         }
     }
 
-    @Nullable
-    private static com.termux.terminal.TerminalSession terminalSessionOf(
-            @Nullable com.termux.shared.termux.shell.command.runner.terminal.TermuxSession termuxSession) {
-        if (termuxSession == null) {
-            return null;
+    private static java.util.List<com.termux.terminal.TerminalSession> terminalSessionsOf(
+            @androidx.annotation.NonNull java.util.List<com.termux.shared.termux.shell.command.runner.terminal.TermuxSession> sessions) {
+        final java.util.List<com.termux.terminal.TerminalSession> terminals =
+                new java.util.ArrayList<>(sessions.size());
+        for (com.termux.shared.termux.shell.command.runner.terminal.TermuxSession termuxSession : sessions) {
+            final com.termux.terminal.TerminalSession session = sessionOf(termuxSession);
+            if (session != null) {
+                terminals.add(session);
+            }
         }
-        return termuxSession.getTerminalSession();
+        return terminals;
     }
 
     /** True when every card matches the next non-null session in the same order. */
@@ -2340,11 +2439,7 @@ public final class SessionOverviewController {
             @androidx.annotation.NonNull java.util.List<SessionOverviewCardView.Card> cards,
             @androidx.annotation.NonNull java.util.List<com.termux.shared.termux.shell.command.runner.terminal.TermuxSession> sessions) {
         int cardIndex = 0;
-        for (com.termux.shared.termux.shell.command.runner.terminal.TermuxSession termuxSession : sessions) {
-            final com.termux.terminal.TerminalSession session = terminalSessionOf(termuxSession);
-            if (session == null) {
-                continue;
-            }
+        for (com.termux.terminal.TerminalSession session : terminalSessionsOf(sessions)) {
             if (cardIndex >= cards.size() || cards.get(cardIndex).model.session != session) {
                 return false;
             }
@@ -2366,11 +2461,7 @@ public final class SessionOverviewController {
         }
         int oldIndex = 0;
         int newCount = 0;
-        for (com.termux.shared.termux.shell.command.runner.terminal.TermuxSession termuxSession : sessions) {
-            final com.termux.terminal.TerminalSession session = terminalSessionOf(termuxSession);
-            if (session == null) {
-                continue;
-            }
+        for (com.termux.terminal.TerminalSession session : terminalSessionsOf(sessions)) {
             while (oldIndex < cards.size() && cards.get(oldIndex).model.session != session) {
                 oldIndex++;
             }
@@ -2463,8 +2554,7 @@ public final class SessionOverviewController {
         }
         applyOverviewBackground();
         rebuildOrRetainCards(sessions, reuseCards);
-        if (this.mCards.isEmpty()) {
-            hide(false);
+        if (hideIfNoCards()) {
             return;
         }
         this.mViews.grid.requestLayout();
@@ -2529,10 +2619,7 @@ public final class SessionOverviewController {
             if (added.size() == 1) {
                 com.termux.app.terminal.overview.SessionOverviewCardView.Card flightCard = added.get(0);
                 this.mTerminalAddFlight.setCard(flightCard);
-                this.mAddTabFlight.attachCard(flightCard);
-                prepareFlightCard(flightCard);
-                refreshTitles();
-                this.mViews.grid.requestLayout();
+                prepareAdditionFlightCard(flightCard);
                 animateAddedCards(added, oldCenters, flightCard, false, true);
                 this.mPreviewScheduler.scheduleAll();
                 postTerminalAddTimeout();
@@ -2542,10 +2629,7 @@ public final class SessionOverviewController {
         }
         if (this.mAddTabFlight.isArmed() && added.size() == 1) {
             com.termux.app.terminal.overview.SessionOverviewCardView.Card flightCard = added.get(0);
-            this.mAddTabFlight.attachCard(flightCard);
-            prepareFlightCard(flightCard);
-            refreshTitles();
-            this.mViews.grid.requestLayout();
+            prepareAdditionFlightCard(flightCard);
             animateAddedCards(added, oldCenters, flightCard, true, false);
             this.mPreviewScheduler.scheduleAll();
             postAddTabFlightTimeout();
@@ -2560,6 +2644,13 @@ public final class SessionOverviewController {
         this.mPreviewScheduler.scheduleAll();
     }
 
+    private void prepareAdditionFlightCard(@NonNull SessionOverviewCardView.Card flightCard) {
+        this.mAddTabFlight.attachCard(flightCard);
+        prepareFlightCard(flightCard);
+        refreshTitles();
+        this.mViews.grid.requestLayout();
+    }
+
     private boolean retainCards(@androidx.annotation.NonNull java.util.List<com.termux.shared.termux.shell.command.runner.terminal.TermuxSession> sessions) {
         if (!cardsMatchGrid()) {
             return false;
@@ -2569,11 +2660,7 @@ public final class SessionOverviewController {
             bySession.put(card.model.session, card);
         }
         final java.util.List<com.termux.app.terminal.overview.SessionOverviewCardView.Card> ordered = new java.util.ArrayList<>(this.mCards.size());
-        for (com.termux.shared.termux.shell.command.runner.terminal.TermuxSession termuxSession : sessions) {
-            final com.termux.terminal.TerminalSession session = sessionOf(termuxSession);
-            if (session == null) {
-                continue;
-            }
+        for (com.termux.terminal.TerminalSession session : terminalSessionsOf(sessions)) {
             final com.termux.app.terminal.overview.SessionOverviewCardView.Card card = bySession.remove(session);
             if (card == null) {
                 return false;
@@ -2626,11 +2713,7 @@ public final class SessionOverviewController {
         }
         final java.util.List<com.termux.terminal.TerminalSession> addedSessions = new java.util.ArrayList<>();
         int cardIndex = 0;
-        for (com.termux.shared.termux.shell.command.runner.terminal.TermuxSession termuxSession : sessions) {
-            final com.termux.terminal.TerminalSession session = sessionOf(termuxSession);
-            if (session == null) {
-                continue;
-            }
+        for (com.termux.terminal.TerminalSession session : terminalSessionsOf(sessions)) {
             if (cardIndex < this.mCards.size()) {
                 if (this.mCards.get(cardIndex).model.session != session) {
                     return null;
@@ -2900,9 +2983,7 @@ public final class SessionOverviewController {
         if (this.mLayoutTransition != null) {
             this.mLayoutTransition.finishNow();
         }
-        if (this.mViews.scrollView instanceof com.termux.app.terminal.overview.SessionOverviewScrollView) {
-            ((com.termux.app.terminal.overview.SessionOverviewScrollView) this.mViews.scrollView).finishContentTransition();
-        }
+        finishScrollContentTransition();
         for (com.termux.app.terminal.overview.SessionOverviewCardView.Card card : this.mCards) {
             card.views.root.setTranslationX(0.0f);
             card.views.root.setTranslationY(0.0f);
@@ -3004,12 +3085,24 @@ public final class SessionOverviewController {
         return newOrder.size() == this.mCards.size() && newOrder.containsAll(this.mCards);
     }
 
-    private void rebuildCards(@androidx.annotation.NonNull com.termux.app.TermuxService service) {
-        buildCards(service.getTermuxSessions());
+    private boolean hideIfNoCards() {
+        if (!this.mCards.isEmpty()) {
+            return false;
+        }
+        hide(false);
+        return true;
+    }
+
+    private void requestGridLayoutAndSchedulePreviews() {
         if (this.mViews.grid != null) {
             this.mViews.grid.requestLayout();
         }
         this.mPreviewScheduler.scheduleAll();
+    }
+
+    private void rebuildCards(@androidx.annotation.NonNull com.termux.app.TermuxService service) {
+        buildCards(service.getTermuxSessions());
+        requestGridLayoutAndSchedulePreviews();
     }
 
     private void rebuildCardsFrom(
@@ -3019,20 +3112,16 @@ public final class SessionOverviewController {
             tabs.updateTabs(serviceSessions);
         }
         buildCards(serviceSessions);
-        if (this.mCards.isEmpty()) {
-            hide(false);
+        if (hideIfNoCards()) {
             return;
         }
-        if (this.mViews.grid != null) {
-            this.mViews.grid.requestLayout();
-        }
-        this.mPreviewScheduler.scheduleAll();
+        requestGridLayoutAndSchedulePreviews();
     }
 
     private void scrollToActiveTab(@androidx.annotation.NonNull TabStripMetrics.Ops tabs,
                                    @androidx.annotation.NonNull com.termux.app.TermuxService service) {
         final com.termux.terminal.TerminalSession current = this.mHost.getCurrentSession();
-        final int activeIndex = current != null ? service.getIndexOfSession(current) : -1;
+        final int activeIndex = TermuxService.indexOfSession(service, current);
         if (activeIndex >= 0) {
             tabs.scrollToTabSession(current, activeIndex, true);
         }
@@ -3096,20 +3185,14 @@ public final class SessionOverviewController {
             cancelOpeningPreparation(false);
             return;
         }
-        this.mTabAddFlight.cancel();
-        cancelAddTabFlight(false, false);
-        if (this.mClosingTransition == null) {
-            cancelTerminalAddFlight(false, false);
-        }
+        cancelLifecycleFlights();
         if (this.mShowing) {
             this.mActivityStopped = true;
             this.mPreviewScheduler.cancelAllRetries(this.mCards);
             cancelOpeningGesture();
             this.mAddButtonMorph.cancel();
             cancelCardCloseAnimation();
-            cancelTransition();
-            cancelPendingClosingSelection();
-            cancelClosingTransition();
+            cancelTransitionChain();
             this.mAddButtonVisibility.cancelHide();
             if (isAtSessionLimit()) {
                 this.mAddButtonVisibility.setVisible(false);
@@ -3120,9 +3203,7 @@ public final class SessionOverviewController {
                     com.termux.app.terminal.overview.OverviewAppearanceAnimation.reset(this.mViews.addButton);
                 }
             }
-            if (this.mViews.scrollView instanceof com.termux.app.terminal.overview.SessionOverviewScrollView) {
-                ((com.termux.app.terminal.overview.SessionOverviewScrollView) this.mViews.scrollView).finishContentTransition();
-            }
+            finishScrollContentTransition();
             this.mHost.keepExtraKeysPanelHiddenForOverview();
             if (this.mDragController != null) {
                 this.mDragController.cancelForModelChange();
@@ -3172,15 +3253,19 @@ public final class SessionOverviewController {
         this.mPreviewScheduler.scheduleAll();
     }
 
-    public void onActivityDestroyed() {
-        trimRendererCaches();
-        this.mRasterizer.shutdown();
-        this.mPreviewScheduler.stopObservingAllSessions();
+    private void cancelLifecycleFlights() {
         this.mTabAddFlight.cancel();
         cancelAddTabFlight(false, false);
         if (this.mClosingTransition == null) {
             cancelTerminalAddFlight(false, false);
         }
+    }
+
+    public void onActivityDestroyed() {
+        trimRendererCaches();
+        this.mRasterizer.shutdown();
+        this.mPreviewScheduler.stopObservingAllSessions();
+        cancelLifecycleFlights();
         if (this.mShowing) {
             onActivityStopped();
             clearScrollRestoreAfterLayout();
@@ -3616,20 +3701,31 @@ public final class SessionOverviewController {
                 || transition.session == null) {
             return;
         }
-        final TerminalView terminal = mHost.getActiveTerminalView();
-        if (terminal == null) {
-            return;
-        }
         final Rect rect = OverviewGhostGeometry.offsetRect(
                 transition.scrollbarMarksSourceWindow, origin);
-        final ScrollbarMarksView ghost =
-                createScrollbarMarksGhost(terminal, transition.session, rect);
+        installScrollbarMarksGhost(transition, transition.session, rect, 1f);
+    }
+
+    private void installScrollbarMarksGhost(@NonNull FlightGhosts transition,
+                                            @NonNull TerminalSession session,
+                                            @NonNull Rect rect, float alpha) {
+        final ScrollbarMarksView ghost = createActiveScrollbarMarksGhost(session, rect);
         if (ghost == null) {
             return;
         }
-        ghost.setAlpha(1f);
+        ghost.setAlpha(alpha);
         mViews.ghostLayer.addView(ghost);
         transition.scrollbarMarksGhost = ghost;
+    }
+
+    @Nullable
+    private ScrollbarMarksView createActiveScrollbarMarksGhost(@NonNull TerminalSession session,
+                                                               @NonNull Rect rect) {
+        final TerminalView terminal = mHost.getActiveTerminalView();
+        if (terminal == null) {
+            return null;
+        }
+        return createScrollbarMarksGhost(terminal, session, rect);
     }
 
     /**
@@ -3704,12 +3800,9 @@ public final class SessionOverviewController {
                                               @NonNull RectF localBounds,
                                               @NonNull ScrollBoundsComputer computer) {
         final TerminalView geometryView = mHost.getActiveTerminalView();
-        if (geometryView == null || geometryView.getWidth() <= 0
-                || geometryView.getHeight() <= 0) {
-            return false;
-        }
         final TerminalEmulator emulator = session.getEmulator();
-        if (emulator == null) {
+        if (geometryView == null || geometryView.getWidth() <= 0
+                || geometryView.getHeight() <= 0 || emulator == null) {
             return false;
         }
 
@@ -3895,11 +3988,11 @@ public final class SessionOverviewController {
      */
     private boolean installOpeningTabStripGhost(@NonNull Transition transition,
                                                 @NonNull int[] origin) {
-        if (mViews.ghostLayer == null || mViews.tabPanel == null) {
+        if (mViews.ghostLayer == null) {
             return false;
         }
-        final Rect panelWindow = OverviewGhostGeometry.windowRectOf(mViews.tabPanel);
-        if (panelWindow.isEmpty()) {
+        final Rect panelWindow = tabPanelWindowOrNull();
+        if (panelWindow == null) {
             return false;
         }
         final SessionOverviewTabStripGhostView ghost = tabGhostBuilder()
@@ -4417,20 +4510,17 @@ public final class SessionOverviewController {
         if (transition.terminalGhost != null) {
             transition.terminalGhost.setImageDrawable(null);
         }
+        clearGhostLayerAndBackdrop();
+        releaseFrame(transition);
+        transition.releaseGhostViews();
+    }
+
+    /** Drop every temporary ghost and the backdrop cut-out shared by both flight directions. */
+    private void clearGhostLayerAndBackdrop() {
         if (mViews.ghostLayer != null) {
             mViews.ghostLayer.removeAllViews();
         }
         mBackdropHole = null;
-        releaseFrame(transition);
-        transition.terminalGhost = null;
-        transition.terminalOutline = null;
-        transition.tabPanelGhost = null;
-        removeScrollbarGhost(transition.scrollbarMarksGhost);
-        transition.scrollbarMarksGhost = null;
-        removeScrollbarGhost(transition.scrollbarThumbGhost);
-        transition.scrollbarThumbGhost = null;
-        removeScrollbarGhost(transition.scrollToBottomButtonGhost);
-        transition.scrollToBottomButtonGhost = null;
     }
 
     /** Release sources captured for a transition that was never installed. */
@@ -4568,6 +4658,14 @@ public final class SessionOverviewController {
                                @NonNull SessionOverviewCardView.Card card,
                                @NonNull int[] origin) {
         return liftStart != null ? new Rect(liftStart.previewRect) : localRect(card.views.preview, origin);
+    }
+
+    @Nullable
+    private TabStripMetrics.Ops closingTabsOpsOrNull() {
+        if (mViews.ghostLayer == null) {
+            return null;
+        }
+        return mHost.getTabsStripOps();
     }
 
     private static boolean isUsableRect(@Nullable Rect rect) {
@@ -4763,22 +4861,11 @@ public final class SessionOverviewController {
         if (mViews.ghostLayer == null) {
             return;
         }
-        final TerminalView terminal = mHost.getActiveTerminalView();
-        if (terminal == null) {
-            return;
-        }
         final Rect rect = new Rect();
         if (!resolveScrollbarMarksRect(transition.session, origin, rect)) {
             return;
         }
-        final ScrollbarMarksView ghost =
-                createScrollbarMarksGhost(terminal, transition.session, rect);
-        if (ghost == null) {
-            return;
-        }
-        ghost.setAlpha(0f);
-        mViews.ghostLayer.addView(ghost);
-        transition.scrollbarMarksGhost = ghost;
+        installScrollbarMarksGhost(transition, transition.session, rect, 0f);
     }
 
     /**
@@ -4914,14 +5001,21 @@ public final class SessionOverviewController {
      * real thumb instead of painting a handle over the strip.</p>
      */
     private boolean scrollbarThumbUnderTabPanel(@NonNull Rect thumbWindow) {
-        if (mViews.tabPanel == null || !mHost.isTabPanelOverTerminal()) {
+        if (!mHost.isTabPanelOverTerminal()) {
             return false;
+        }
+        final Rect panelWindow = tabPanelWindowOrNull();
+        return panelWindow != null && Rect.intersects(thumbWindow, panelWindow);
+    }
+
+    /** Window rectangle of the tab panel, or null when it has no laid-out area. */
+    @Nullable
+    private Rect tabPanelWindowOrNull() {
+        if (mViews.tabPanel == null) {
+            return null;
         }
         final Rect panelWindow = OverviewGhostGeometry.windowRectOf(mViews.tabPanel);
-        if (panelWindow.isEmpty()) {
-            return false;
-        }
-        return Rect.intersects(thumbWindow, panelWindow);
+        return panelWindow.isEmpty() ? null : panelWindow;
     }
 
     /**
@@ -4935,11 +5029,11 @@ public final class SessionOverviewController {
      */
     private void installClosingTabStripGhost(@NonNull ClosingTransition transition,
                                              @NonNull int[] origin) {
-        if (mViews.ghostLayer == null || mViews.tabPanel == null) {
+        if (mViews.ghostLayer == null) {
             return;
         }
-        final Rect panelWindow = OverviewGhostGeometry.windowRectOf(mViews.tabPanel);
-        if (panelWindow.isEmpty()) {
+        final Rect panelWindow = tabPanelWindowOrNull();
+        if (panelWindow == null) {
             return;
         }
         final OverviewTabGhostBuilder builder = tabGhostBuilder();
@@ -5037,10 +5131,7 @@ public final class SessionOverviewController {
      */
     private void installClosingTabVisuals(@NonNull ClosingTransition transition,
                                           @NonNull int[] origin) {
-        if (mViews.ghostLayer == null) {
-            return;
-        }
-        final TabStripMetrics.Ops tabs = mHost.getTabsStripOps();
+        final TabStripMetrics.Ops tabs = closingTabsOpsOrNull();
         if (tabs == null) {
             return;
         }
@@ -5073,13 +5164,10 @@ public final class SessionOverviewController {
             return;
         }
         final View targetTab = tabs.findTabForSession(card.model.session);
-        if (targetTab == null || !targetTab.isShown()) {
-            return;
-        }
         // Read the full strip bounds, not just the visible intersection: a tab may be scrolled
         // partly out of view and still be the right landing spot for its ghost.
-        final Rect targetBounds = localRect(targetTab, origin);
-        if (!isUsableRect(targetBounds)) {
+        final Rect targetBounds = visibleTabBounds(targetTab, origin);
+        if (targetBounds == null) {
             return;
         }
 
@@ -5214,11 +5302,7 @@ public final class SessionOverviewController {
         final SessionOverviewTabGhostView ghost =
                 new SessionOverviewTabGhostView(mHost.getContext());
         final SessionOverviewTabTitleView title = ghost.title();
-        title.setMaxLines(card.views.tab.getMaxLines());
-        title.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        // The card title and the strip title both include font padding; keeping it here avoids a
-        // baseline jump when the ghost lands.
-        title.setIncludeFontPadding(true);
+        OverviewGhostStyle.applyTitleMetrics(title, card.views.tab);
         title.setLineSpacing(card.views.tab.getLineSpacingExtra() * scale,
                 card.views.tab.getLineSpacingMultiplier());
         title.setFullTitle(card.model.fullTitle);
@@ -5320,16 +5404,13 @@ public final class SessionOverviewController {
         if (!canInstallClosingNewTabGhost(transition)) {
             return;
         }
-        final TabStripMetrics.Ops tabs = mHost.getTabsStripOps();
+        final TabStripMetrics.Ops tabs = closingTabsOpsOrNull();
         if (tabs == null) {
             return;
         }
         final View targetTab = tabs.findTabForSession(transition.session);
-        if (!isLaidOutVisibleTab(targetTab)) {
-            return;
-        }
-        final Rect targetBounds = localRect(targetTab, origin);
-        if (!isUsableRect(targetBounds)) {
+        final Rect targetBounds = visibleTabBounds(targetTab, origin);
+        if (targetBounds == null) {
             return;
         }
         // Check the scroll viewport, not just the panel. A tab can be inside the panel but
@@ -5360,6 +5441,14 @@ public final class SessionOverviewController {
             return false;
         }
         return tab.getWidth() > 0 && tab.getHeight() > 0;
+    }
+
+    @Nullable
+    private Rect visibleTabBounds(@Nullable View tab, @NonNull int[] origin) {
+        if (!isLaidOutVisibleTab(tab)) {
+            return null;
+        }
+        return usableLocalRect(tab, origin);
     }
 
     private boolean isTabInsideViewportClip(@NonNull Rect targetBounds,
@@ -6054,17 +6143,10 @@ public final class SessionOverviewController {
         // the grid only while it is on screen; drop that snapshot before restoring the final card
         // geometry. The reset below then leaves the grid in its post-add layout.
         releaseTerminalAddGridHold(false);
-        if (mViews.scrollView instanceof SessionOverviewScrollView) {
-            ((SessionOverviewScrollView) mViews.scrollView).finishContentTransition();
-        }
+        finishScrollContentTransition();
         transition.card.views.preview.setAlpha(1f);
         transition.card.views.preview.setVisibility(View.VISIBLE);
-        for (SessionOverviewCardView.Card card : mCards) {
-            SessionOverviewCardView.resetVisual(card.views.root);
-        }
-        if (mViews.grid != null) {
-            mViews.grid.setAlpha(1f);
-        }
+        resetCardVisuals();
         // resetVisual() above also restores a hovered card frozen in its lifted transform.
         mCardBinder.setOutlineSuppressed(transition.card, false);
         transition.card.views.tab.setAlpha(transition.tabBaseAlpha);
@@ -6113,23 +6195,12 @@ public final class SessionOverviewController {
             ((TopCropImageView) transition.terminalGhost).setImageAlpha(255);
             transition.terminalGhost.setImageDrawable(null);
         }
-        if (mViews.ghostLayer != null) {
-            mViews.ghostLayer.removeAllViews();
-        }
-        mBackdropHole = null;
+        clearGhostLayerAndBackdrop();
         if (transition.frame != null) {
             transition.frame.release();
             transition.frame = null;
         }
-        transition.terminalGhost = null;
-        transition.terminalOutline = null;
-        transition.tabPanelGhost = null;
-        removeScrollbarGhost(transition.scrollbarMarksGhost);
-        transition.scrollbarMarksGhost = null;
-        removeScrollbarGhost(transition.scrollbarThumbGhost);
-        transition.scrollbarThumbGhost = null;
-        removeScrollbarGhost(transition.scrollToBottomButtonGhost);
-        transition.scrollToBottomButtonGhost = null;
+        transition.releaseGhostViews();
     }
 
     @Nullable
@@ -6157,6 +6228,12 @@ public final class SessionOverviewController {
     }
 
     /** Rebased bounds of a view written into {@code out}; {@code location} is reused. */
+    @Nullable
+    private Rect usableLocalRect(@NonNull View view, @NonNull int[] origin) {
+        final Rect bounds = localRect(view, origin);
+        return isUsableRect(bounds) ? bounds : null;
+    }
+
     private static boolean localRect(@NonNull View view, @NonNull int[] origin,
                                      @NonNull int[] location, @NonNull Rect out) {
         if (!view.isAttachedToWindow()) {
@@ -6416,11 +6493,11 @@ public final class SessionOverviewController {
      * The listener is one-shot and self-removing; it only runs while a gesture owns the grid.
      */
     private void scheduleOpeningGridReadyAfterLayout() {
-        if (!mOpeningGestureActive || mViews.grid == null) {
+        if (!mOpeningGestureActive) {
             return;
         }
-        final ViewTreeObserver observer = mViews.grid.getViewTreeObserver();
-        if (!observer.isAlive()) {
+        final ViewTreeObserver observer = liveGridObserverOrNull();
+        if (observer == null) {
             return;
         }
         observer.addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener() {
@@ -6461,15 +6538,22 @@ public final class SessionOverviewController {
                 || !mShowing || mActivityStopped || mOpeningPreparation.isPending()) {
             return;
         }
-        if (!mGestureSelectionArmed) {
-            tryArmOpeningGesture();
+        if (armOpeningGestureIfNeeded()) {
             return;
         }
-        if (mPendingGestureRelease) {
-            dispatchPendingGestureRelease();
-        } else {
-            applyHoverTarget();
+        applyHoverOrPendingRelease();
+    }
+
+    /**
+     * Arm the opening gesture once the grid is ready, returning true when the caller should stop
+     * this pass and let the arm path finish initialising the hit-test state.
+     */
+    private boolean armOpeningGestureIfNeeded() {
+        if (mGestureSelectionArmed) {
+            return false;
         }
+        tryArmOpeningGesture();
+        return true;
     }
 
     /**
@@ -6510,6 +6594,10 @@ public final class SessionOverviewController {
         }
 
         mGestureSelectionArmed = true;
+        applyHoverOrPendingRelease();
+    }
+
+    private void applyHoverOrPendingRelease() {
         if (mPendingGestureRelease) {
             dispatchPendingGestureRelease();
         } else {
@@ -6565,8 +6653,7 @@ public final class SessionOverviewController {
         if (mOpeningPreparation.isPending() || !mOpeningGestureGridReady) {
             return;
         }
-        if (!mGestureSelectionArmed) {
-            tryArmOpeningGesture();
+        if (armOpeningGestureIfNeeded()) {
             return;
         }
         updateAutoScrollEdge(windowX, windowY);
@@ -6578,11 +6665,7 @@ public final class SessionOverviewController {
         // The button is painted above the grid, so it is the first target. Its hover stops edge
         // auto-scroll: the button is fixed in the corner and must not slide under the finger.
         if (mAddButtonHover.findAt(mHoverWindowX, mHoverWindowY)) {
-            if (mHoverCard != null) {
-                final SessionOverviewCardView.Card previous = mHoverCard;
-                mHoverCard = null;
-                previous.views.root.setHoverHighlight(false);
-            }
+            clearCardHover();
             mAddButtonHover.setHovered(true);
             stopAutoScroll();
             return;
@@ -6673,12 +6756,7 @@ public final class SessionOverviewController {
             stopAutoScroll();
             return;
         }
-        if (mAutoScrollPosted) {
-            return;
-        }
-        mAutoScrollPosted = true;
-        mAutoScrollLastTimeMs = SystemClock.uptimeMillis();
-        mViews.scrollView.postOnAnimation(mAutoScrollRunnable);
+        mAutoScroll.request(mViews.scrollView, mAutoScrollRunnable);
     }
 
     /**
@@ -6688,6 +6766,7 @@ public final class SessionOverviewController {
      * stays in the band; stops as soon as it leaves.
      */
     private void autoScrollStep() {
+        mAutoScroll.onFrameStart();
         if (!mShowing || mActivityStopped || mClosingTransition != null
                 || mPendingClosingCard != null || mViews.scrollView == null) {
             stopAutoScroll();
@@ -6699,9 +6778,7 @@ public final class SessionOverviewController {
         }
         mViews.scrollView.getLocationInWindow(mScratchLocation);
         final int viewportHeight = mViews.scrollView.getHeight();
-        final long now = SystemClock.uptimeMillis();
-        final float frameRatio = FrameTiming.ratio(now, mAutoScrollLastTimeMs);
-        mAutoScrollLastTimeMs = now;
+        final float frameRatio = mAutoScroll.beginFrame(SystemClock.uptimeMillis());
 
         final int step = SessionOverviewReorderMath.autoScrollStep(
                 mHoverWindowY - mScratchLocation[1], viewportHeight,
@@ -6712,15 +6789,11 @@ public final class SessionOverviewController {
         }
         mViews.scrollView.scrollBy(0, step);
         applyHoverTarget();
-        mViews.scrollView.postOnAnimation(mAutoScrollRunnable);
+        mAutoScroll.repost(mViews.scrollView, mAutoScrollRunnable);
     }
 
     private void stopAutoScroll() {
-        if (mViews.scrollView != null) {
-            mViews.scrollView.removeCallbacks(mAutoScrollRunnable);
-        }
-        mAutoScrollPosted = false;
-        mAutoScrollLastTimeMs = 0L;
+        mAutoScroll.stop(mViews.scrollView, mAutoScrollRunnable);
     }
 
     /** Animate the add button back to rest and restore the previously hovered card. */
@@ -7039,10 +7112,7 @@ public final class SessionOverviewController {
     private void buildCards(@NonNull List<TermuxSession> sessions) {
         releaseCards();
         for (TermuxSession termuxSession : sessions) {
-            if (termuxSession == null) {
-                continue;
-            }
-            final TerminalSession session = termuxSession.getTerminalSession();
+            final TerminalSession session = sessionOf(termuxSession);
             if (session == null) {
                 continue;
             }
@@ -7066,14 +7136,10 @@ public final class SessionOverviewController {
      */
     @NonNull
     private SessionOverviewCardView.Card createCard(@NonNull TerminalSession session) {
-        final SessionOverviewCardView root =
-                (SessionOverviewCardView) mViews.inflater.inflate(
-                        R.layout.item_session_overview_card, mViews.grid, false);
-        final ImageView preview = root.findViewById(R.id.session_overview_preview);
-        final SessionOverviewTabTitleView tab =
-                root.findViewById(R.id.session_overview_tab);
-        final ImageButton close = root.findViewById(R.id.session_overview_close);
-        final SessionOverviewCardView.Card card = new SessionOverviewCardView.Card(root, preview, tab, close, session);
+        final SessionOverviewCardView.Card card =
+                SessionOverviewCardView.Card.inflate(mViews.inflater, mViews.grid, session);
+        final SessionOverviewCardView root = card.views.root;
+        final ImageButton close = card.views.close;
         root.setOnClickListener(v -> selectSession(card.model.session));
         if (mDragController != null) {
             root.setOnTouchListener((view, event) -> mDragController.onTouch(root, event));
@@ -7111,14 +7177,9 @@ public final class SessionOverviewController {
         // of the opening transition itself, and the morph's layout listener follows any bottom-
         // strip shift, so the flight can retarget instead of ending on the first IME frame.
         cancelCardCloseAnimation();
-        if (mLayoutTransition != null) {
-            mLayoutTransition.finishNow();
-        }
         // A viewport change cancels every positional animation, including the independent
         // opening/reveal scroll settle, before the new geometry is applied.
-        if (mViews.scrollView instanceof SessionOverviewScrollView) {
-            ((SessionOverviewScrollView) mViews.scrollView).finishContentTransition();
-        }
+        finishLayoutAndScrollTransitions();
         if (mDragController != null) {
             mDragController.cancelForModelChange();
         }
@@ -7138,10 +7199,7 @@ public final class SessionOverviewController {
             return;
         }
         applyOverviewBackground();
-        updateGridAspect();
-        mPreviewScheduler.markResizedDirty();
-        refreshCardTabMetrics();
-        mPreviewScheduler.scheduleAll();
+        refreshGeometryAndPreviews(true);
     }
 
     /**
@@ -7159,9 +7217,7 @@ public final class SessionOverviewController {
         if (mPendingClosingCard != null || mClosingTransition != null) {
             return;
         }
-        updateGridAspect();
-        mPreviewScheduler.markResizedDirty();
-        mPreviewScheduler.scheduleAll();
+        refreshGeometryAndPreviews(false);
     }
 
     /**
@@ -7199,6 +7255,15 @@ public final class SessionOverviewController {
         updateGridAspect();
         mPreviewScheduler.markResizedDirty();
         refreshCardTabMetrics();
+        mPreviewScheduler.scheduleAll();
+    }
+
+    private void refreshGeometryAndPreviews(boolean refreshTabMetrics) {
+        updateGridAspect();
+        mPreviewScheduler.markResizedDirty();
+        if (refreshTabMetrics) {
+            refreshCardTabMetrics();
+        }
         mPreviewScheduler.scheduleAll();
     }
 
@@ -7580,9 +7645,7 @@ public final class SessionOverviewController {
         applyViewportToGrid();
         finishViewportTransitionsIfIdle();
         cancelDragForModelChange();
-        updateGridAspect();
-        mPreviewScheduler.markResizedDirty();
-        mPreviewScheduler.scheduleAll();
+        refreshGeometryAndPreviews(false);
     }
 
     private boolean isShownStably() {
@@ -7596,6 +7659,13 @@ public final class SessionOverviewController {
         }
     }
 
+    private void finishLayoutAndScrollTransitions() {
+        if (mLayoutTransition != null) {
+            mLayoutTransition.finishNow();
+        }
+        finishScrollContentTransition();
+    }
+
     private void finishViewportTransitionsIfIdle() {
         // Reaching MAX_SESSIONS toggles the tab-strip "+", which changes the tab panel height and
         // therefore the terminal viewport. That can land in the middle of an add or removal
@@ -7607,12 +7677,7 @@ public final class SessionOverviewController {
                     && mViews.scrollView instanceof SessionOverviewScrollView
                     && ((SessionOverviewScrollView) mViews.scrollView).isContentSettling();
         if (!transitionOwnsViewport) {
-            if (mLayoutTransition != null) {
-                mLayoutTransition.finishNow();
-            }
-            if (mViews.scrollView instanceof SessionOverviewScrollView) {
-                ((SessionOverviewScrollView) mViews.scrollView).finishContentTransition();
-            }
+            finishLayoutAndScrollTransitions();
         }
     }
 
@@ -7825,10 +7890,7 @@ public final class SessionOverviewController {
         // updateSize() fires session callbacks; iterate a snapshot in case one of them binds a
         // page and changes the live list while we are publishing.
         for (TermuxSession termuxSession : new ArrayList<>(service.getTermuxSessions())) {
-            if (termuxSession == null) {
-                continue;
-            }
-            final TerminalSession session = termuxSession.getTerminalSession();
+            final TerminalSession session = sessionOf(termuxSession);
             if (session == null) {
                 continue;
             }
@@ -8072,202 +8134,41 @@ public final class SessionOverviewController {
         }
     }
 
-    /** Everything owned by one closing expansion, released as a unit. */
     /** Shared card-chrome callbacks used by both add-flight controller hosts. */
-    private abstract class CardChromeFlightHost {
-        public boolean isShowing() {
-            return mShowing;
-        }
+    /** Ghost views and backdrop state shared by opening and closing flights. */
+    private abstract static class FlightGhosts {
+        ImageView terminalGhost;
+        /** Reused across frames so the flight does not allocate a provider per frame. */
+        ViewOutlineProvider terminalOutline;
+        /** Corner radius shared with {@link #terminalOutline}; updated in place. */
+        float[] terminalOutlineRadius;
+        /** Window surface blend between the app background and the overview backdrop. */
+        int backgroundStart;
+        int backgroundEnd;
+        boolean backgroundTransition;
+        SessionOverviewTabStripGhostView tabPanelGhost;
+        /** Flying copy of the scrollbar thumb; slides out with the opening or in with the close. */
+        @Nullable View scrollbarThumbGhost;
+        /** Flying copy of the scroll-to-bottom button; follows the thumb's exit and reverse. */
+        @Nullable View scrollToBottomButtonGhost;
+        /** Flying copy of the prompt marks; fades out on opening or in during the close. */
+        @Nullable View scrollbarMarksGhost;
 
-        public boolean isAtSessionLimit() {
-            return SessionOverviewController.this.isAtSessionLimit();
-        }
-
-        @Nullable
-        public ImageButton addButton() {
-            return mViews.addButton;
-        }
-
-        @Nullable
-        public FrameLayout overlay() {
-            return mViews.overlay;
-        }
-
-        @NonNull
-        public Context context() {
-            return mHost.getContext();
-        }
-
-        @NonNull
-        public Resources resources() {
-            return mHost.getResources();
-        }
-
-        public boolean isCachedSchemeLight() {
-            return mHost.isCachedSchemeLight();
-        }
-
-        public int floatingButtonFill() {
-            return mHost.getFloatingButtonFill();
-        }
-
-        public int floatingButtonStroke() {
-            return mHost.getFloatingButtonStroke();
-        }
-
-        @NonNull
-        public List<SessionOverviewCardView.Card> cards() {
-            return mCards;
-        }
-
-        public void finishCardAppearance(@NonNull SessionOverviewCardView.Card card) {
-            SessionOverviewController.this.finishCardAppearance(card);
-        }
-
-        public void applyOverviewBackgroundAfterReveal() {
-            SessionOverviewController.this.applyOverviewBackgroundAfterReveal();
-        }
-
-        public void scheduleAllPreviews() {
-            mPreviewScheduler.scheduleAll();
-        }
-
-        public void showAddButton() {
-            mAddButtonVisibility.show();
-        }
-
-        public void hideAddButton() {
-            mAddButtonVisibility.setVisible(false);
-        }
-
-        public void cancelHideAddButton() {
-            mAddButtonVisibility.cancelHide();
-        }
-
-        public void resetAddButton() {
-            if (mViews.addButton != null) {
-                OverviewAppearanceAnimation.reset(mViews.addButton);
-            }
+        final void releaseGhostViews() {
+            terminalGhost = null;
+            terminalOutline = null;
+            tabPanelGhost = null;
+            removeScrollbarGhost(scrollbarMarksGhost);
+            scrollbarMarksGhost = null;
+            removeScrollbarGhost(scrollbarThumbGhost);
+            scrollbarThumbGhost = null;
+            removeScrollbarGhost(scrollToBottomButtonGhost);
+            scrollToBottomButtonGhost = null;
         }
     }
 
-    private final class AddTabFlightHost extends CardChromeFlightHost
-            implements OverviewAddTabFlightController.Host {
-        @Nullable
-        @Override
-        public FrameLayout ghostLayer() {
-            return mViews.ghostLayer;
-        }
-
-        @NonNull
-        @Override
-        public LayoutInflater inflater() {
-            return mViews.inflater;
-        }
-
-        @Override
-        public boolean isReturnMorphActive() {
-            return mAddButtonMorph.isReturnMorphActive();
-        }
-
-        @Nullable
-        @Override
-        public TermuxService service() {
-            return mHost.getTermuxService();
-        }
-
-        @Nullable
-        @Override
-        public TerminalSession currentSession() {
-            return mHost.getCurrentSession();
-        }
-
-        @Override
-        public void renderPreviewNow(@NonNull SessionOverviewCardView.Card card) {
-            mPreviewScheduler.renderNow(card, previewTextSizeDp(), previewTypeface());
-        }
-
-        @Override
-        public int previewTextSizeDp() {
-            return SessionOverviewController.this.previewTextSizeDp();
-        }
-
-        @NonNull
-        @Override
-        public Typeface previewTypeface() {
-            return SessionOverviewController.this.previewTypeface();
-        }
-
-        @NonNull
-        @Override
-        public OverviewCardTabMetrics cardTabMetrics() {
-            return mCardTabMetrics;
-        }
-
-        @NonNull
-        @Override
-        public OverviewCardBinder cardBinder() {
-            return mCardBinder;
-        }
-
-        @Override
-        public int cardWidth() {
-            return mCardWidth;
-        }
-
-        @Override
-        public int cardHeight() {
-            return mCardHeight;
-        }
-
-        @Override
-        public int cardStrokeWidth() {
-            return mCardStrokeWidth;
-        }
-    }
-
-    private final class TerminalAddFlightHost extends CardChromeFlightHost
-            implements OverviewTerminalAddFlightController.Host {
-        @Override
-        public boolean isAddButtonHoverTarget() {
-            return mAddButtonHover.isTarget();
-        }
-
-        @Override
-        public void resetAddButtonHover() {
-            mAddButtonHover.reset();
-        }
-
-        @Nullable
-        @Override
-        public int[] contentOrigin(@NonNull int[] out) {
-            return SessionOverviewController.this.contentOrigin(out);
-        }
-
-        @Nullable
-        @Override
-        public TermuxTerminalSessionActivityClient client() {
-            return mHost.getTermuxTerminalSessionClient();
-        }
-
-        @Override
-        public int sessionCount() {
-            final TermuxService service = mHost.getTermuxService();
-            return service != null ? service.getTermuxSessionsSize() : 0;
-        }
-
-        @Override
-        public void releaseGridHold(boolean settle) {
-            releaseTerminalAddGridHold(settle);
-        }
-
-        @Override
-        public boolean isClosingTransitionActive() {
-            return mClosingTransition != null;
-        }
-    }
-
-    private static final class ClosingTransition {
+    /** Everything owned by one closing expansion, released as a unit. */
+    private static final class ClosingTransition extends FlightGhosts {
         final SessionOverviewCardView.Card card;
         final TerminalSession session;
         /** Mapping captured when the flight started; a settings change must not split its ends. */
@@ -8279,16 +8180,6 @@ public final class SessionOverviewController {
         boolean fontHandoffApplied;
         final Rect cardStartLocal;
         final Rect terminalTargetLocal;
-        ImageView terminalGhost;
-        /** Reused across frames so the flight does not allocate a provider per frame. */
-        ViewOutlineProvider terminalOutline;
-        /** Corner radius shared with {@link #terminalOutline}; updated in place. */
-        float[] terminalOutlineRadius;
-        /** Window surface blend from the overview backdrop back to the app background. */
-        int backgroundStart;
-        int backgroundEnd;
-        boolean backgroundTransition;
-        SessionOverviewTabStripGhostView tabPanelGhost;
         final List<ClosingTabGhost> tabGhosts = new ArrayList<>();
         @Nullable ClosingNewTabGhost newTabGhost;
         ValueAnimator animator;
@@ -8317,14 +8208,8 @@ public final class SessionOverviewController {
         boolean outlineHandoffApplied;
         float tabBaseAlpha;
         float closeBaseAlpha;
-        /** Flying copy of the target scrollbar thumb; slides back and fades in with the expansion. */
-        @Nullable View scrollbarThumbGhost;
         int scrollbarThumbShiftPx;
-        /** Flying copy of the target scroll-to-bottom button; follows the thumb's exit reverse. */
-        @Nullable View scrollToBottomButtonGhost;
         float scrollToBottomButtonTargetAlpha = 1f;
-        /** Flying copy of the target prompt marks; fades in during the second half. */
-        @Nullable View scrollbarMarksGhost;
         ClosingTransition(SessionOverviewCardView.Card card, @Nullable TerminalFrameSource frame,
                          @NonNull Rect cardStartLocal, @NonNull Rect terminalTargetLocal,
                          boolean stretchGlyphGrid) {
@@ -8338,23 +8223,13 @@ public final class SessionOverviewController {
     }
 
     /** Everything owned by one opening flight, released as a unit. */
-    private static final class Transition {
+    private static final class Transition extends FlightGhosts {
         @Nullable TerminalFrameSource frame;
         /** Mapping captured when the flight started; a settings change must not split its ends. */
         boolean stretchGlyphGrid;
         @Nullable TerminalSession session;
         Rect terminalSource;
         Rect terminalSourceLocal;
-        ImageView terminalGhost;
-        /** Reused across frames so the flight does not allocate a provider per frame. */
-        ViewOutlineProvider terminalOutline;
-        /** Corner radius shared with {@link #terminalOutline}; updated in place. */
-        float[] terminalOutlineRadius;
-        /** Window surface blend from the app background into the overview backdrop. */
-        int backgroundStart;
-        int backgroundEnd;
-        boolean backgroundTransition;
-        SessionOverviewTabStripGhostView tabPanelGhost;
         SessionOverviewCardView.Card activeCard;
         final List<OverviewTabGhostBuilder.SourceTab> tabSources = new ArrayList<>();
         final List<TabGhost> tabGhosts = new ArrayList<>();
@@ -8369,18 +8244,12 @@ public final class SessionOverviewController {
         /** True after the terminal frame has switched to the overview glyph pitch. */
         boolean fontHandoffApplied;
         int startAttempts;
-        /** Flying copy of the live scrollbar thumb; slides right and fades out with the opening. */
-        @Nullable View scrollbarThumbGhost;
         int scrollbarThumbShiftPx;
         /** Thumb capsule captured with the terminal frame, in window coordinates. */
         @Nullable Rect scrollbarThumbSourceWindow;
         boolean scrollbarThumbDragging;
-        /** Flying copy of the live scroll-to-bottom button; follows the thumb's exit. */
-        @Nullable View scrollToBottomButtonGhost;
         @Nullable Rect scrollToBottomButtonSourceWindow;
         float scrollToBottomButtonSourceAlpha = 1f;
-        /** Flying copy of the live prompt marks; fades out over the first half. */
-        @Nullable View scrollbarMarksGhost;
         /** Mark-strip rectangle captured with the terminal frame, in window coordinates. */
         @Nullable Rect scrollbarMarksSourceWindow;
         private Transition() {}
@@ -8727,16 +8596,13 @@ public final class SessionOverviewController {
                 button.setScaleY(fromScale + (targetScale - fromScale) * f);
                 button.setAlpha(fromAlpha + (targetAlpha - fromAlpha) * f);
             });
-            animator.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation) {
-                    if (mAnimator != animation) {
-                        return;
-                    }
-                    mAnimator = null;
-                    if (!mHovered) {
-                        FloatingShadow.setShadowColors(button, restShadow);
-                    }
+            SessionOverviewMotion.onEnd(animator, () -> {
+                if (mAnimator != animator) {
+                    return;
+                }
+                mAnimator = null;
+                if (!mHovered) {
+                    FloatingShadow.setShadowColors(button, restShadow);
                 }
             });
             animator.start();
@@ -8832,8 +8698,7 @@ public final class SessionOverviewController {
         void cancelHide() {
             final ValueAnimator animator = mAnimator;
             mAnimator = null;
-            mHiding = false;
-            mHideForOverview = false;
+            clearHideState();
             SessionOverviewMotion.cancel(animator);
             final ImageButton button = mHost.button();
             if (button != null) {
@@ -8849,6 +8714,11 @@ public final class SessionOverviewController {
                     button.setImageAlpha(0);
                 }
             }
+        }
+
+        private void clearHideState() {
+            mHiding = false;
+            mHideForOverview = false;
         }
 
         /**
@@ -8912,24 +8782,20 @@ public final class SessionOverviewController {
             button.setEnabled(false);
             OverviewAppearanceAnimation.pivotToCenter(button);
             final ValueAnimator animator = OverviewAppearanceAnimation.hideAnimator(button);
-            animator.addListener(new AnimatorListenerAdapter() {
-                @Override
-                public void onAnimationEnd(Animator animation) {
-                    if (mAnimator != animation) {
-                        return;
-                    }
-                    final boolean keepHidden = mHideForOverview
-                            || mHost.isAtSessionLimit() || !mHost.isShowing();
-                    mAnimator = null;
-                    mHiding = false;
-                    mHideForOverview = false;
-                    if (keepHidden) {
-                        button.setVisibility(View.GONE);
-                    } else {
-                        // A tab closed while the button was fading out; bring it back instead of
-                        // leaving a half-faded, untouchable plus on screen.
-                        show();
-                    }
+            SessionOverviewMotion.onEnd(animator, () -> {
+                if (mAnimator != animator) {
+                    return;
+                }
+                final boolean keepHidden = mHideForOverview
+                        || mHost.isAtSessionLimit() || !mHost.isShowing();
+                mAnimator = null;
+                clearHideState();
+                if (keepHidden) {
+                    button.setVisibility(View.GONE);
+                } else {
+                    // A tab closed while the button was fading out; bring it back instead of
+                    // leaving a half-faded, untouchable plus on screen.
+                    show();
                 }
             });
             mAnimator = animator;
@@ -9082,13 +8948,12 @@ public final class SessionOverviewController {
      * <p>The image view keeps owning the width-fill/top-crop transform. The drawable only paints the
      * source raster at its intrinsic size, so a source update becomes a normal image invalidation.</p>
      */
-    private static final class LiveTerminalDrawable extends Drawable {
+    private static final class LiveTerminalDrawable extends BaseAlphaDrawable {
 
         @NonNull
         private final TerminalFrameSource mSource;
         private int mIntrinsicWidth;
         private int mIntrinsicHeight;
-        private int mAlpha = 255;
 
         LiveTerminalDrawable(@NonNull TerminalFrameSource source) {
             mSource = source;
@@ -9124,26 +8989,6 @@ public final class SessionOverviewController {
         @Override
         public int getIntrinsicHeight() {
             return mIntrinsicHeight;
-        }
-
-        @Override
-        public void setAlpha(int alpha) {
-            final int clamped = Math.max(0, Math.min(255, alpha));
-            if (mAlpha == clamped) {
-                return;
-            }
-            mAlpha = clamped;
-            invalidateSelf();
-        }
-
-        @Override
-        public int getAlpha() {
-            return mAlpha;
-        }
-
-        @Override
-        public void setColorFilter(@Nullable ColorFilter colorFilter) {
-            // The source is already painted with the terminal colours.
         }
 
         @Override
@@ -9185,9 +9030,7 @@ public final class SessionOverviewController {
             super(context);
             mClearPaint.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR));
             setWillNotDraw(false);
-            setClickable(false);
-            setFocusable(false);
-            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+            OverviewGhostStyle.configureNonInteractive(this);
             // Drawing straight into the window surface is required: a hardware layer would clear
             // only the layer, leaving the decor background below it intact.
         }

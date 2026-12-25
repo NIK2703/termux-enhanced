@@ -19,7 +19,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 
 /** The client socket for {@link LocalSocketManager}. */
-public class LocalClientSocket implements Closeable {
+public class LocalClientSocket implements Closeable, MarkdownUtils.Formattable {
 
     public static final String LOG_TAG = "LocalClientSocket";
 
@@ -60,11 +60,7 @@ public class LocalClientSocket implements Closeable {
             close();
         } catch (IOException e) {
             Error error = LocalSocketErrno.ERRNO_CLOSE_CLIENT_SOCKET_FAILED_WITH_EXCEPTION.getError(e, mLocalSocketRunConfig.getTitle(), e.getMessage());
-            if (logErrorMessage)
-            {
-                Logger.logErrorExtended(LOG_TAG, error.getErrorLogString());
-            }
-            return error;
+            return LocalSocketManager.logSocketCloseErrorIfNeeded(error, logErrorMessage, LOG_TAG);
         }
 
         return null;
@@ -308,34 +304,18 @@ public class LocalClientSocket implements Closeable {
         return new InputStreamReader(getInputStream());
     }
 
-    /** Get a log {@link String} for the {@link LocalClientSocket}. */
     @NonNull
-    public String getLogString() {
-        StringBuilder logString = new StringBuilder();
-
-        logString.append("Client Socket:");
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("FD", mFD, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("Creation Time", mCreationTime, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        logString.append(MarkdownUtils.SUBSECTION_SEPARATOR);
-
-        logString.append(mPeerCred.getLogString());
-
-        return logString.toString();
-    }
-
-    /** Get a markdown {@link String} for the {@link LocalClientSocket}. */
-    @NonNull
-    public String getMarkdownString() {
-        StringBuilder markdownString = new StringBuilder();
-
-        markdownString.append(MarkdownUtils.HEADING_PREFIX).append("Client Socket");
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("FD", mFD, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("Creation Time", mCreationTime, CommonValues.EMPTY_VALUE_PLACEHOLDER));
-        markdownString.append(MarkdownUtils.SUBSECTION_SEPARATOR);
-
-        markdownString.append(mPeerCred.getMarkdownString());
-
-        return markdownString.toString();
+    @Override
+    public String formatString(boolean markdown) {
+        final StringBuilder string = new StringBuilder();
+        MarkdownUtils.appendHeading(string, markdown, "Client Socket");
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "FD", mFD,
+            CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown, "Creation Time", mCreationTime,
+            CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        string.append(MarkdownUtils.SUBSECTION_SEPARATOR);
+        string.append(markdown ? mPeerCred.getMarkdownString() : mPeerCred.getLogString());
+        return string.toString();
     }
 
     /** Wrapper class to allow pass by reference of int values. */
@@ -351,18 +331,20 @@ public class LocalClientSocket implements Closeable {
     protected class SocketInputStream extends InputStream {
         private final byte[] mBytes = new byte[1];
 
-        @Override
-        public int read() throws IOException {
-            MutableInt bytesRead = new MutableInt(0);
-            Error error = LocalClientSocket.this.read(mBytes, bytesRead);
+        private int readChecked(byte[] bytes, MutableInt bytesRead) throws IOException {
+            Error error = LocalClientSocket.this.read(bytes, bytesRead);
             if (error != null) {
                 throw new IOException(error.getErrorMarkdownString());
             }
+            return bytesRead.value == 0 ? -1 : bytesRead.value;
+        }
 
-            if (bytesRead.value == 0) {
+        @Override
+        public int read() throws IOException {
+            MutableInt bytesRead = new MutableInt(0);
+            if (readChecked(mBytes, bytesRead) < 0) {
                 return -1;
             }
-
             return mBytes[0];
         }
 
@@ -373,16 +355,7 @@ public class LocalClientSocket implements Closeable {
             }
 
             MutableInt bytesRead = new MutableInt(0);
-            Error error = LocalClientSocket.this.read(bytes, bytesRead);
-            if (error != null) {
-                throw new IOException(error.getErrorMarkdownString());
-            }
-
-            if (bytesRead.value == 0) {
-                return -1;
-            }
-
-            return bytesRead.value;
+            return readChecked(bytes, bytesRead);
         }
 
         @Override

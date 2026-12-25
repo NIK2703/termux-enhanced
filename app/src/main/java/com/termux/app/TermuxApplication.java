@@ -19,6 +19,7 @@ import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment
 import com.termux.shared.termux.shell.am.TermuxAmSocketServer;
 import com.termux.shared.termux.shell.TermuxShellManager;
 import com.termux.shared.termux.theme.TermuxThemeUtils;
+import com.termux.terminal.GhosttyCrashConfig;
 
 public class TermuxApplication extends Application {
 
@@ -49,6 +50,11 @@ public class TermuxApplication extends Application {
         registerActivityLifecycleCallbacks(new StartedActivityCounter());
 
         TermuxCrashUtils.setDefaultCrashHandler(this);
+
+        // Native Ghostty panics/fatal signals bypass the Java uncaught exception handler. Point
+        // the native crash reporter (loaded lazily with libtermux-ghostty.so) at the same crash
+        // log so the existing next-start notification flow reports them too.
+        GhosttyCrashConfig.setCrashLogFilePath(TermuxConstants.TERMUX_CRASH_LOG_FILE_PATH);
 
         // Add the container/settings backup buttons to the app crash report screen. The host is a
         // process-wide static of the shared ReportActivity, and ReportActivity instances always live

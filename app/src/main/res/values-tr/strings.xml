@@ -802,18 +802,6 @@
     <string name="termux_osc133_filter_save">Kaydet</string>
 
     <!-- Kaydırma önbelleği ve onu hariç tutan ön ekler. -->
-    <string name="termux_scroll_cache_enabled_title">Çıktı kaydırmasını önbelleğe alma</string>
-    <string name="termux_scroll_cache_prefix_filters_title">Ön ekli sekmeler için kaydırma önbelleğini hariç tut</string>
-    <string name="termux_scroll_cache_summary">Kaydırma önbelleği, terminali dikey hareketlerle kaydırırken performansı artırır, ancak terminal güncellemeleri dikey satır kaymalarıyla ilişkili olmadığında gereksiz yük bindirir.</string>
-    <string name="termux_scroll_cache_filters_dialog_title">Kaydırma önbelleğinden hariç tutulan sekmelerin ön ekleri</string>
-    <string name="termux_scroll_cache_filters_close">Kapat</string>
-    <string name="termux_scroll_cache_filters_empty">Filtre yok</string>
-    <string name="termux_scroll_cache_filter_dialog_title">Filtre</string>
-    <string name="termux_scroll_cache_filter_prefix">Ön ek</string>
-    <string name="termux_scroll_cache_filter_prefix_required">Bir ön ek girin</string>
-    <string name="termux_scroll_cache_filter_duplicate">Bu filtre zaten var</string>
-    <string name="termux_scroll_cache_filter_add">Ekle</string>
-    <string name="termux_scroll_cache_filter_save">Kaydet</string>
     <string name="command_notification_success">Başarılı</string>
     <string name="command_notification_error">Hata</string>
 </resources>

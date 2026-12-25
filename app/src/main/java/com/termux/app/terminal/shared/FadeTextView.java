@@ -2,7 +2,6 @@ package com.termux.app.terminal.shared;
 
 import android.content.Context;
 import android.util.AttributeSet;
-import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -14,10 +13,9 @@ import androidx.annotation.Nullable;
  * out, so the cut always lands at the end of the last visible line instead of at a line
  * boundary inside the text.</p>
  */
-public class FadeTextView extends TextView {
+public class FadeTextView extends FadeTextViewBase {
 
     @NonNull private String mFullText = "";
-    private boolean mReady;
     private boolean mRendering;
 
     public FadeTextView(Context context) {
@@ -31,12 +29,12 @@ public class FadeTextView extends TextView {
     public FadeTextView(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         TextFade.applyFadeContract(this);
-        mReady = true;
+        markReady();
     }
 
     @Override
     public void setText(CharSequence text, BufferType type) {
-        if (!mReady || mRendering) {
+        if (!isReady() || mRendering) {
             super.setText(text, type);
             return;
         }
@@ -45,24 +43,20 @@ public class FadeTextView extends TextView {
     }
 
     @Override
-    public void setMaxLines(int maxLines) {
-        final boolean changed = getMaxLines() != maxLines;
-        super.setMaxLines(maxLines);
-        if (mReady && changed) {
-            render();
-        }
+    protected void onMaxLinesChanged() {
+        render();
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (mReady && w != oldw) {
+        if (isReady() && w != oldw) {
             render();
         }
     }
 
     private void render() {
-        if (!mReady || mRendering) {
+        if (!isReady() || mRendering) {
             return;
         }
         final int width = getWidth() - getPaddingStart() - getPaddingEnd();

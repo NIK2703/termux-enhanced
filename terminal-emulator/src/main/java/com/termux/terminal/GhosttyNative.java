@@ -87,86 +87,70 @@ public final class GhosttyNative {
             GhosttyLog.warn("Failed to load libtermux-ghostty.so", error);
         }
         LIBRARY_LOADED = loaded;
+        if (loaded) {
+            try {
+                GhosttyCrashConfig.onNativeLoaded();
+            } catch (UnsatisfiedLinkError error) {
+                GhosttyLog.warn("Native library lacks crash reporter API; native crashes will not be logged", error);
+            }
+        }
+    }
+
+    private static boolean probeNativeApis(Runnable probe, String warning) {
+        if (!LIBRARY_LOADED) {
+            return false;
+        }
+        try {
+            probe.run();
+            return true;
+        } catch (UnsatisfiedLinkError error) {
+            GhosttyLog.warn(warning, error);
+            return false;
+        }
     }
 
     static {
-        boolean available = false;
-        if (LIBRARY_LOADED) {
-            try {
-                nativeGetPromptStartRow(0L);
-                nativeTryPromptClick(0L, 0, 0);
-                nativeScrollToPrompt(0L, 0);
-                nativeGetLastCommandExitCode(0L);
-                nativeGetLastCommandGeneration(0L);
-                nativeIsCommandRunning(0L);
-                nativeGetCommandStartGeneration(0L);
-                nativeGetCommandStartTimeMillis(0L);
-                nativeGetLastCommandHadStart(0L);
-                nativeGetLastCommandLine(0L);
-                nativeGetLastCommandError(0L);
-                available = true;
-            } catch (UnsatisfiedLinkError error) {
-                GhosttyLog.warn(
-                    "Native library lacks OSC 133 prompt APIs; rebuild native libraries",
-                    error);
-            }
-        }
-        OSC133_APIS_AVAILABLE = available;
+        OSC133_APIS_AVAILABLE = probeNativeApis(() -> {
+            nativeGetPromptStartRow(0L);
+            nativeTryPromptClick(0L, 0, 0);
+            nativeScrollToPrompt(0L, 0);
+            nativeGetLastCommandExitCode(0L);
+            nativeGetLastCommandGeneration(0L);
+            nativeIsCommandRunning(0L);
+            nativeGetCommandStartGeneration(0L);
+            nativeGetCommandStartTimeMillis(0L);
+            nativeGetLastCommandHadStart(0L);
+            nativeGetLastCommandLine(0L);
+            nativeGetLastCommandError(0L);
+        }, "Native library lacks OSC 133 prompt APIs; rebuild native libraries");
     }
 
     static {
-        boolean available = false;
-        if (LIBRARY_LOADED) {
-            try {
-                nativeGetPromptRowsGeneration(0L);
-                nativeFillPromptRows(0L, new int[0], 0);
-                available = true;
-            } catch (UnsatisfiedLinkError error) {
-                GhosttyLog.warn(
-                    "Native library lacks prompt-mark APIs; scrollbar marks are disabled",
-                    error);
-            }
-        }
-        PROMPT_MARKS_APIS_AVAILABLE = available;
+        PROMPT_MARKS_APIS_AVAILABLE = probeNativeApis(() -> {
+            nativeGetPromptRowsGeneration(0L);
+            nativeFillPromptRows(0L, new int[0], 0);
+        }, "Native library lacks prompt-mark APIs; scrollbar marks are disabled");
     }
 
     static {
-        boolean available = false;
-        if (LIBRARY_LOADED) {
-            try {
-                nativeGetPromptLabelText(0L, 0);
-                available = true;
-            } catch (UnsatisfiedLinkError error) {
-                GhosttyLog.warn(
-                    "Native library lacks prompt-label APIs; labels fall back to one row",
-                    error);
-            }
-        }
-        PROMPT_LABEL_APIS_AVAILABLE = available;
+        PROMPT_LABEL_APIS_AVAILABLE = probeNativeApis(() -> {
+            nativeGetPromptLabelText(0L, 0);
+        }, "Native library lacks prompt-label APIs; labels fall back to one row");
     }
 
     static {
-        boolean available = false;
-        if (LIBRARY_LOADED) {
-            try {
-                nativeSelectionRevision(0L);
-                nativeSelectionPress(0L, 0, 0, 0.0, 0.0, false, 0L, 0.0, 0L,
-                    SELECTION_BEHAVIOR_WORD, SELECTION_BEHAVIOR_LINE, SELECTION_BEHAVIOR_OUTPUT);
-                nativeSelectionDrag(0L, 0, 0, 0.0, 0.0, false, 0, 0, 0, 0);
-                nativeSelectionAutoscrollTick(0L, 0, 0, 0.0, 0.0, false, 0, 0, 0, 0);
-                nativeSelectionRelease(0L, false, 0, 0);
-                nativeSelectionClear(0L);
-                nativeSelectionResetGesture(0L);
-                nativeSelectionSetEndpoint(0L, 0, 0, 0, 0);
-                nativeSelectionFormat(0L, 0);
-                available = true;
-            } catch (UnsatisfiedLinkError error) {
-                GhosttyLog.warn(
-                    "Native library lacks selection APIs; text selection is disabled",
-                    error);
-            }
-        }
-        SELECTION_APIS_AVAILABLE = available;
+        SELECTION_APIS_AVAILABLE = probeNativeApis(() -> {
+            nativeSelectionRevision(0L);
+            nativeSelectionPress(0L, 0, 0, 0.0, 0.0, false, 0L, 0.0, 0L,
+                SELECTION_BEHAVIOR_WORD, SELECTION_BEHAVIOR_LINE, SELECTION_BEHAVIOR_OUTPUT);
+            nativeSelectionDrag(0L, 0, 0, 0.0, 0.0, false, 0, 0, 0, 0);
+            nativeSelectionAutoscrollTick(0L, 0, 0, 0.0, 0.0, false, 0, 0, 0, 0);
+            nativeSelectionRelease(0L, false, 0, 0);
+            nativeSelectionClear(0L);
+            nativeSelectionResetGesture(0L);
+            nativeSelectionSetEndpoint(0L, 0, 0, 0, 0);
+            nativeSelectionFormat(0L, 0);
+        }, "Native library lacks selection APIs; text selection is disabled");
     }
 
     private GhosttyNative() {
@@ -175,6 +159,8 @@ public final class GhosttyNative {
     static boolean isLibraryLoaded() {
         return LIBRARY_LOADED;
     }
+
+    static native void nativeSetCrashLogFilePath(@Nullable String path);
 
     static native long nativeCreate(int columns, int rows, int transcriptRows, int cellWidthPixels, int cellHeightPixels);
 

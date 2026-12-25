@@ -604,19 +604,6 @@
     <string name="termux_osc133_filter_add">Aggiungi</string>
     <string name="termux_osc133_filter_save">Salva</string>
 
-    <!-- Scroll caching switch and tab prefix exclusions that keep the heavy caches disabled. -->
-    <string name="termux_scroll_cache_enabled_title">Cache dello scorrimento dell\'output</string>
-    <string name="termux_scroll_cache_prefix_filters_title">Escludi la cache dello scorrimento per le schede con prefissi</string>
-    <string name="termux_scroll_cache_summary">La cache dello scorrimento migliora le prestazioni quando si scorre il terminale con gesti verticali, ma, quando gli aggiornamenti del terminale non sono legati agli spostamenti verticali delle righe, comporta un carico non necessario.</string>
-    <string name="termux_scroll_cache_filters_dialog_title">Prefissi delle schede escluse dalla cache dello scorrimento</string>
-    <string name="termux_scroll_cache_filters_close">Chiudi</string>
-    <string name="termux_scroll_cache_filters_empty">Nessun filtro</string>
-    <string name="termux_scroll_cache_filter_dialog_title">Filtro</string>
-    <string name="termux_scroll_cache_filter_prefix">Prefisso</string>
-    <string name="termux_scroll_cache_filter_prefix_required">Inserisci un prefisso</string>
-    <string name="termux_scroll_cache_filter_duplicate">Questo filtro esiste già</string>
-    <string name="termux_scroll_cache_filter_add">Aggiungi</string>
-    <string name="termux_scroll_cache_filter_save">Salva</string>
     <string name="command_notification_success">Successo</string>
     <string name="command_notification_error">Errore</string>
 

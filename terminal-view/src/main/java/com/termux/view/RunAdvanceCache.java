@@ -24,13 +24,11 @@ import android.graphics.Typeface;
 final class RunAdvanceCache {
     static final int BUCKET_COUNT = 128;
     static final int BUCKET_SIZE = 8;
-    static final int BUCKET_MASK = BUCKET_COUNT - 1;
-    static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
     static final int FREE_ENTRY_LIMIT = 32;
     private static final long FNV_OFFSET = 0xcbf29ce484222325L;
     private static final long FNV_PRIME = 0x100000001b3L;
 
-    static final class Entry {
+    static final class Entry implements ShapedBucketTable.Hashed {
         long hash;
         long configHash;
         Typeface typeface;
@@ -43,29 +41,26 @@ final class RunAdvanceCache {
         boolean fakeBold;
         boolean drawText;
 
+        @Override
+        public long cacheHash() {
+            return hash;
+        }
+
         boolean matches(char[] source, int start, int count, long configHash, Typeface typeface,
                         int skewBits, int scaleXBits, int textSizeBits, boolean fakeBold,
                         boolean drawText) {
-            if (this.length != count
-                    || this.configHash != configHash
-                    || this.typeface != typeface
-                    || this.skewBits != skewBits || this.scaleXBits != scaleXBits
-                    || this.textSizeBits != textSizeBits
-                    || this.fakeBold != fakeBold || this.drawText != drawText) {
-                return false;
-            }
-            final char[] stored = this.text;
-            for (int i = 0; i < count; i++) {
-                if (stored[i] != source[start + i]) {
-                    return false;
-                }
-            }
-            return true;
+            return this.length == count
+                && this.configHash == configHash
+                && this.typeface == typeface
+                && this.skewBits == skewBits && this.scaleXBits == scaleXBits
+                && this.textSizeBits == textSizeBits
+                && this.fakeBold == fakeBold && this.drawText == drawText
+                && ShapedBucketTable.textMatches(this.text, source, start, count);
         }
     }
 
-    private Entry[] mBuckets;
-    private byte[] mLengths;
+    private final ShapedBucketTable<Entry> mTable =
+        new ShapedBucketTable<>(BUCKET_COUNT, BUCKET_SIZE);
     /**
      * Bounded pool of evicted records. Scrolling or full-screen output introduces new runs
      * every frame, and reusing the record and its char[] keeps the bounded cache from
@@ -73,11 +68,6 @@ final class RunAdvanceCache {
      */
     private Entry[] mFreeEntries;
     private int mFreeCount;
-
-    private static int bucket(long hash) {
-        final long mixed = hash ^ (hash >>> 32);
-        return (int) mixed & BUCKET_MASK;
-    }
 
     static long hash(char[] text, int start, int count, long configHash, int skewBits,
                      int scaleXBits, int textSizeBits, boolean fakeBold, boolean drawText) {
@@ -98,41 +88,18 @@ final class RunAdvanceCache {
     Entry get(long hash, char[] text, int start, int count, long configHash, Typeface typeface,
               int skewBits, int scaleXBits, int textSizeBits, boolean fakeBold,
               boolean drawText) {
-        if (mBuckets == null) {
-            return null;
-        }
-        final int bucket = bucket(hash);
-        final int base = bucket * BUCKET_SIZE;
-        final int length = mLengths[bucket];
-        for (int i = length - 1; i >= 0; i--) {
-            final int slot = base + i;
-            final Entry entry = mBuckets[slot];
-            if (entry.hash != hash || !entry.matches(text, start, count, configHash, typeface,
-                    skewBits, scaleXBits, textSizeBits, fakeBold, drawText)) {
-                continue;
-            }
-            if (i != length - 1) {
-                final int moved = length - 1 - i;
-                System.arraycopy(mBuckets, slot + 1, mBuckets, slot, moved);
-                mBuckets[base + length - 1] = entry;
-            }
-            return entry;
-        }
-        return null;
+        return mTable.findLocked(mTable.bucketFor(hash), hash,
+            entry -> entry.matches(text, start, count, configHash, typeface,
+                skewBits, scaleXBits, textSizeBits, fakeBold, drawText));
     }
 
     void put(long hash, char[] text, int start, int count, float width, long configHash,
              Typeface typeface, int skewBits, int scaleXBits, int textSizeBits,
              boolean fakeBold, boolean drawText) {
-        if (mBuckets == null) {
-            mBuckets = new Entry[SLOT_COUNT];
-            mLengths = new byte[BUCKET_COUNT];
+        if (mFreeEntries == null) {
             mFreeEntries = new Entry[FREE_ENTRY_LIMIT];
             mFreeCount = 0;
         }
-        final int bucket = bucket(hash);
-        final int base = bucket * BUCKET_SIZE;
-        final int length = mLengths[bucket];
         final Entry entry = takeEntry(count);
         entry.hash = hash;
         entry.configHash = configHash;
@@ -145,22 +112,12 @@ final class RunAdvanceCache {
         entry.drawText = drawText;
         entry.length = count;
         System.arraycopy(text, start, entry.text, 0, count);
-        if (length < BUCKET_SIZE) {
-            mBuckets[base + length] = entry;
-            mLengths[bucket] = (byte) (length + 1);
-            return;
-        }
-        final int last = BUCKET_SIZE - 1;
-        final Entry evicted = mBuckets[base];
-        System.arraycopy(mBuckets, base + 1, mBuckets, base, last);
-        mBuckets[base + last] = entry;
-        recycle(evicted);
+        recycle(mTable.insertLocked(mTable.bucketFor(hash), entry, null));
     }
 
     /** Drop the tables themselves under memory pressure; a later put reallocates lazily. */
     void release() {
-        mBuckets = null;
-        mLengths = null;
+        mTable.clearLocked(null);
         mFreeEntries = null;
         mFreeCount = 0;
     }

@@ -26,9 +26,7 @@ public final class SessionOverviewTabStripGhostView extends FrameLayout {
 
     public SessionOverviewTabStripGhostView(@NonNull Context context) {
         super(context);
-        setClickable(false);
-        setFocusable(false);
-        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        OverviewGhostStyle.configureNonInteractive(this);
         setClipChildren(false);
     }
 

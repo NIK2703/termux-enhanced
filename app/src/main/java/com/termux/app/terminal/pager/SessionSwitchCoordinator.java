@@ -7,10 +7,10 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.viewpager2.widget.ViewPager2;
 
+import com.termux.app.TermuxActivityUtils;
 import com.termux.shared.logger.Logger;
 
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
  * Serialized background preparation + main-thread application gate for session switches.
@@ -43,11 +43,8 @@ public final class SessionSwitchCoordinator {
 
     private final ViewPager2 mPager;
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
-    private final ExecutorService mWorker = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "termux-session-switch");
-        t.setDaemon(true);
-        return t;
-    });
+    private final ExecutorService mWorker =
+        TermuxActivityUtils.newDaemonSingleThreadExecutor("termux-session-switch");
 
     private int mGeneration;
     @Nullable
@@ -144,6 +141,10 @@ public final class SessionSwitchCoordinator {
         if (mDestroyed) {
             return;
         }
+        dropPendingResult();
+    }
+
+    private void dropPendingResult() {
         mGeneration++;
         mReady = null;
         mHasPending = false;
@@ -152,9 +153,7 @@ public final class SessionSwitchCoordinator {
     /** Stop the worker and drop every pending/callback result. */
     public void destroy() {
         mDestroyed = true;
-        mGeneration++;
-        mReady = null;
-        mHasPending = false;
+        dropPendingResult();
         mOnAborted = null;
         mMainHandler.removeCallbacksAndMessages(null);
         mWorker.shutdownNow();

@@ -178,9 +178,8 @@ public final class BackupProgressController {
     private final Runnable mBackupPollRunnable = new Runnable() {
         @Override
         public void run() {
-            TermuxBackupService svc = TermuxBackupService.getInstance();
-            if (svc == null || svc.isFinished()) {
-                finish();
+            final TermuxBackupService svc = runningServiceOrFinish();
+            if (svc == null) {
                 return;
             }
             // Determinate once a non-zero total is known (backup: du estimate; restore: archive
@@ -203,11 +202,7 @@ public final class BackupProgressController {
 
     /** Move the running operation into background (notification) mode and close the dialog. */
     private void goBackground() {
-        TermuxBackupService svc = TermuxBackupService.getInstance();
-        if (svc != null) {
-            svc.enterBackground();
-        }
-        dismiss();
+        enterBackgroundAndDismiss();
         // Transparent BackupDialogActivity host: finish it so only the notification remains
         // (the fragment host stays on screen).
         notifyClosed();
@@ -215,11 +210,10 @@ public final class BackupProgressController {
 
     /** Cancel the running operation and close the dialog. */
     private void cancel() {
-        TermuxBackupService svc = TermuxBackupService.getInstance();
         // Cancel raced the worker ending: report the real result via finish() (reads
         // getLastResult()) so it is not lost and the service does not linger.
-        if (svc == null || svc.isFinished()) {
-            finish();
+        final TermuxBackupService svc = runningServiceOrFinish();
+        if (svc == null) {
             return;
         }
         svc.cancelOperation();
@@ -240,11 +234,29 @@ public final class BackupProgressController {
      *  the service keeps running instead of being killed silently. Called when the host
      *  activity/fragment is paused or destroyed. */
     public void detach() {
+        enterBackgroundAndDismiss();
+    }
+
+    @Nullable
+    private TermuxBackupService runningServiceOrFinish() {
+        TermuxBackupService svc = TermuxBackupService.getInstance();
+        if (svc == null || svc.isFinished()) {
+            finish();
+            return null;
+        }
+        return svc;
+    }
+
+    private void enterBackgroundAndDismiss() {
+        enterBackgroundIfRunning();
+        dismiss();
+    }
+
+    private void enterBackgroundIfRunning() {
         TermuxBackupService svc = TermuxBackupService.getInstance();
         if (svc != null) {
             svc.enterBackground();
         }
-        dismiss();
     }
 
     private void dismiss() {
@@ -268,10 +280,7 @@ public final class BackupProgressController {
         if (activity == null || activity.isFinishing()) {
             // Activity going away: if the service is still alive, hand it the result so it surfaces
             // via the (foreground) notification instead of being lost silently.
-            TermuxBackupService svc = TermuxBackupService.getInstance();
-            if (svc != null) {
-                svc.enterBackground();
-            }
+            enterBackgroundIfRunning();
             notifyClosed();
             return;
         }

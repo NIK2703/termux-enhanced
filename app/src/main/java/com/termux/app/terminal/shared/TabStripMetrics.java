@@ -208,9 +208,33 @@ public final class TabStripMetrics {
         return Math.max(1, Math.round(mStatusSizePx / 2f));
     }
 
+    /** Left inset of the running spinner after resolving the cached metrics. */
+    public int statusInsetPxEnsured() {
+        ensureDimens();
+        return mStatusInsetPx;
+    }
+
+    /** Radius of the running spinner after resolving the cached metrics. */
+    public int statusRadiusPxEnsured() {
+        ensureDimens();
+        return statusRadiusPx();
+    }
+
     /** Left inset of the smaller finished-status dot inside the tab. */
     public int finishedStatusInsetPx() {
         return mFinishedStatusInsetPx;
+    }
+
+    /** Left inset of the finished-status dot after resolving the cached metrics. */
+    public int finishedStatusInsetPxEnsured() {
+        ensureDimens();
+        return mFinishedStatusInsetPx;
+    }
+
+    /** Radius of the finished-status dot after resolving the cached metrics. */
+    public int finishedStatusRadiusPxEnsured() {
+        ensureDimens();
+        return finishedStatusRadiusPx();
     }
 
     /** Diameter of the smaller success/error/cancelled status dot. */

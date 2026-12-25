@@ -44,42 +44,17 @@ import java.util.List;
  */
 public final class OverviewAddTabFlightController {
 
-    public interface Host {
-        boolean isShowing();
-
-        @Nullable
-        ImageButton addButton();
-
+    public interface Host extends OverviewFlightHost {
         @Nullable
         FrameLayout ghostLayer();
 
         @Nullable
-        View overlay();
-
-        @NonNull
         LayoutInflater inflater();
-
-        @NonNull
-        Context context();
-
-        boolean isAtSessionLimit();
 
         boolean isReturnMorphActive();
 
-        int floatingButtonFill();
-
-        int floatingButtonStroke();
-
-        @NonNull
-        Resources resources();
-
-        boolean isCachedSchemeLight();
-
         @Nullable
         TermuxService service();
-
-        @NonNull
-        List<SessionOverviewCardView.Card> cards();
 
         @Nullable
         TerminalSession currentSession();
@@ -102,20 +77,6 @@ public final class OverviewAddTabFlightController {
         int cardHeight();
 
         int cardStrokeWidth();
-
-        void finishCardAppearance(@NonNull SessionOverviewCardView.Card card);
-
-        void applyOverviewBackgroundAfterReveal();
-
-        void scheduleAllPreviews();
-
-        void showAddButton();
-
-        void hideAddButton();
-
-        void cancelHideAddButton();
-
-        void resetAddButton();
     }
 
     private static final long FLIGHT_TIMEOUT_MS = 500L;
@@ -143,10 +104,12 @@ public final class OverviewAddTabFlightController {
     private float mButtonStrokeWidth;
     private int mButtonShadowColor = Color.TRANSPARENT;
     private int mButtonElevation;
-    private final Runnable mTimeout = this::cancelAfterTimeout;
+    private final FlightTimeout mTimeout;
 
     public OverviewAddTabFlightController(@NonNull Host host) {
         mHost = host;
+        mTimeout = new FlightTimeout(FLIGHT_TIMEOUT_MS, this::cancelAfterTimeout,
+                () -> cancel(true, true));
     }
 
     /** True while a flight is armed or running. */
@@ -326,13 +289,7 @@ public final class OverviewAddTabFlightController {
     }
 
     public void postTimeout() {
-        final View overlay = mHost.overlay();
-        if (overlay == null) {
-            cancel(true, true);
-            return;
-        }
-        removeTimeout();
-        overlay.postDelayed(mTimeout, FLIGHT_TIMEOUT_MS);
+        mTimeout.post(mHost.overlay());
     }
 
     /** Drop a pending/running add-session flight without leaving a ghost or hidden button. */
@@ -350,40 +307,57 @@ public final class OverviewAddTabFlightController {
         removeGhost();
 
         if (card != null) {
-            mHost.finishCardAppearance(card);
-            card.views.root.setEnabled(true);
-            card.views.root.setTranslationX(0f);
-            card.views.root.setTranslationY(0f);
+            finishFlightCard(mHost, card);
         }
         mHost.applyOverviewBackgroundAfterReveal();
 
-        final ImageButton addButton = mHost.addButton();
-        if (!restoreButton || !mHost.isShowing() || addButton == null) {
+        restoreAddButton(mHost, restoreButton, animateRestore, buttonRevealed);
+    }
+
+    /** Restore the real add button after a cancelled or aborted add flight. */
+    static void restoreAddButton(@NonNull OverviewFlightHost host,
+                                 boolean restoreButton,
+                                 boolean animateRestore,
+                                 boolean buttonRevealed) {
+        final ImageButton addButton = host.addButton();
+        if (!restoreButton || !host.isShowing() || addButton == null) {
             return;
         }
-        if (mHost.isAtSessionLimit()) {
-            mHost.hideAddButton();
+        if (host.isAtSessionLimit()) {
+            host.resetAddButtonHover();
+            host.hideAddButton();
             return;
         }
         if (!animateRestore) {
             // The closing pencil morph needs a stable, fully visible button, even if the grow-in
             // had already started at the halfway point.
-            mHost.cancelHideAddButton();
+            host.cancelHideAddButton();
+            host.resetAddButtonHover();
             addButton.setVisibility(View.VISIBLE);
             addButton.setEnabled(true);
-            mHost.resetAddButton();
+            host.resetAddButton();
             return;
         }
         if (buttonRevealed) {
             // Leave the already-running grow-in alone; only release the tap guard.
             if (addButton.getVisibility() != View.VISIBLE) {
-                mHost.showAddButton();
+                host.showAddButton();
             } else {
                 addButton.setEnabled(true);
             }
             return;
         }
-        mHost.showAddButton();
+        host.resetAddButtonHover();
+        host.showAddButton();
+    }
+
+    /** Restore a card left hidden, disabled or shifted by an aborted add flight. */
+    static void finishFlightCard(@NonNull OverviewFlightHost host,
+                                 @NonNull SessionOverviewCardView.Card card) {
+        host.finishCardAppearance(card);
+        card.views.root.setEnabled(true);
+        card.views.root.setTranslationX(0f);
+        card.views.root.setTranslationY(0f);
     }
 
     /** Keep a flight card hidden; surviving cards still animate from old centres. */
@@ -398,10 +372,7 @@ public final class OverviewAddTabFlightController {
     }
 
     private void removeTimeout() {
-        final View overlay = mHost.overlay();
-        if (overlay != null) {
-            overlay.removeCallbacks(mTimeout);
-        }
+        mTimeout.remove(mHost.overlay());
     }
 
     private void cancelAfterTimeout() {
@@ -451,15 +422,12 @@ public final class OverviewAddTabFlightController {
         if (ghostLayer == null) {
             return null;
         }
-        final SessionOverviewCardView root =
-                (SessionOverviewCardView) mHost.inflater().inflate(
-                        R.layout.item_session_overview_card, ghostLayer, false);
-        final ImageView preview = root.findViewById(R.id.session_overview_preview);
-        final SessionOverviewTabTitleView tab =
-                root.findViewById(R.id.session_overview_tab);
-        final ImageButton close = root.findViewById(R.id.session_overview_close);
-        final SessionOverviewCardView.Card ghostCard =
-                new SessionOverviewCardView.Card(root, preview, tab, close, card.model.session);
+        final SessionOverviewCardView.Card ghostCard = SessionOverviewCardView.Card.inflate(
+                mHost.inflater(), ghostLayer, card.model.session);
+        final SessionOverviewCardView root = ghostCard.views.root;
+        final ImageView preview = ghostCard.views.preview;
+        final SessionOverviewTabTitleView tab = ghostCard.views.tab;
+        final ImageButton close = ghostCard.views.close;
         mHost.cardTabMetrics().apply(ghostCard);
         mHost.cardBinder().applyCardAppearance(ghostCard);
         mHost.cardBinder().bindTab(ghostCard, card.model.session == mHost.currentSession());
@@ -476,18 +444,12 @@ public final class OverviewAddTabFlightController {
         root.setClipToOutline(false);
         preview.setOutlineProvider(null);
         preview.setClipToOutline(false);
-        root.setClickable(false);
-        root.setFocusable(false);
         root.setEnabled(false);
-        root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        tab.setClickable(false);
-        tab.setFocusable(false);
+        OverviewGhostStyle.configureNonInteractive(root);
         tab.setEnabled(false);
-        tab.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
-        close.setClickable(false);
-        close.setFocusable(false);
+        OverviewGhostStyle.configureNonInteractive(tab);
         close.setEnabled(false);
-        close.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        OverviewGhostStyle.configureNonInteractive(close);
         preview.setEnabled(false);
 
         // The real root includes the reserved stroke ring; keep that size so the copy's padding
@@ -609,10 +571,7 @@ public final class OverviewAddTabFlightController {
         removeGhost();
 
         if (card != null && mHost.cards().contains(card)) {
-            mHost.finishCardAppearance(card);
-            card.views.root.setEnabled(true);
-            card.views.root.setTranslationX(0f);
-            card.views.root.setTranslationY(0f);
+            finishFlightCard(mHost, card);
         }
         mHost.applyOverviewBackgroundAfterReveal();
         mHost.scheduleAllPreviews();

@@ -121,7 +121,10 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
     }
 
     private void setExtraKeys() {
-        DefaultLayoutData data = parseDefaultLayout(mActivity.getProperties());
+        applyDefaultLayoutData(parseDefaultLayout(mActivity.getProperties()));
+    }
+
+    private void applyDefaultLayoutData(@NonNull DefaultLayoutData data) {
         showDefaultLayoutToasts(data);
         mExtraKeysInfo = data.info;
         // Track the raw JSON + style of the layout we just built so applySessionLayout can skip
@@ -574,10 +577,7 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
 
     private void applyDefaultLayout(@NonNull DefaultLayoutData data) {
         ExtraKeysInfo previousInfo = mExtraKeysInfo;
-        showDefaultLayoutToasts(data);
-        mExtraKeysInfo = data.info;
-        mCurrentJson = data.json;
-        mCurrentStyle = data.style;
+        applyDefaultLayoutData(data);
         if (mExtraKeysInfo == null || previousInfo == null
                 || !ExtraKeysInfo.isSameLayout(previousInfo, mExtraKeysInfo)) {
             mActivity.setTerminalToolbarHeight();

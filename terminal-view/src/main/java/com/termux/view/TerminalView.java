@@ -1,7 +1,5 @@
 package com.termux.view;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
@@ -76,6 +74,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.function.Consumer;
+import com.termux.view.support.AnimatorUtils;
 
 /** View displaying and interacting with a {@link TerminalSession}. */
 public final class TerminalView extends View {
@@ -957,9 +957,7 @@ public final class TerminalView extends View {
                 // active scroll session and the trailing grace window stays armed.
                 final boolean caughtActiveFling = isFlingActive();
                 interruptFlingForNewTouch();
-                clearLongPressArrowGesture();
-                clearLongPressSelectionDrag();
-                clearLongPressMouseDrag();
+                clearLongPressGestureStates();
                 scrolledWithFinger = false;
                 mFingerScrollSessionActive = caughtActiveFling;
                 mOverdragEngaged = false;
@@ -1053,9 +1051,7 @@ public final class TerminalView extends View {
                 mPendingScrollY = 0f;
                 mScrollSlopPending = false;
                 mScrollAxis = SCROLL_AXIS_UNDECIDED;
-                clearLongPressArrowGesture();
-                clearLongPressSelectionDrag();
-                clearLongPressMouseDrag();
+                clearLongPressGestureStates();
                 requestParentDisallowIntercept(false);
             }
         });
@@ -2282,12 +2278,7 @@ public final class TerminalView extends View {
      * @param percent 0 = opaque (wallpaper disabled), 50 = maximum transparency.
      */
     public void setBackgroundTransparencyPercent(int percent) {
-        if (percent < 0) {
-            percent = 0;
-        }
-        if (percent > 100) {
-            percent = 100;
-        }
+        percent = TerminalRenderer.clampBackgroundTransparencyPercent(percent);
         if (mBackgroundTransparencyPercent == percent) {
             return;
         }
@@ -2531,12 +2522,37 @@ public final class TerminalView extends View {
         mScroller.forceFinished(true);
         mFlingRawVelocity = 0f;
         mFlingDeltaMode = false;
+        resetFlingState();
+        recycleFlingEvent();
+    }
+
+    /** Clear the transient fling counters shared by a fresh fling and a cancelled one. */
+    private void resetFlingState() {
         mFlingLastPx = 0;
         mFlingFrictionless = false;
         mFlingFrictionlessLastTimeMs = 0L;
         mFlingFrictionlessPx = 0f;
         mFlingPendingRows = 0;
-        recycleFlingEvent();
+    }
+
+    private void clearLongPressGestureStates() {
+        clearLongPressArrowGesture();
+        clearLongPressSelectionDrag();
+        clearLongPressMouseDrag();
+    }
+
+    private void stopScrollMotion() {
+        cancelPendingWorkerScroll();
+        stopFlingAndClear();
+        resetOverdrag();
+    }
+
+    private void hideScrollToBottomButton() {
+        if (mScrollToBottomButton != null) {
+            mScrollToBottomButton.setVisibility(View.INVISIBLE);
+            mScrollToBottomButton.setAlpha(0f);
+            mScrollToBottomButton.setClickable(false);
+        }
     }
 
     /**
@@ -2729,11 +2745,7 @@ public final class TerminalView extends View {
             }
         }
         mFlingDeltaMode = appScrolled;
-        mFlingLastPx = 0;
-        mFlingFrictionless = false;
-        mFlingFrictionlessLastTimeMs = 0L;
-        mFlingFrictionlessPx = 0f;
-        mFlingPendingRows = 0;
+        resetFlingState();
         mFlingRawVelocity = rawVelocity;
         mFlingEvent = newFlingEvent;
         // Friction 0 means no resistance at all: the spline formulas require a positive
@@ -3227,21 +3239,16 @@ public final class TerminalView extends View {
             releaseOverdrag();
             return;
         }
-        ValueAnimator animator = ValueAnimator.ofFloat(0.0f, 1.0f);
-        animator.setDuration(impact.durationMs);
-        animator.setInterpolator(ElasticOverdrag.LINEAR);
+        ValueAnimator animator = ElasticOverdrag.newLinearProgressAnimator(impact.durationMs);
         animator.addUpdateListener(animation -> {
             float progress = ((Float) animation.getAnimatedValue()).floatValue();
             if (FiniteMath.isFinite(progress)) {
                 setOverdragRaw(baseRaw + (edgeSign * impact.travelAt(progress)));
             }
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation2) {
-                TerminalView.this.mOverdragImpact = null;
-                TerminalView.this.releaseOverdrag();
-            }
+        AnimatorUtils.onEnd(animator, () -> {
+            TerminalView.this.mOverdragImpact = null;
+            TerminalView.this.releaseOverdrag();
         });
         this.mOverdragImpact = animator;
         animator.start();
@@ -3276,21 +3283,16 @@ public final class TerminalView extends View {
             setOverdragRaw(0.0f);
             return;
         }
-        ValueAnimator animator = ValueAnimator.ofFloat(fromRaw, 0.0f);
-        animator.setDuration(280L);
-        animator.setInterpolator(ElasticOverdrag.SPRING);
+        ValueAnimator animator = ElasticOverdrag.newSpringBackAnimator(fromRaw);
         animator.addUpdateListener(animation -> {
             float value = ((Float) animation.getAnimatedValue()).floatValue();
             if (FiniteMath.isFinite(value)) {
                 setOverdragRaw(value);
             }
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation2) {
-                TerminalView.this.mOverdragSpring = null;
-                TerminalView.this.setOverdragRaw(0.0f);
-            }
+        AnimatorUtils.onEnd(animator, () -> {
+            TerminalView.this.mOverdragSpring = null;
+            TerminalView.this.setOverdragRaw(0.0f);
         });
         this.mOverdragSpring = animator;
         animator.start();
@@ -3329,7 +3331,7 @@ public final class TerminalView extends View {
     }
 
     private void cancelOverdragSpring() {
-        cancelAnimator(mOverdragSpring);
+        AnimatorUtils.cancel(mOverdragSpring);
         mOverdragSpring = null;
         // Raw is left exactly where the animation froze it, and since the spring animates raw
         // (not the displacement) a pull that interrupts the bounce simply continues from there —
@@ -3337,23 +3339,8 @@ public final class TerminalView extends View {
     }
 
     private void cancelOverdragImpact() {
-        cancelAnimator(mOverdragImpact);
+        AnimatorUtils.cancel(mOverdragImpact);
         mOverdragImpact = null;
-    }
-
-    /**
-     * Unhook a running over-drag animator and cancel it. Unhook first: cancel() delivers
-     * onAnimationEnd too, which would snap the screen back to the boundary mid-gesture (spring)
-     * or release into a second motion (impact) while whatever is taking over — a finger, or a
-     * second harder impact — is already driving raw.
-     */
-    private static void cancelAnimator(@Nullable ValueAnimator animator) {
-        if (animator == null) {
-            return;
-        }
-        animator.removeAllUpdateListeners();
-        animator.removeAllListeners();
-        animator.cancel();
     }
 
     private void settleOverdragNow() {
@@ -3476,12 +3463,9 @@ public final class TerminalView extends View {
      * enable them, nor do public render paths.
      */
     private boolean shouldUseHeavyRendererCachesForFrame() {
-        if (mEmulator == null
-                || !(mFingerScrollSessionActive || isFlingActive()
-                    || SystemClock.uptimeMillis() < mHeavyCacheUntilMs)) {
-            return false;
-        }
-        return mClient == null || mClient.shouldEnableHeavyScrollCaches(mTermSession);
+        return mEmulator != null
+                && (mFingerScrollSessionActive || isFlingActive()
+                    || SystemClock.uptimeMillis() < mHeavyCacheUntilMs);
     }
 
     private boolean handleScrollbarTouch(MotionEvent event, int action) {
@@ -4089,11 +4073,15 @@ public final class TerminalView extends View {
         return activeIndex >= 0 ? activeIndex : firstIndex;
     }
 
-    private void resetPromptLabelEmphasisForLayout() {
+    private void clearPromptLabelEmphasis() {
         cancelPromptLabelEmphasisAnimator();
         for (int index = 0; index < PROMPT_LABEL_MAX_COUNT; index++) {
             mPromptLabelEmphasis[index] = 0f;
         }
+    }
+
+    private void resetPromptLabelEmphasisForLayout() {
+        clearPromptLabelEmphasis();
         mPromptLabelActiveIndex = findActivePromptLabelIndex();
         if (mPromptLabelActiveIndex >= 0) {
             mPromptLabelEmphasis[mPromptLabelActiveIndex] = 1f;
@@ -4101,10 +4089,7 @@ public final class TerminalView extends View {
     }
 
     private void resetPromptLabelEmphasis() {
-        cancelPromptLabelEmphasisAnimator();
-        for (int index = 0; index < PROMPT_LABEL_MAX_COUNT; index++) {
-            mPromptLabelEmphasis[index] = 0f;
-        }
+        clearPromptLabelEmphasis();
         mPromptLabelActiveIndex = -1;
         invalidate();
     }
@@ -4141,14 +4126,11 @@ public final class TerminalView extends View {
             }
             invalidate();
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mPromptLabelEmphasisAnimator == animation) {
-                    setPromptLabelEmphasisImmediately(target);
-                    mPromptLabelEmphasisAnimator = null;
-                    invalidate();
-                }
+        AnimatorUtils.onEnd(animator, animation -> {
+            if (mPromptLabelEmphasisAnimator == animation) {
+                setPromptLabelEmphasisImmediately(target);
+                mPromptLabelEmphasisAnimator = null;
+                invalidate();
             }
         });
         mPromptLabelEmphasisAnimator = animator;
@@ -4166,12 +4148,7 @@ public final class TerminalView extends View {
     }
 
     private void cancelPromptLabelEmphasisAnimator() {
-        if (mPromptLabelEmphasisAnimator == null) {
-            return;
-        }
-        mPromptLabelEmphasisAnimator.removeAllUpdateListeners();
-        mPromptLabelEmphasisAnimator.removeAllListeners();
-        mPromptLabelEmphasisAnimator.cancel();
+        AnimatorUtils.cancel(mPromptLabelEmphasisAnimator);
         mPromptLabelEmphasisAnimator = null;
     }
 
@@ -4231,9 +4208,7 @@ public final class TerminalView extends View {
     }
 
     private void beginScrollbarDrag(float fingerY) {
-        cancelPendingWorkerScroll();
-        stopFlingAndClear();
-        resetOverdrag();
+        stopScrollMotion();
         requestParentDisallowIntercept(true);
         this.mScrollbarDragging = true;
         this.mScrollbarDragCenterY = fingerY;
@@ -4248,7 +4223,7 @@ public final class TerminalView extends View {
 
     /** Fades the prompt labels in when a drag starts and back out to full transparency when it ends. */
     private void animatePromptLabelVisibility(float target) {
-        cancelAnimator(mPromptLabelFadeAnimator);
+        AnimatorUtils.cancel(mPromptLabelFadeAnimator);
         mPromptLabelFadeAnimator = null;
         if (mPromptLabelVisibility == target) {
             return;
@@ -4259,14 +4234,11 @@ public final class TerminalView extends View {
             mPromptLabelVisibility = (float) animation.getAnimatedValue();
             invalidate();
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mPromptLabelFadeAnimator == animation) {
-                    mPromptLabelFadeAnimator = null;
-                    if (target <= 0f) {
-                        resetPromptLabelEmphasis();
-                    }
+        AnimatorUtils.onEnd(animator, animation -> {
+            if (mPromptLabelFadeAnimator == animation) {
+                mPromptLabelFadeAnimator = null;
+                if (target <= 0f) {
+                    resetPromptLabelEmphasis();
                 }
             }
         });
@@ -4589,15 +4561,19 @@ public final class TerminalView extends View {
             if (syntheticTap) {
                 int kittyFlags = this.mTermSession.getKittyKeyboardFlags();
                 if (reportsKeyRelease(keyCode, kittyFlags)) {
-                    this.mTermSession.sendInputSequence(Collections.singletonList(
-                            TerminalInputItem.key(keyCode, keyMod, TerminalInputItem.ACTION_RELEASE,
-                                    unshifted, null)));
+                    sendKittyKeyRelease(keyCode, keyMod, unshifted);
                 }
             } else {
                 mKittyPressedKeys.add(keyCode);
             }
         }
         return true;
+    }
+
+    private void sendKittyKeyRelease(int keyCode, int keyMod, int unshifted) {
+        this.mTermSession.sendInputSequence(Collections.singletonList(
+                TerminalInputItem.key(keyCode, keyMod, TerminalInputItem.ACTION_RELEASE,
+                        unshifted, null)));
     }
 
     public boolean handleKeyCodeAction(int keyCode, int keyMod) {
@@ -4640,9 +4616,7 @@ public final class TerminalView extends View {
                 boolean shiftDown = event.isShiftPressed() || this.mClient.readShiftKey();
                 int keyMod = buildKeyMod(event, controlDown, leftAltDown, shiftDown);
                 int unshifted = event.getUnicodeChar(0);
-                this.mTermSession.sendInputSequence(Collections.singletonList(
-                        TerminalInputItem.key(keyCode, keyMod, TerminalInputItem.ACTION_RELEASE,
-                                unshifted, null)));
+                sendKittyKeyRelease(keyCode, keyMod, unshifted);
             }
         }
         return true;
@@ -5026,10 +5000,8 @@ public final class TerminalView extends View {
         cancelScrollToBottomButtonFadeAnimator();
         if (mScrollToBottomButton != null) {
             mScrollToBottomButton.setOnClickListener(null);
-            mScrollToBottomButton.setVisibility(View.INVISIBLE);
-            mScrollToBottomButton.setAlpha(0f);
-            mScrollToBottomButton.setClickable(false);
         }
+        hideScrollToBottomButton();
         mScrollToBottomButtonShown = false;
         mScrollToBottomButton = scrollToBottomButton;
         mScrollToBottomButtonBackground = null;
@@ -5057,15 +5029,19 @@ public final class TerminalView extends View {
         if (mScrollToBottomAnchorView == anchorView) {
             return;
         }
-        if (mScrollToBottomAnchorView != null) {
-            mScrollToBottomAnchorView.removeOnLayoutChangeListener(
-                    mScrollToBottomAnchorLayoutListener);
-        }
+        clearScrollToBottomAnchorListener();
         mScrollToBottomAnchorView = anchorView;
         if (anchorView != null && isAttachedToWindow()) {
             anchorView.addOnLayoutChangeListener(mScrollToBottomAnchorLayoutListener);
         }
         updateScrollToBottomButtonPosition();
+    }
+
+    private void clearScrollToBottomAnchorListener() {
+        if (mScrollToBottomAnchorView != null) {
+            mScrollToBottomAnchorView.removeOnLayoutChangeListener(
+                    mScrollToBottomAnchorLayoutListener);
+        }
     }
 
     /** Re-align the scroll-to-bottom button after its anchor moved (for example a tab-panel lift). */
@@ -5240,17 +5216,14 @@ public final class TerminalView extends View {
                 button.setAlpha((float) animation.getAnimatedValue());
             }
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mScrollToBottomButtonFadeAnimator != animation) {
-                    return;
-                }
-                mScrollToBottomButtonFadeAnimator = null;
-                button.setAlpha(target);
-                if (!mScrollToBottomButtonShown) {
-                    button.setVisibility(View.INVISIBLE);
-                }
+        AnimatorUtils.onEnd(animator, animation -> {
+            if (mScrollToBottomButtonFadeAnimator != animation) {
+                return;
+            }
+            mScrollToBottomButtonFadeAnimator = null;
+            button.setAlpha(target);
+            if (!mScrollToBottomButtonShown) {
+                button.setVisibility(View.INVISIBLE);
             }
         });
         mScrollToBottomButtonFadeAnimator = animator;
@@ -5263,7 +5236,7 @@ public final class TerminalView extends View {
             return;
         }
         mScrollToBottomButtonFadeAnimator = null;
-        cancelAnimator(animator);
+        AnimatorUtils.cancel(animator);
     }
 
     /** Returns the prompt-mark overlay, or null before the pager binds this terminal page. */
@@ -5639,9 +5612,7 @@ public final class TerminalView extends View {
         if (mScrollbarDragging) {
             endScrollbarDrag();
         }
-        cancelPendingWorkerScroll();
-        stopFlingAndClear();
-        resetOverdrag();
+        stopScrollMotion();
         setTopRowDirect(0);
         mEmulator.ensureViewportTopRow(0);
         mEmulator.setAutoScrollDisabled(false);
@@ -5866,6 +5837,18 @@ public final class TerminalView extends View {
         }
     }
 
+    private void withEnabledAutoFillManager(@NonNull String errorMessage,
+                                            @NonNull Consumer<AutofillManager> action) {
+        try {
+            final AutofillManager autofillManager = getAutoFillManagerService();
+            if (autofillManager != null && autofillManager.isEnabled()) {
+                action.accept(autofillManager);
+            }
+        } catch (Exception e) {
+            this.mClient.logStackTraceWithMessage("TerminalView", errorMessage, e);
+        }
+    }
+
     public boolean isAutoFillEnabled() {
         if (Build.VERSION.SDK_INT < 26) {
             return false;
@@ -5896,32 +5879,22 @@ public final class TerminalView extends View {
         if (Build.VERSION.SDK_INT < 26 || autoFillHints == null || autoFillHints.length < 1) {
             return;
         }
-        try {
-            AutofillManager autofillManager = getAutoFillManagerService();
-            if (autofillManager != null && autofillManager.isEnabled()) {
-                this.mAutoFillType = 1;
-                this.mAutoFillImportance = 1;
-                this.mAutoFillHints = autoFillHints;
-                autofillManager.requestAutofill(this);
-            }
-        } catch (Exception e) {
-            this.mClient.logStackTraceWithMessage("TerminalView", "Failed to request Autofill", e);
-        }
+        withEnabledAutoFillManager("Failed to request Autofill", autofillManager -> {
+            this.mAutoFillType = 1;
+            this.mAutoFillImportance = 1;
+            this.mAutoFillHints = autoFillHints;
+            autofillManager.requestAutofill(this);
+        });
     }
 
     public synchronized void cancelRequestAutoFill() {
         if (Build.VERSION.SDK_INT < 26 || this.mAutoFillType == 0) {
             return;
         }
-        try {
-            AutofillManager autofillManager = getAutoFillManagerService();
-            if (autofillManager != null && autofillManager.isEnabled()) {
-                resetAutoFill();
-                autofillManager.cancel();
-            }
-        } catch (Exception e) {
-            this.mClient.logStackTraceWithMessage("TerminalView", "Failed to cancel Autofill request", e);
-        }
+        withEnabledAutoFillManager("Failed to cancel Autofill request", autofillManager -> {
+            resetAutoFill();
+            autofillManager.cancel();
+        });
     }
 
     public synchronized boolean setTerminalCursorBlinkerRate(int blinkRate) {
@@ -6091,13 +6064,15 @@ public final class TerminalView extends View {
             Math.max(1f, dpToPx(Math.max(1, horizontalStepDp), mDensity));
         mLongPressArrowVerticalStepPx =
             Math.max(1f, dpToPx(Math.max(1, verticalStepDp), mDensity));
-        mLongPressArrowAxis = LONG_PRESS_AXIS_NONE;
-        mLongPressArrowStep = 0;
-        mLongPressArrowSent = false;
+        resetLongPressArrowProgress();
     }
 
     private void clearLongPressArrowGesture() {
         mLongPressArrowGesture = false;
+        resetLongPressArrowProgress();
+    }
+
+    private void resetLongPressArrowProgress() {
         mLongPressArrowAxis = LONG_PRESS_AXIS_NONE;
         mLongPressArrowStep = 0;
         mLongPressArrowSent = false;
@@ -6151,10 +6126,21 @@ public final class TerminalView extends View {
             mEmulator.sendMouseEvent(TerminalEmulator.MOUSE_LEFT_BUTTON,
                 mLongPressMouseAnchorColumn + 1, mLongPressMouseAnchorRow + 1, true);
         }
+        updateLongPressMouseLastCell(event);
+        sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED, true);
+    }
+
+    private void updateLongPressMouseLastCell(MotionEvent event) {
         getColumnAndRow(event, false, mScratchColumnAndRow);
         mLongPressMouseLastColumn = mScratchColumnAndRow[0];
         mLongPressMouseLastRow = mScratchColumnAndRow[1];
-        sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED, true);
+    }
+
+    private void startTextSelectionFromLongPress(MotionEvent event) {
+        startTextSelectionMode(event);
+        if (isSelectingText() && mTextSelectionCursorController != null) {
+            mTextSelectionCursorController.endLongPressGesture(event);
+        }
     }
 
     private void finishLongPressMouseDrag(MotionEvent event) {
@@ -6162,16 +6148,11 @@ public final class TerminalView extends View {
             mLongPressMouseDragPending = false;
             requestParentDisallowIntercept(false);
             // Lifting without dragging keeps the terminal's own text selection gesture.
-            startTextSelectionMode(event);
-            if (isSelectingText() && mTextSelectionCursorController != null) {
-                mTextSelectionCursorController.endLongPressGesture(event);
-            }
+            startTextSelectionFromLongPress(event);
             return;
         }
         mLongPressMouseDragActive = false;
-        getColumnAndRow(event, false, mScratchColumnAndRow);
-        mLongPressMouseLastColumn = mScratchColumnAndRow[0];
-        mLongPressMouseLastRow = mScratchColumnAndRow[1];
+        updateLongPressMouseLastCell(event);
         sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON_MOVED, true);
         sendMouseEventCode(event, TerminalEmulator.MOUSE_LEFT_BUTTON, false);
         requestParentDisallowIntercept(false);
@@ -6264,10 +6245,7 @@ public final class TerminalView extends View {
         // sessions again (the disallow flag is also reset by the next ACTION_DOWN).
         requestParentDisallowIntercept(false);
         if (shouldSelectText) {
-            startTextSelectionMode(event);
-            if (isSelectingText() && mTextSelectionCursorController != null) {
-                mTextSelectionCursorController.endLongPressGesture(event);
-            }
+            startTextSelectionFromLongPress(event);
         }
     }
 
@@ -6381,10 +6359,7 @@ public final class TerminalView extends View {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        if (mScrollToBottomAnchorView != null) {
-            mScrollToBottomAnchorView.removeOnLayoutChangeListener(
-                    mScrollToBottomAnchorLayoutListener);
-        }
+        clearScrollToBottomAnchorListener();
         stopTerminalCursorBlinker();
         stopFlingAndClear();
         resetOverdrag();
@@ -6392,9 +6367,7 @@ public final class TerminalView extends View {
         mScrollbarDragging = false;
         mScrollbarDragCenterY = 0f;
         resetScrollbarMarkFeedback();
-        clearLongPressArrowGesture();
-        clearLongPressSelectionDrag();
-        clearLongPressMouseDrag();
+        clearLongPressGestureStates();
         mGestureRecognizer.reset();
         mScrollAxis = SCROLL_AXIS_UNDECIDED;
         requestParentDisallowIntercept(false);
@@ -6405,17 +6378,13 @@ public final class TerminalView extends View {
         if (wasDragging) {
             updateScrollbarThumbView();
         }
-        cancelAnimator(mPromptLabelFadeAnimator);
+        AnimatorUtils.cancel(mPromptLabelFadeAnimator);
         mPromptLabelFadeAnimator = null;
         mPromptLabelVisibility = 0f;
         resetPromptLabelEmphasis();
         cancelScrollToBottomButtonFadeAnimator();
         mScrollToBottomButtonShown = false;
-        if (mScrollToBottomButton != null) {
-            mScrollToBottomButton.setVisibility(View.INVISIBLE);
-            mScrollToBottomButton.setAlpha(0f);
-            mScrollToBottomButton.setClickable(false);
-        }
+        hideScrollToBottomButton();
         if (this.mRenderer != null) {
             this.mRenderer.trimRendererCaches();
         }

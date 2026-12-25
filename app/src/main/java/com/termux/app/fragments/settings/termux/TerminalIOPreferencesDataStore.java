@@ -46,69 +46,63 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
     }
 
     private boolean putKeyboardBoolean(String key, boolean value) {
-        boolean handled = true;
         switch (key) {
             case "soft_keyboard_enabled":
                 mPreferences.setSoftKeyboardEnabled(value);
-                break;
+                return true;
             case "soft_keyboard_enabled_only_if_no_hardware":
                 mPreferences.setSoftKeyboardEnabledOnlyIfNoHardware(value);
-                break;
+                return true;
             case "keyboard_state_follow_tab_switch":
                 mPreferences.setKeyboardStateFollowTabSwitch(value);
-                break;
+                return true;
             case "double_tap_terminal_opens_keyboard":
                 mPreferences.setDoubleTapTerminalOpenKeyboard(value);
-                break;
+                return true;
             case "hide-soft-keyboard-on-startup":
                 mPreferences.setSoftKeyboardHiddenOnStartup(value);
-                break;
+                return true;
             case "text-input-over-terminal":
                 mPreferences.setTextInputOverTerminalEnabled(value);
-                break;
+                return true;
             case "input-panel-quick-actions":
                 mPreferences.setInputPanelQuickActionsEnabled(value);
-                break;
+                return true;
             case "text_input_append_enter":
                 mPreferences.setTextInputAppendEnter(value);
-                break;
+                return true;
             default:
-                handled = false;
-                break;
+                return false;
         }
-        return handled;
     }
 
     private boolean putInputBehaviourBoolean(String key, boolean value) {
-        boolean handled = true;
         switch (key) {
             case "back-key":
                 mPreferences.setBackKeyBehaviour(value
                     ? TermuxPropertyConstants.IVALUE_BACK_KEY_BEHAVIOUR_ESCAPE
                     : TermuxPropertyConstants.IVALUE_BACK_KEY_BEHAVIOUR_BACK);
-                break;
+                return true;
             case "volume-keys":
                 mPreferences.setVolumeKeysBehaviour(value
                     ? TermuxPropertyConstants.IVALUE_VOLUME_KEY_BEHAVIOUR_VIRTUAL
                     : TermuxPropertyConstants.IVALUE_VOLUME_KEY_BEHAVIOUR_VOLUME);
-                break;
+                return true;
             case "ctrl-space-workaround":
                 mPreferences.setCtrlSpaceWorkaround(value);
-                break;
+                return true;
             case "enforce-char-based-input":
                 mPreferences.setEnforceCharBasedInput(value);
-                break;
+                return true;
             case "disable-hardware-keyboard-shortcuts":
                 mPreferences.setHardwareKeyboardShortcutsDisabled(value);
-                break;
+                return true;
             case "terminal-onclick-url-open":
                 mPreferences.setOpenTerminalTranscriptURLOnClick(value);
-                break;
+                return true;
             default:
-                handled = false;
-                break;
+                return false;
         }
-        return handled;
     }
 
     private void putAppPrefBoolean(String key, boolean value) {
@@ -166,86 +160,62 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
 
     @Nullable
     private Boolean getKeyboardBoolean(String key) {
-        Boolean result = null;
         switch (key) {
             case "soft_keyboard_enabled":
-                result = mPreferences.isSoftKeyboardEnabled();
-                break;
+                return mPreferences.isSoftKeyboardEnabled();
             case "soft_keyboard_enabled_only_if_no_hardware":
-                result = mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware();
-                break;
+                return mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware();
             case "keyboard_state_follow_tab_switch":
-                result = mPreferences.isKeyboardStateFollowTabSwitch();
-                break;
+                return mPreferences.isKeyboardStateFollowTabSwitch();
             case "double_tap_terminal_opens_keyboard":
-                result = mPreferences.shouldDoubleTapTerminalOpenKeyboard();
-                break;
+                return mPreferences.shouldDoubleTapTerminalOpenKeyboard();
             case "hide-soft-keyboard-on-startup":
-                result = mPreferences.shouldSoftKeyboardBeHiddenOnStartup();
-                break;
+                return mPreferences.shouldSoftKeyboardBeHiddenOnStartup();
             case "text-input-over-terminal":
-                result = mPreferences.isTextInputOverTerminalEnabled();
-                break;
+                return mPreferences.isTextInputOverTerminalEnabled();
             case "input-panel-quick-actions":
-                result = mPreferences.areInputPanelQuickActionsEnabled();
-                break;
+                return mPreferences.areInputPanelQuickActionsEnabled();
             case "text_input_append_enter":
-                result = mPreferences.shouldTextInputAppendEnter();
-                break;
+                return mPreferences.shouldTextInputAppendEnter();
             default:
-                break;
+                return null;
         }
-        return result;
     }
 
     @Nullable
     private Boolean getInputBehaviourBoolean(String key) {
-        Boolean result = null;
         switch (key) {
             case "back-key":
-                result = mPreferences.isBackKeyTheEscapeKey();
-                break;
+                return mPreferences.isBackKeyTheEscapeKey();
             case "volume-keys":
-                result = !mPreferences.areVirtualVolumeKeysDisabled();
-                break;
+                return !mPreferences.areVirtualVolumeKeysDisabled();
             case "ctrl-space-workaround":
-                result = mPreferences.isUsingCtrlSpaceWorkaround();
-                break;
+                return mPreferences.isUsingCtrlSpaceWorkaround();
             case "enforce-char-based-input":
-                result = mPreferences.isEnforcingCharBasedInput();
-                break;
+                return mPreferences.isEnforcingCharBasedInput();
             case "disable-hardware-keyboard-shortcuts":
-                result = mPreferences.areHardwareKeyboardShortcutsDisabled();
-                break;
+                return mPreferences.areHardwareKeyboardShortcutsDisabled();
             case "terminal-onclick-url-open":
-                result = mPreferences.shouldOpenTerminalTranscriptURLOnClick();
-                break;
+                return mPreferences.shouldOpenTerminalTranscriptURLOnClick();
             default:
-                break;
+                return null;
         }
-        return result;
     }
 
     @Nullable
     private Boolean getAppPrefBoolean(String key) {
-        Boolean result = null;
         switch (key) {
             case TermuxAppConstants.Preferences.TEXT_INPUT_TOGGLE_BUTTON_ENABLED:
-                result = getTermuxPrefs().getBoolean(key, true);
-                break;
+                return getTermuxPrefs().getBoolean(key, true);
             case TermuxAppConstants.Preferences.PER_DIRECTORY_MESSAGE_HISTORY:
-                result = getTermuxPrefs().getBoolean(key, false);
-                break;
+                return getTermuxPrefs().getBoolean(key, false);
             case TermuxAppConstants.Preferences.MESSAGE_HISTORY_ABSORB_PREFIXES:
-                result = getTermuxPrefs().getBoolean(key, false);
-                break;
+                return getTermuxPrefs().getBoolean(key, false);
             case TermuxAppConstants.Preferences.AUTOCOMPLETE_SENTENCES_ENABLED:
-                result = getTermuxPrefs().getBoolean(key, true);
-                break;
+                return getTermuxPrefs().getBoolean(key, true);
             default:
-                break;
+                return null;
         }
-        return result;
     }
 
     @Override
@@ -334,27 +304,24 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
     }
 
     private boolean putExtraKeysString(String key, String value) {
-        boolean handled = true;
         switch (key) {
             case TermuxPropertyConstants.KEY_EXTRA_KEYS_SPECIAL_BUTTON_MODE:
                 mPreferences.setExtraKeysSpecialButtonMode(value);
                 TermuxActivity.updateTermuxActivityStyling(mContext, true);
-                break;
+                return true;
             case "extra-keys-haptic":
                 Integer mappedHaptic = TermuxPropertyConstants.MAP_EXTRA_KEYS_HAPTIC.get(value);
                 mPreferences.setExtraKeysHaptic(mappedHaptic != null
                     ? mappedHaptic : TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_HAPTIC);
                 TermuxActivity.updateTermuxActivityStyling(mContext, true);
-                break;
+                return true;
             case "extra_keys_visibility":
                 applyExtraKeysVisibility(value);
                 TermuxActivity.updateTermuxActivityStyling(mContext, true);
-                break;
+                return true;
             default:
-                handled = false;
-                break;
+                return false;
         }
-        return handled;
     }
 
     private void applyExtraKeysVisibility(String value) {

@@ -81,6 +81,12 @@ public class AmSocketServer {
         return localSocketManager;
     }
 
+    private static void sendErrorResult(@NonNull LocalSocketManager localSocketManager,
+                                                 @NonNull LocalClientSocket clientSocket,
+                                                 @NonNull Error error) {
+        sendResultToClient(localSocketManager, clientSocket, 1, null, error.toString());
+    }
+
     public static void processAmClient(@NonNull LocalSocketManager localSocketManager,
                                        @NonNull LocalClientSocket clientSocket) {
         Error error;
@@ -89,7 +95,7 @@ public class AmSocketServer {
         StringBuilder data = new StringBuilder();
         error = clientSocket.readDataOnInputStream(data, true);
         if (error != null) {
-            sendResultToClient(localSocketManager, clientSocket, 1, null, error.toString());
+            sendErrorResult(localSocketManager, clientSocket, error);
             return;
         }
 
@@ -101,7 +107,7 @@ public class AmSocketServer {
         List<String> amCommandList = new ArrayList<>();
         error = parseAmCommand(amCommandString, amCommandList);
         if (error != null) {
-            sendResultToClient(localSocketManager, clientSocket, 1, null, error.toString());
+            sendErrorResult(localSocketManager, clientSocket, error);
             return;
         }
 

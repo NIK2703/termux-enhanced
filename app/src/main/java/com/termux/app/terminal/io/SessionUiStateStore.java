@@ -94,6 +94,11 @@ public final class SessionUiStateStore {
     /** Active session index recorded at save time (Bundle restore path). */
     private int mActiveSessionIndex = -1;
 
+    @Nullable
+    private SessionUiState existingState(@Nullable TerminalSession session) {
+        return session == null ? null : mStates.get(session.mHandle);
+    }
+
     @NonNull
     private SessionUiState state(@NonNull String handle) {
         SessionUiState s = mStates.get(handle);
@@ -158,10 +163,7 @@ public final class SessionUiStateStore {
     }
 
     public boolean isFocusOnInput(@Nullable TerminalSession session) {
-        if (session == null) {
-            return false;
-        }
-        SessionUiState s = mStates.get(session.mHandle);
+        SessionUiState s = existingState(session);
         return s != null && s.focusOnInput;
     }
 
@@ -202,18 +204,12 @@ public final class SessionUiStateStore {
     }
 
     public int getScrollTopRow(@Nullable TerminalSession session) {
-        if (session == null) {
-            return 0;
-        }
-        SessionUiState s = mStates.get(session.mHandle);
+        SessionUiState s = existingState(session);
         return (s != null) ? s.scrollTopRow : 0;
     }
 
     public int getScrollTranscriptRows(@Nullable TerminalSession session) {
-        if (session == null) {
-            return 0;
-        }
-        SessionUiState s = mStates.get(session.mHandle);
+        SessionUiState s = existingState(session);
         return (s != null) ? s.scrollTranscriptRows : 0;
     }
 
@@ -249,10 +245,7 @@ public final class SessionUiStateStore {
      * tab inherits "what the user was doing".
      */
     public boolean isSoftKeyboardIntent(@Nullable TerminalSession session) {
-        if (session == null) {
-            return mSoftKeyboardVisibleIntent;
-        }
-        SessionUiState s = mStates.get(session.mHandle);
+        SessionUiState s = existingState(session);
         if (s == null || !s.hasKeyboardIntent) {
             return mSoftKeyboardVisibleIntent;
         }
@@ -465,21 +458,22 @@ public final class SessionUiStateStore {
 
     @Nullable
     private static Bundle withScrollTop(@Nullable Bundle bundle, String key, SessionUiState s) {
-        if (s.scrollTopRow == 0 && s.scrollTranscriptRows == 0) {
-            return bundle;
-        }
-        final Bundle target = bundle != null ? bundle : new Bundle();
-        target.putInt(key, s.scrollTopRow);
-        return target;
+        return withScrollField(bundle, key, s, s.scrollTopRow);
     }
 
     @Nullable
     private static Bundle withScrollRows(@Nullable Bundle bundle, String key, SessionUiState s) {
+        return withScrollField(bundle, key, s, s.scrollTranscriptRows);
+    }
+
+    @Nullable
+    private static Bundle withScrollField(@Nullable Bundle bundle, String key,
+                                          SessionUiState s, int value) {
         if (s.scrollTopRow == 0 && s.scrollTranscriptRows == 0) {
             return bundle;
         }
         final Bundle target = bundle != null ? bundle : new Bundle();
-        target.putInt(key, s.scrollTranscriptRows);
+        target.putInt(key, value);
         return target;
     }
 

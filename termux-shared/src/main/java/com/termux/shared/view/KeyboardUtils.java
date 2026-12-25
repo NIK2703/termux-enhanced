@@ -18,6 +18,13 @@ public class KeyboardUtils {
         return (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
     }
 
+    private static InputMethodManager getInputMethodManager(final Context context, final View view) {
+        if (context == null || view == null) {
+            return null;
+        }
+        return getInputMethodManager(context);
+    }
+
     private static boolean hasWindow(final Activity activity) {
         return activity != null && activity.getWindow() != null;
     }
@@ -60,10 +67,7 @@ public class KeyboardUtils {
      * https://cs.android.com/android/platform/superproject/+/android-11.0.0_r3:frameworks/base/core/java/android/inputmethodservice/InputMethodService.java;l=2022
      */
     public static void showSoftKeyboard(final Context context, final View view) {
-        if (context == null || view == null) {
-            return;
-        }
-        InputMethodManager inputMethodManager = getInputMethodManager(context);
+        InputMethodManager inputMethodManager = getInputMethodManager(context, view);
         if (inputMethodManager != null)
         {
             inputMethodManager.showSoftInput(view, 0);
@@ -71,10 +75,7 @@ public class KeyboardUtils {
     }
 
     public static void hideSoftKeyboard(final Context context, final View view) {
-        if (context == null || view == null) {
-            return;
-        }
-        InputMethodManager inputMethodManager = getInputMethodManager(context);
+        InputMethodManager inputMethodManager = getInputMethodManager(context, view);
         if (inputMethodManager != null)
         {
             inputMethodManager.hideSoftInputFromWindow(view.getWindowToken(), 0);

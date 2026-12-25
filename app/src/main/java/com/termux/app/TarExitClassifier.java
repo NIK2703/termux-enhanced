@@ -14,6 +14,13 @@ final class TarExitClassifier {
     private static final String GNU_TAR_PREFIX = "tar: ";
     private static final String GNU_FAILURE_SUMMARY =
         "tar: Exiting with failure status due to previous errors";
+    private static final String[] GNU_VANISHED_FILE_SUFFIXES = {
+        ": Cannot stat: No such file or directory",
+        ": Cannot open: No such file or directory",
+        ": Cannot read: No such file or directory",
+        ": file changed as we read it",
+        ": File removed before we read it"
+    };
 
     private TarExitClassifier() {}
 
@@ -45,39 +52,17 @@ final class TarExitClassifier {
      * entries and the matching summary; permission errors and read errors remain failures.
      */
     private static boolean isBenignGnuBackupStderr(String stderr) {
-        boolean sawWarning = false;
-        for (String rawLine : stderr.split("\n")) {
-            String line = rawLine.trim();
-            if (line.isEmpty()) {
-                continue;
-            }
-            if (GNU_FAILURE_SUMMARY.equals(line)) {
-                continue;
-            }
-            if (isBenignGnuVanishedFileLine(line)) {
-                sawWarning = true;
-                continue;
-            }
-            return false;
-        }
-        return sawWarning;
+        return isBenignBackupStderr(stderr, false);
     }
 
     private static boolean isBenignGnuVanishedFileLine(String line) {
-        String path = gnuPathBefore(line, ": Cannot stat: No such file or directory");
-        if (path == null) {
-            path = gnuPathBefore(line, ": Cannot open: No such file or directory");
+        for (String suffix : GNU_VANISHED_FILE_SUFFIXES) {
+            String path = gnuPathBefore(line, suffix);
+            if (path != null) {
+                return isNotArchiveRoot(path);
+            }
         }
-        if (path == null) {
-            path = gnuPathBefore(line, ": Cannot read: No such file or directory");
-        }
-        if (path == null) {
-            path = gnuPathBefore(line, ": file changed as we read it");
-        }
-        if (path == null) {
-            path = gnuPathBefore(line, ": File removed before we read it");
-        }
-        return path != null && isNotArchiveRoot(path);
+        return false;
     }
 
     private static String gnuPathBefore(String line, String suffix) {
@@ -93,20 +78,27 @@ final class TarExitClassifier {
     }
 
     private static boolean isBenignToyboxBackupStderr(String stderr) {
+        return isBenignBackupStderr(stderr, true);
+    }
+
+    private static boolean isBenignBackupStderr(String stderr, boolean toybox) {
         boolean sawWarning = false;
         for (String rawLine : stderr.split("\n")) {
             String line = rawLine.trim();
             if (line.isEmpty()) {
                 continue;
             }
-            if ("tar: had errors".equals(line)) {
+            if (toybox ? "tar: had errors".equals(line) : GNU_FAILURE_SUMMARY.equals(line)) {
                 continue;
             }
-            if (isBenignToyboxMissingFileLine(line)) {
-                sawWarning = true;
-                continue;
+            final boolean benign;
+            if (toybox) {
+                benign = isBenignToyboxMissingFileLine(line)
+                        || (line.startsWith("tar: unknown file type '") && line.endsWith("'"));
+            } else {
+                benign = isBenignGnuVanishedFileLine(line);
             }
-            if (line.startsWith("tar: unknown file type '") && line.endsWith("'")) {
+            if (benign) {
                 sawWarning = true;
                 continue;
             }

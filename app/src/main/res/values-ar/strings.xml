@@ -746,19 +746,6 @@
     <string name="termux_osc133_filter_add">إضافة</string>
     <string name="termux_osc133_filter_save">حفظ</string>
 
-    <!-- Scroll caching and prefixes that exclude it. -->
-    <string name="termux_scroll_cache_enabled_title">التخزين المؤقت لتمرير المخرجات</string>
-    <string name="termux_scroll_cache_prefix_filters_title">استبعاد علامات التبويب ذات البادئات من التخزين المؤقت للتمرير</string>
-    <string name="termux_scroll_cache_summary">يحسّن التخزين المؤقت للتمرير الأداء عند تمرير الطرفية بإيماءات عمودية، ولكن عندما لا ترتبط تحديثات الطرفية بإزاحات عمودية للصفوف فإنه يضيف عبئًا غير ضروري.</string>
-    <string name="termux_scroll_cache_filters_dialog_title">بادئات علامات التبويب المستبعدة من التخزين المؤقت للتمرير</string>
-    <string name="termux_scroll_cache_filters_close">إغلاق</string>
-    <string name="termux_scroll_cache_filters_empty">لا توجد عوامل تصفية</string>
-    <string name="termux_scroll_cache_filter_dialog_title">عامل تصفية</string>
-    <string name="termux_scroll_cache_filter_prefix">البادئة</string>
-    <string name="termux_scroll_cache_filter_prefix_required">أدخل بادئة</string>
-    <string name="termux_scroll_cache_filter_duplicate">عامل التصفية هذا موجود بالفعل</string>
-    <string name="termux_scroll_cache_filter_add">إضافة</string>
-    <string name="termux_scroll_cache_filter_save">حفظ</string>
     <string name="command_notification_success">نجاح</string>
     <string name="command_notification_error">خطأ</string>
 </resources>

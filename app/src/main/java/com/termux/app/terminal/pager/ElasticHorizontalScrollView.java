@@ -1,7 +1,5 @@
 package com.termux.app.terminal.pager;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.util.AttributeSet;
@@ -73,14 +71,6 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
     private static final int DIRECTION_RIGHT = 1;
 
     /**
-     * How long the scroller may be silent before later frames are no longer assumed to belong to
-     * this view's fling — a live fling delivers a frame every animation frame; see
-     * {@link #mFlingArmed}.
-     */
-    private static final long FLING_IDLE_NANOS =
-            TermuxAppConstants.Overview.FLING_IDLE_MS * 1_000_000L;
-
-    /**
      * Time for the fitted strip's centring offset to follow a width change. Kept equal to the
      * tab row's LayoutTransition.CHANGING so a selection that reveals/hides a close button
      * moves the row and its centring together instead of jumping the whole strip sideways.
@@ -92,7 +82,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
      * The damped displacement currently applied on top of the centering offset, in px. The
      * content's actual {@code translationX} is {@link #mCenterTranslationPx} plus this value.
      */
-    private float mTranslationPx;
+    private final OverscrollTranslation mTranslation = new OverscrollTranslation();
 
     /** Mirrored pager displacement, scaled to this strip's maximum overscroll. */
     private float mPagerOverscrollPx;
@@ -108,50 +98,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
 
     /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
     private final ElasticOverscrollState mOverscroll =
-            new ElasticOverscrollState(this);
-    private final ElasticOverscrollState.FlingFrameSink mFlingFrameSink = this::onFlingFrame;
-
-    // ── fling bookkeeping ──────────────────────────────────────────────────────────────────
-    // One flag per hole in "a fling ran into the end of the list":
-    //   mFlingFrameSeen   — a fling frame arrived since the last settle check (still travelling),
-    //   mFlingImpactSpent — the one bounce per fling has already been played,
-    //   mDragPullAbsorbed — the release that launched this fling already held a pull, so the
-    //                       impulse must not be stacked on top of it.
-    private boolean mFlingFrameSeen;
-    private boolean mFlingImpactSpent;
-    private boolean mDragPullAbsorbed;
-
-    /**
-     * True while the scroller frames arriving are a fling this view launched. Armed by
-     * {@link #fling(int)}, disarmed by {@link #mFlingDisarm} after {@link #TermuxAppConstants.Overview.FLING_IDLE_MS} of
-     * silence. Needed because {@code HorizontalScrollView} also starts the same private
-     * {@code OverScroller} from {@code smoothScrollBy}/{@code smoothScrollTo} (both final), whose
-     * frames are indistinguishable from a fling's — a programmatic scroll finishing on an end
-     * must not read as an impact. Nothing in {@code TermuxSessionTabsController} uses those, but
-     * the guard keeps that true by construction rather than by luck.
-     */
-    private boolean mFlingArmed;
-
-    /** Timestamp of the previous fling frame, for {@link #onFlingFrame}'s speed measurement. */
-    private long mLastFlingFrameNanos;
-
-    /**
-     * The speed the fling is carrying, in px/s — refreshed by every frame the list absorbed and
-     * left alone by the frames it did not, so by the time a frame leaves the strip on an end it
-     * still holds the last speed the fling genuinely had. See {@link #onFlingFrame}.
-     */
-    private float mFlingArrivalPxPerSec;
-
-    /**
-     * The velocity the fling was launched with, as handed to {@link #fling(int)} (signed, px/s).
-     * The fallback for {@link #mFlingArrivalPxPerSec}: a fling that reaches the wall with no
-     * in-range frame in front of it had nothing in between to slow it down, so it arrived at
-     * exactly the speed it left with.
-     */
-    private float mFlingLaunchVelocityPx;
-
-    /** Deferred {@link #settleNow()} — see {@link #ensureSettled()} for why it is posted. */
-    private final Runnable mSettleRunnable = this::settleNow;
+            new ElasticOverscrollState(this, getContext());
+    /** Fling bookkeeping and the deferred settle check, shared with the other elastic surfaces. */
+    private final ElasticFlingState mFling = new ElasticFlingState(this, mOverscroll);
 
     /**
      * Fired on ACTION_DOWN before the strip handles the gesture. The tabs controller uses it to
@@ -331,9 +280,6 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
      */
     private boolean mSnapCenterOnNextLayout;
 
-    /** {@link #mFlingArmed}'s expiry — see {@link #armFlingLifetime()}. */
-    private final Runnable mFlingDisarm = () -> mFlingArmed = false;
-
     public ElasticHorizontalScrollView(Context context) {
         this(context, null);
     }
@@ -427,9 +373,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
         clearPagerOverscroll();
         mPagerOverscrollSuppressed = false;
         mTabStripCoupled = coupled;
-        mEndPinProgress = 1f;
-        mEndPinStartScrollX = 0;
-        mEndPinOldMaxScrollX = 0;
+        resetEndPinState();
         clearCoupledCloseTracking();
         if (coupled) {
             captureCoupledBasePadding();
@@ -479,7 +423,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
             mPagerOverscrollActive = true;
             // Drop the strip's own physical pull/spring before taking over the displacement.
             mOverscroll.reset();
-            removeCallbacks(mSettleRunnable);
+            mFling.cancelPendingSettle();
         }
         if (mPagerOverscrollPx == scaledPx) {
             return;
@@ -698,6 +642,12 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
         return mHandoffTranslationPx;
     }
 
+    private void resetEndPinState() {
+        mEndPinProgress = 1f;
+        mEndPinStartScrollX = 0;
+        mEndPinOldMaxScrollX = 0;
+    }
+
     /**
      * Keep the trailing edge of an overflowing row against the viewport's end.
      *
@@ -709,9 +659,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
     public void setEndPinned(boolean pinned) {
         if (!pinned) {
             mEndPinned = false;
-            mEndPinProgress = 1f;
-            mEndPinStartScrollX = 0;
-            mEndPinOldMaxScrollX = 0;
+            resetEndPinState();
             return;
         }
         if (mEndPinned) {
@@ -723,9 +671,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
             mEndPinOldMaxScrollX = currentMaxScrollX();
             mEndPinProgress = 0f;
         } else {
-            mEndPinStartScrollX = 0;
-            mEndPinOldMaxScrollX = 0;
-            mEndPinProgress = 1f;
+            resetEndPinState();
         }
     }
 
@@ -984,7 +930,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
         final int oldContentWidth = oldContent != null ? oldContent.getWidth() : 0;
         final float oldVisualLeft = oldContent == null ? 0f
                 : oldContent.getLeft() + oldContent.getTranslationX()
-                    - mTranslationPx - oldScrollX;
+                    - mTranslation.px() - oldScrollX;
         final boolean oldAtEnd = oldViewportWidth > 0
                 && oldContentWidth >= oldViewportWidth
                 && oldScrollX >= oldContentWidth - oldViewportWidth - 1;
@@ -1168,7 +1114,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
         if (!mPagerOverscrollActive && deltaX != 0
                 && (scrollRangeX > 0 || mCenterContentWhenFits)) {
             mOverscroll.overScrollFrame(deltaX < 0, deltaX, scrollX, scrollRangeX,
-                isTouchEvent, mFlingFrameSink);
+                isTouchEvent, mFling);
         }
         return super.overScrollBy(deltaX, deltaY, scrollX, scrollY, scrollRangeX, scrollRangeY,
                 maxOverScrollX, maxOverScrollY, isTouchEvent);
@@ -1193,7 +1139,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
                 // inChild() already subtracts scrollX from the child's layout bounds, so only
                 // the visual translation has to be added for the hit test to see the drawn row.
                 final int visualOffset = Math.round(
-                        mCenterTranslationPx + mHandoffTranslationPx + mTranslationPx);
+                        mCenterTranslationPx + mHandoffTranslationPx + mTranslation.px());
                 if (visualOffset != 0) {
                     content.offsetLeftAndRight(visualOffset);
                     try {
@@ -1205,77 +1151,6 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
             }
         }
         return super.onInterceptTouchEvent(ev);
-    }
-
-    private boolean isFlingImpactBlocked() {
-        return mFlingImpactSpent || mDragPullAbsorbed || !mFlingArmed;
-    }
-
-    private static boolean isAtScrollEnd(int position, int range) {
-        return position == 0 || position == range;
-    }
-
-    /**
-     * One fling frame: either still travelling (bleed + record speed) or left pinned to an end —
-     * the impulse {@link ElasticOverscrollState#absorb(boolean, float)} wants. See class doc §3 for why "at an end" is the test
-     * rather than "had a leftover".
-     *
-     * <p><b>Residual velocity.</b> A {@code HorizontalScrollView} keeps its {@code OverScroller}
-     * private (the pager reads {@code getCurrVelocity()} / {@code absorbGlows} directly), so the
-     * speed is measured: refreshed from {@code |deltaX| / dt} only on frames the list absorbed
-     * (for a clamped fling that last in-range frame <em>is</em> the arrival speed), falling back
-     * to {@link #mFlingLaunchVelocityPx} when a flick started on an end and never had an
-     * in-range frame. Measuring the pinned frame's own {@code deltaX} would read the scroller's
-     * leftover as a frame step and saturate the band on every bounce.
-     *
-     * <p><b>Must not fire on a release already holding a pull.</b> The widget flings on
-     * <em>every</em> release above {@code mMinimumVelocity}, including the one ending a drag past
-     * an end, which is already answered by {@link ElasticOverscrollState#release()}'s spring — stacking the impulse
-     * would kick the strip twice for one gesture. ({@code TerminalView} swallows that fling
-     * outright; here only the impulse is dropped.) A flick that merely <em>ends</em> at an end
-     * without holding a pull still bounces — that is the gesture this class exists for.
-     *
-     * @param direction       direction of travel ({@link #DIRECTION_LEFT}/{@link #DIRECTION_RIGHT}).
-     * @param requestedPx     the frame's step, always positive.
-     * @param consumedPx      how much of it the list absorbed as real scroll.
-     * @param clampedPosition where the frame left the scroll position (after the clamp).
-     * @param scrollRangeX    the range to test {@code clampedPosition} against — reading the view
-     *                        here would give the <em>old</em> position, not the one this frame
-     *                        is about to write.
-     */
-    private void onFlingFrame(boolean firstEdge, int requestedPx, int consumedPx,
-                              int clampedPosition, int scrollRangeX) {
-        mFlingFrameSeen = true;
-        armFlingLifetime();
-
-        final long now = System.nanoTime();
-        final float dtSeconds = mLastFlingFrameNanos == 0L
-                ? 0f : (now - mLastFlingFrameNanos) / 1_000_000_000f;
-        mLastFlingFrameNanos = now;
-
-        if (consumedPx > 0) {
-            // In range: one frame's travel over that frame's own duration is a real speed.
-            if (dtSeconds > 0f && FiniteMath.isFinite(dtSeconds)) {
-                mFlingArrivalPxPerSec = requestedPx / dtSeconds;
-            }
-            mOverscroll.bleed(consumedPx);
-            // It is a fling giving the pull back — nothing else will notice if this one stops
-            // before the displacement reaches 0.
-            ensureSettled();
-        }
-
-        if (isFlingImpactBlocked()) {
-            return;
-        }
-        // "At an end": the position is pinned to one of the two ends — landed exactly on one or
-        // was clamped back onto one (class doc §3). Range 0 never arrives here: overScrollBy()
-        // gates the elastic layer on scrollRangeX > 0.
-        if (!isAtScrollEnd(clampedPosition, scrollRangeX)) {
-            return;
-        }
-
-        mFlingImpactSpent = true;
-        mOverscroll.absorbFlingImpact(firstEdge, mFlingArrivalPxPerSec, mFlingLaunchVelocityPx);
     }
 
     /**
@@ -1313,7 +1188,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
         }
         final boolean handled = super.dispatchTouchEvent(ev);
         if (down) {
-            mDragPullAbsorbed = false;
+            mFling.onTouchDown();
             if (!handled) {
                 mUserTouching = false;
                 if (mOnStripGesture != null) {
@@ -1327,9 +1202,8 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
             } else {
                 // Read before the release zeroes the accumulators: this release is already being
                 // answered by the pull's own spring, so the fling it launched must not add an
-                // impulse on top (see onFlingFrame).
-                mDragPullAbsorbed = mTranslationPx != 0f;
-                mOverscroll.release();
+                // impulse on top.
+                mFling.release(mTranslation.px());
             }
             if (mUserTouching) {
                 mUserTouching = false;
@@ -1344,24 +1218,13 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
     /**
      * {@inheritDoc}
      *
-     * <p>Records the start of a fling: its launch velocity (the fallback the impulse uses when the
-     * fling reaches an end with no in-range frame in front of it) and the state that makes the
-     * bounce happen at most once per fling. Also arms {@link #mFlingArmed} — see there for what
-     * disarms it.</p>
-     *
      * <p>In coupled mode the strip keeps its ordinary inertial fling. A dedicated scroller lets
      * the coupler keep driving the pager along the marker during inertia and learn when the
      * strip has finally stopped, so the pager can then settle to the landing tab.</p>
      */
     @Override
     public void fling(int velocityX) {
-        mFlingLaunchVelocityPx = velocityX;
-        mFlingArrivalPxPerSec = 0f;
-        mFlingImpactSpent = false;
-        mFlingFrameSeen = false;
-        mFlingArmed = true;
-        mLastFlingFrameNanos = 0L;
-        armFlingLifetime();
+        mFling.startFling(velocityX);
         if (mTabStripCoupled) {
             if (mCoupledScroller == null) {
                 mCoupledScroller = new OverScroller(getContext());
@@ -1411,7 +1274,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
                 // the pager's fake drag for the whole boundary animation: otherwise a pager
                 // swipe during the bounce is ignored by the strip and only catches up later.
                 if ((moved || x < 0 || x > range) && (x <= 0 || x >= range)) {
-                    finishCoupledFling();
+                    stopTabStripFling();
                     return;
                 }
                 if (!awakenScrollBars()) {
@@ -1419,7 +1282,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
                 }
                 return;
             }
-            finishCoupledFling();
+            stopTabStripFling();
             return;
         }
         super.computeScroll();
@@ -1440,32 +1303,12 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
         abortCoupledFling();
     }
 
-    /** The coupled scroller reached its end normally; tell the coupler to settle the pager. */
-    private void finishCoupledFling() {
-        if (!abortCoupledFling()) {
-            return;
-        }
-        if (mOnStripFlingEnd != null) {
-            mOnStripFlingEnd.run();
-        }
-    }
-
     @Override
     protected void onScrollChanged(int l, int t, int oldl, int oldt) {
         super.onScrollChanged(l, t, oldl, oldt);
         if (l != oldl && !mSuppressStripScrollCallback && mOnStripScrollChanged != null) {
             mOnStripScrollChanged.run();
         }
-    }
-
-    /**
-     * Keep {@link #mFlingArmed} true while a scroller produces frames and let it lapse
-     * {@link #TermuxAppConstants.Overview.FLING_IDLE_MS} after the last one. Called on launch and every frame, so the timer
-     * only fires for a scroller that has actually stopped.
-     */
-    private void armFlingLifetime() {
-        removeCallbacks(mFlingDisarm);
-        postOnAnimationDelayed(mFlingDisarm, TermuxAppConstants.Overview.FLING_IDLE_MS);
     }
 
     /**
@@ -1489,7 +1332,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
         }
         final int before = getScrollX();
         super.scrollTo(x, y);
-        if (getScrollX() != before && mTranslationPx != 0f) {
+        if (getScrollX() != before && mTranslation.px() != 0f) {
             mOverscroll.release();
         }
     }
@@ -1532,16 +1375,15 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
      */
     @Override
     public void setTranslation(float px, float widthPx) {
-        px = ElasticOverscrollMath.coerceTranslation(px, widthPx);
         // An unchanged displacement must not dirty the RenderNode. Every settle/reset ends here,
         // and most of them are writing a 0 that is already there.
-        if (px == mTranslationPx) {
+        if (!mTranslation.set(px, widthPx)) {
             return;
         }
-        mTranslationPx = px;
         applyContentTranslation();
         if (mTabStripCoupled && mOnStripOverscroll != null) {
-            mOnStripOverscroll.onTabStripOverscroll(px, ElasticOverdrag.maxPull(widthPx));
+            mOnStripOverscroll.onTabStripOverscroll(mTranslation.px(),
+                ElasticOverdrag.maxPull(widthPx));
         }
     }
 
@@ -1557,7 +1399,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
             return;
         }
         final float target = mCenterTranslationPx + mHandoffTranslationPx
-                + mTranslationPx + mPagerOverscrollPx;
+                + mTranslation.px() + mPagerOverscrollPx;
         if (content.getTranslationX() == target) {
             return;
         }
@@ -1597,16 +1439,13 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
             mHandoffTranslationPx = (Float) animation.getAnimatedValue();
             applyContentTranslation();
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mHandoffAnimator != animation) {
-                    return;
-                }
-                mHandoffAnimator = null;
-                mHandoffTranslationPx = 0f;
-                applyContentTranslation();
+        SessionOverviewMotion.onEnd(animator, () -> {
+            if (mHandoffAnimator != animator) {
+                return;
             }
+            mHandoffAnimator = null;
+            mHandoffTranslationPx = 0f;
+            applyContentTranslation();
         });
         mHandoffAnimator = animator;
         animator.start();
@@ -1664,16 +1503,13 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
             mCenterTranslationPx = (Float) animation.getAnimatedValue();
             applyContentTranslation();
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mCenterAnimator != animation) {
-                    return;
-                }
-                mCenterAnimator = null;
-                mCenterTranslationPx = target;
-                applyContentTranslation();
+        SessionOverviewMotion.onEnd(animator, () -> {
+            if (mCenterAnimator != animator) {
+                return;
             }
+            mCenterAnimator = null;
+            mCenterTranslationPx = target;
+            applyContentTranslation();
         });
         mCenterAnimator = animator;
         animator.start();
@@ -1707,49 +1543,7 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
 
     @Override
     public float translationPx() {
-        return mTranslationPx;
-    }
-
-    /**
-     * The display density, read on demand so a move to another display is picked up. Only the
-     * impulse needs it — the band itself is scale-free.
-     */
-    @Override
-    public float density() {
-        return getResources().getDisplayMetrics().density;
-    }
-
-    // ── the "never displaced while idle" invariant ─────────────────────────────────────────
-
-    /**
-     * Guarantee the strip is never left displaced once the gesture is over.
-     *
-     * <p>{@link ElasticOverscrollState#bleed(float)} strips animation listeners before cancelling (so the content
-     * does not snap mid-gesture), which also removes the only guaranteed writer of a clean 0;
-     * a fling can keep the bleed running long after the finger is gone. So after every fling
-     * frame that gives the pull back we post a check for leftover displacement, re-posting while
-     * frames keep arriving ({@link #mFlingFrameSeen}). The check <em>animates</em> what it finds
-     * rather than zeroing it — a clean 0 would be a visible snap of up to the full cap. Worst
-     * case stays a missing animation, never a broken strip.
-     */
-    private void ensureSettled() {
-        removeCallbacks(mSettleRunnable);
-        postOnAnimation(mSettleRunnable);
-    }
-
-    private void settleNow() {
-        final boolean flingStillRunning = mFlingFrameSeen;
-        mFlingFrameSeen = false;
-        if (mOverscroll.isAnimating()) {
-            return;
-        }
-        if (flingStillRunning) {
-            // A fling frame arrived since the last check, so the scroll is still in flight and
-            // may still be holding the displacement. Look again next frame instead of deciding now.
-            ensureSettled();
-            return;
-        }
-        mOverscroll.settleNow();
+        return mTranslation.px();
     }
 
     // ── spring back ────────────────────────────────────────────────────────────────────────
@@ -1757,11 +1551,9 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
     /** Drop any held displacement right now, without animating. */
     private void reset() {
         mOverscroll.reset();
+        mFling.reset();
         clearPagerOverscroll();
         mPagerOverscrollSuppressed = false;
-        removeCallbacks(mSettleRunnable);
-        removeCallbacks(mFlingDisarm);
-        mFlingFrameSeen = false;
     }
 
 }

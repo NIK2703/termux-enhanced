@@ -23,6 +23,7 @@ import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxService;
 import com.termux.shared.logger.Logger;
+import com.termux.shared.notification.NotificationUtils;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 
@@ -193,7 +194,7 @@ public final class TermuxBubbleManager {
     @Nullable
     @RequiresApi(Build.VERSION_CODES.N)
     private static NotificationManager getEnabledNotificationManager(@NonNull Context context) {
-        NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
+        NotificationManager notificationManager = NotificationUtils.getNotificationManager(context);
         if (notificationManager == null || !notificationManager.areNotificationsEnabled()) {
             return null;
         }

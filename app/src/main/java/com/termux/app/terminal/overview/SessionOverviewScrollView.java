@@ -1,7 +1,5 @@
 package com.termux.app.terminal.overview;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.util.AttributeSet;
@@ -13,8 +11,9 @@ import android.widget.ScrollView;
 import androidx.annotation.Nullable;
 
 import com.termux.app.TermuxAppConstants;
-import com.termux.app.terminal.pager.ElasticOverscrollMath;
+import com.termux.app.terminal.pager.ElasticFlingState;
 import com.termux.app.terminal.pager.ElasticOverscrollState;
+import com.termux.app.terminal.pager.OverscrollTranslation;
 import com.termux.view.ElasticOverdrag;
 import com.termux.view.FiniteMath;
 
@@ -72,13 +71,6 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
     /** The last (bottom) end: the content is pulled UP, so translationY < 0. */
     private static final int DIRECTION_BOTTOM = 1;
 
-    /**
-     * How long the scroller may be silent before later frames are no longer assumed to belong to
-     * this view's fling. Mirrors {@link TermuxAppConstants.Overview#FLING_IDLE_MS}.
-     */
-    private static final long FLING_IDLE_NANOS =
-            TermuxAppConstants.Overview.FLING_IDLE_MS * 1_000_000L;
-
     /** Touch slop for deciding a fitted grid's gesture is vertical before ScrollView takes it. */
     private final int mTouchSlop;
 
@@ -95,7 +87,7 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
     private int mTouchDownPointerId = MotionEvent.INVALID_POINTER_ID;
 
     /** The damped displacement currently applied as the content's {@code translationY}, in px. */
-    private float mTranslationPx;
+    private final OverscrollTranslation mTranslation = new OverscrollTranslation();
 
     /**
      * Extra content translation used while a programmatic scroll glides to a new position, in px.
@@ -120,63 +112,9 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
 
     /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
     private final ElasticOverscrollState mOverscroll =
-            new ElasticOverscrollState(this);
-    private final ElasticOverscrollState.FlingFrameSink mFlingFrameSink = this::onFlingFrame;
-
-    // ── fling bookkeeping ──────────────────────────────────────────────────────────────────
-    // One flag per hole in "a fling ran into the end of the list":
-    //   mFlingFrameSeen   — a fling frame arrived since the last settle check (still travelling),
-    //   mFlingImpactSpent — the one bounce per fling has already been played,
-    //   mDragPullAbsorbed — the release that launched this fling already held a pull, so the
-    //                       impulse must not be stacked on top of it.
-    private boolean mFlingFrameSeen;
-    private boolean mFlingImpactSpent;
-    private boolean mDragPullAbsorbed;
-
-    /**
-     * True while the scroller frames arriving are a fling this view launched. Armed by
-     * {@link #fling(int)} and disarmed after {@link #TermuxAppConstants.Overview.FLING_IDLE_MS} of silence, so a programmatic
-     * scroll finishing on an end is not mistaken for an impact.
-     */
-    private boolean mFlingArmed;
-
-    /** Timestamp of the previous fling frame, for {@link #onFlingFrame}'s speed measurement. */
-    private long mLastFlingFrameNanos;
-
-    /** Last fling activity, used only by the disarm timer; distinct from the speed timestamp. */
-    private long mFlingLastActivityNanos;
-
-    /** True while a settle check is already posted, so fling frames do not repost it. */
-    private boolean mSettleCheckPending;
-
-    /**
-     * The speed the fling is carrying, in px/s — refreshed by every frame the list absorbed and
-     * left alone by the frames it did not, so it still holds the last speed the fling had when a
-     * frame leaves the grid pinned to an end.
-     */
-    private float mFlingArrivalPxPerSec;
-
-    /** The velocity the fling was launched with, as handed to {@link #fling(int)}. */
-    private float mFlingLaunchVelocityPx;
-
-    /** Deferred {@link #settleNow()} — see {@link #ensureSettled()}. */
-    private final Runnable mSettleRunnable = this::settleNow;
-
-    /**
-     * {@link #mFlingArmed}'s expiry. Fling frames only refresh a timestamp, so this runnable is
-     * posted once and reposts itself while frames keep arriving instead of being removed and
-     * re-posted from every frame.
-     */
-    private final Runnable mFlingDisarm = this::disarmFling;
-
-    /** Repost while fling frames keep arriving; otherwise let the armed state lapse. */
-    private void disarmFling() {
-        if (System.nanoTime() - mFlingLastActivityNanos < FLING_IDLE_NANOS) {
-            postOnAnimationDelayed(mFlingDisarm, TermuxAppConstants.Overview.FLING_IDLE_MS);
-        } else {
-            mFlingArmed = false;
-        }
-    }
+            new ElasticOverscrollState(this, getContext());
+    /** Fling bookkeeping and the deferred settle check, shared with the other elastic surfaces. */
+    private final ElasticFlingState mFling = new ElasticFlingState(this, mOverscroll);
 
     public SessionOverviewScrollView(Context context) {
         this(context, null);
@@ -243,7 +181,7 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
 
     /** Visual displacement currently applied to the grid by every offset source. */
     public float getContentVisualOffsetPx() {
-        return mTranslationPx + mScrollSettlePx + mProgrammaticOffsetPx;
+        return mTranslation.px() + mScrollSettlePx + mProgrammaticOffsetPx;
     }
 
     /**
@@ -256,10 +194,14 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
 
     /** Drop all settle state and the structural offset without animating. */
     public void finishContentTransition() {
+        clearContentDisplacement();
+        applyContentTranslation();
+    }
+
+    private void clearContentDisplacement() {
         cancelScrollSettleAnimator();
         mScrollSettlePx = 0f;
         mProgrammaticOffsetPx = 0f;
-        applyContentTranslation();
     }
 
     /**
@@ -319,16 +261,13 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
             mScrollSettlePx = (Float) animation.getAnimatedValue();
             applyContentTranslation();
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mScrollSettle != animation) {
-                    return;
-                }
-                mScrollSettle = null;
-                mScrollSettlePx = 0f;
-                applyContentTranslation();
+        SessionOverviewMotion.onEnd(animator, () -> {
+            if (mScrollSettle != animator) {
+                return;
             }
+            mScrollSettle = null;
+            mScrollSettlePx = 0f;
+            applyContentTranslation();
         });
         mScrollSettle = animator;
         animator.start();
@@ -451,7 +390,7 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
         if (deltaY != 0) {
             if (scrollRangeY > 0) {
                 mOverscroll.overScrollFrame(deltaY < 0, deltaY, scrollY, scrollRangeY,
-                    isTouchEvent, mFlingFrameSink);
+                    isTouchEvent, mFling);
             } else if (isTouchEvent && scrollY == 0) {
                 // The grid fits the viewport: there is no real scroll offset to consume, so every
                 // pixel of the frame is finger travel past an end. Feed it to the same pull curve.
@@ -461,63 +400,6 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
         final boolean handled = super.overScrollBy(deltaX, deltaY, scrollX, scrollY,
                 scrollRangeX, scrollRangeY, maxOverScrollX, maxOverScrollY, isTouchEvent);
         return handled;
-    }
-
-    /**
-     * One fling frame: either still travelling (bleed + record speed) or left pinned to an end —
-     * the impulse {@link ElasticOverscrollState#absorb(boolean, float)} wants.
-     *
-     * <p>A {@link ScrollView} keeps its {@code OverScroller} private, so the speed is measured:
-     * refreshed from {@code |deltaY| / dt} only on frames the grid absorbed (for a clamped fling
-     * that last in-range frame is the arrival speed), falling back to the launch velocity when a
-     * flick started on an end and never had an in-range frame. Measuring the pinned frame's own
-     * delta would read the scroller's leftover as a frame step and saturate the band on every
-     * bounce.</p>
-     */
-    private void onFlingFrame(boolean firstEdge, int requestedPx, int consumedPx,
-                              int clampedPosition, int scrollRangeY) {
-        final float dtSeconds = beginFlingFrame();
-
-        if (consumedPx > 0) {
-            // In range: one frame's travel over that frame's own duration is a real speed.
-            if (dtSeconds > 0f && FiniteMath.isFinite(dtSeconds)) {
-                mFlingArrivalPxPerSec = requestedPx / dtSeconds;
-            }
-            mOverscroll.bleed(consumedPx);
-            // It is a fling giving the pull back — nothing else will notice if this one stops
-            // before the displacement reaches 0. A normal in-range fling has no displacement, so
-            // posting the settle check every frame would only keep a no-op callback alive.
-            if (mTranslationPx != 0f) {
-                ensureSettled();
-            }
-        }
-
-        if (mFlingImpactSpent || mDragPullAbsorbed || !mFlingArmed) {
-            return;
-        }
-        // "At an end": the position is pinned to one of the two ends — landed exactly on one or
-        // was clamped back onto one. Range 0 never arrives here: overScrollBy() gates on it.
-        if (!isPinnedToFlingEnd(clampedPosition, scrollRangeY)) {
-            return;
-        }
-
-        mFlingImpactSpent = true;
-        mOverscroll.absorbFlingImpact(firstEdge, mFlingArrivalPxPerSec, mFlingLaunchVelocityPx);
-    }
-
-    /** Record this frame's timestamp and return the time elapsed since the previous one. */
-    private float beginFlingFrame() {
-        mFlingFrameSeen = true;
-        final long now = System.nanoTime();
-        mFlingLastActivityNanos = now;
-        final float dtSeconds = mLastFlingFrameNanos == 0L
-                ? 0f : (now - mLastFlingFrameNanos) / 1_000_000_000f;
-        mLastFlingFrameNanos = now;
-        return dtSeconds;
-    }
-
-    private static boolean isPinnedToFlingEnd(int clampedPosition, int scrollRangeY) {
-        return clampedPosition == 0 || clampedPosition == scrollRangeY;
     }
 
     /**
@@ -542,7 +424,7 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
         }
         final boolean handled = super.dispatchTouchEvent(ev);
         if (action == MotionEvent.ACTION_DOWN) {
-            mDragPullAbsorbed = false;
+            mFling.onTouchDown();
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
             mTouchGestureActive = false;
             mTouchDownPointerId = MotionEvent.INVALID_POINTER_ID;
@@ -552,29 +434,16 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
                 // Read before the release zeroes the accumulators: this release is already being
                 // answered by the pull's own spring, so the fling it launched must not add an
                 // impulse on top.
-                mDragPullAbsorbed = mTranslationPx != 0f;
-                mOverscroll.release();
+                mFling.release(mTranslation.px());
             }
         }
         return handled;
     }
 
-    /**
-     * {@inheritDoc}
-     *
-     * <p>Records the start of a fling: its launch velocity, the state that makes the bounce happen
-     * at most once per fling, and the lifetime of {@link #mFlingArmed}.</p>
-     */
+    /** {@inheritDoc} */
     @Override
     public void fling(int velocityY) {
-        mFlingLaunchVelocityPx = velocityY;
-        mFlingArrivalPxPerSec = 0f;
-        mFlingImpactSpent = false;
-        mFlingFrameSeen = false;
-        mFlingArmed = true;
-        mLastFlingFrameNanos = 0L;
-        mFlingLastActivityNanos = System.nanoTime();
-        postOnAnimationDelayed(mFlingDisarm, TermuxAppConstants.Overview.FLING_IDLE_MS);
+        mFling.startFling(velocityY);
         super.fling(velocityY);
     }
 
@@ -591,7 +460,7 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
     public void scrollTo(int x, int y) {
         final int before = getScrollY();
         super.scrollTo(x, y);
-        if (getScrollY() != before && mTranslationPx != 0f) {
+        if (getScrollY() != before && mTranslation.px() != 0f) {
             mOverscroll.release();
         }
     }
@@ -602,9 +471,7 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
     protected void onDetachedFromWindow() {
         // A view pulled out of the window can no longer be sprung back, and whatever displacement
         // it was holding must not survive into the next attachment.
-        cancelScrollSettleAnimator();
-        mScrollSettlePx = 0f;
-        mProgrammaticOffsetPx = 0f;
+        clearContentDisplacement();
         mTouchGestureActive = false;
         mTouchDownPointerId = MotionEvent.INVALID_POINTER_ID;
         reset();
@@ -619,8 +486,7 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
      */
     @Override
     public void setTranslation(float px, float heightPx) {
-        px = ElasticOverscrollMath.coerceTranslation(px, heightPx);
-        mTranslationPx = px;
+        mTranslation.set(px, heightPx);
         applyContentTranslation();
     }
 
@@ -630,11 +496,11 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
      * settle that is still running from being overwritten by a pull, or the other way round.
      */
     private void applyContentTranslation() {
-        float px = mTranslationPx + mScrollSettlePx + mProgrammaticOffsetPx;
+        float px = mTranslation.px() + mScrollSettlePx + mProgrammaticOffsetPx;
         if (!FiniteMath.isFinite(px)) {
             // Every input is individually finite; this is belt and braces against a bad animator
             // sample poisoning the view's transform.
-            mTranslationPx = 0f;
+            mTranslation.clear();
             mScrollSettlePx = 0f;
             mProgrammaticOffsetPx = 0f;
             px = 0f;
@@ -663,13 +529,7 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
 
     @Override
     public float translationPx() {
-        return mTranslationPx;
-    }
-
-    /** The display density, read on demand so a move to another display is picked up. */
-    @Override
-    public float density() {
-        return getResources().getDisplayMetrics().density;
+        return mTranslation.px();
     }
 
     /** Stop the programmatic-scroll animator without touching the offset it has reached. */
@@ -679,51 +539,12 @@ public class SessionOverviewScrollView extends ScrollView implements ElasticOver
         SessionOverviewMotion.cancel(settle);
     }
 
-    // ── the "never displaced while idle" invariant ─────────────────────────────────────────
-
-    /**
-     * Guarantee the grid is never left displaced once the gesture is over.
-     *
-     * <p>{@link ElasticOverscrollState#bleed(float)} strips animation listeners before cancelling (so the content
-     * does not snap mid-gesture), which also removes the only guaranteed writer of a clean 0; a
-     * fling can keep the bleed running long after the finger is gone. So after every fling frame
-     * that gives the pull back we post a check for leftover displacement, re-posting while frames
-     * keep arriving ({@link #mFlingFrameSeen}). The check <em>animates</em> what it finds rather
-     * than zeroing it — a clean 0 would be a visible snap of up to the full cap.
-     */
-    private void ensureSettled() {
-        if (mSettleCheckPending) {
-            return;
-        }
-        mSettleCheckPending = true;
-        postOnAnimation(mSettleRunnable);
-    }
-
-    private void settleNow() {
-        mSettleCheckPending = false;
-        final boolean flingStillRunning = mFlingFrameSeen;
-        mFlingFrameSeen = false;
-        if (mOverscroll.isAnimating()) {
-            return;
-        }
-        if (flingStillRunning) {
-            // A fling frame arrived since the last check, so the scroll is still in flight and
-            // may still be holding the displacement. Look again next frame instead of deciding.
-            ensureSettled();
-            return;
-        }
-        mOverscroll.settleNow();
-    }
-
     // ── spring back ────────────────────────────────────────────────────────────────────────
 
     /** Drop any held displacement right now, without animating. */
     private void reset() {
         mOverscroll.reset();
-        mSettleCheckPending = false;
-        removeCallbacks(mSettleRunnable);
-        removeCallbacks(mFlingDisarm);
-        mFlingFrameSeen = false;
+        mFling.reset();
     }
 
 }

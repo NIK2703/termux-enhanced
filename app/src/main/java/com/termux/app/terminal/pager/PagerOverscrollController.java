@@ -62,7 +62,7 @@ public final class PagerOverscrollController implements ElasticOverscrollState.S
 
     /** The damped displacement currently applied as {@code translationX}, in px.
      *  Positive = the page sits to the right of the boundary (first page pulled right). */
-    private float mTranslationPx;
+    private final OverscrollTranslation mTranslation = new OverscrollTranslation();
 
     /** The displacement produced by this controller's own edge effects, before translation. */
     private float mInternalTranslationPx;
@@ -71,8 +71,7 @@ public final class PagerOverscrollController implements ElasticOverscrollState.S
     private boolean mExternalActive;
 
     /** Fly-out, spring-back and raw-accumulator state shared with the other elastic surfaces. */
-    private final ElasticOverscrollState mOverscroll =
-            new ElasticOverscrollState(this);
+    private final ElasticOverscrollState mOverscroll;
 
     private boolean mEnabled = true;
 
@@ -93,6 +92,7 @@ public final class PagerOverscrollController implements ElasticOverscrollState.S
 
     private PagerOverscrollController(@NonNull RecyclerView recyclerView) {
         mRecyclerView = recyclerView;
+        mOverscroll = new ElasticOverscrollState(this, recyclerView.getContext());
 
         // OVER_SCROLL_NEVER short-circuits pullGlows()/absorbGlows(), so the edge must be
         // scrollable again for the spy to receive anything; its zero distance keeps it invisible.
@@ -204,13 +204,9 @@ public final class PagerOverscrollController implements ElasticOverscrollState.S
 
     /** Stop mirroring the tab strip and drop the externally supplied displacement. */
     public void clearTabStripOverscroll() {
-        if (!mExternalActive) {
-            return;
+        if (mExternalActive) {
+            reset();
         }
-        mExternalActive = false;
-        mOverscroll.reset();
-        mRecyclerView.removeCallbacks(mSettleRunnable);
-        reportPagerOverscroll(0f);
     }
 
     /** Detach: cancels the spring-back and unhooks every listener so nothing outlives the activity. */
@@ -314,14 +310,12 @@ public final class PagerOverscrollController implements ElasticOverscrollState.S
 
     /** Single writer of the actual {@code translationX}; unchanged values do not dirty the node. */
     private void applyTranslation(float px, float widthPx) {
-        px = ElasticOverscrollMath.coerceTranslation(px, widthPx);
         // Same guard TerminalView.setOverdragRaw() has always had: an unchanged displacement must
         // not dirty the RenderNode (most settles here write a 0 that is already there).
-        if (px == mTranslationPx) {
+        if (!mTranslation.set(px, widthPx)) {
             return;
         }
-        mTranslationPx = px;
-        mRecyclerView.setTranslationX(px);
+        mRecyclerView.setTranslationX(mTranslation.px());
     }
 
     /**
@@ -337,15 +331,6 @@ public final class PagerOverscrollController implements ElasticOverscrollState.S
     @Override
     public float translationPx() {
         return mInternalTranslationPx;
-    }
-
-    /**
-     * The display density, read on demand so a move to another display is picked up. Only the
-     * impulse needs it ({@code ElasticOverdrag} В§0b) вЂ” the band itself is scale-free.
-     */
-    @Override
-    public float density() {
-        return mRecyclerView.getResources().getDisplayMetrics().density;
     }
 
     // ---- the "never displaced while idle" invariant ----

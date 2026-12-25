@@ -20,6 +20,26 @@ import java.util.HashMap;
  */
 public class AndroidShellEnvironment extends UnixShellEnvironment {
 
+    private static final String[] SYSTEM_ENV_NAMES = {
+        "ANDROID_ASSETS",
+        "ANDROID_DATA",
+        "ANDROID_ROOT",
+        "ANDROID_STORAGE",
+        // EXTERNAL_STORAGE is needed for /system/bin/am to work on at least
+        // Samsung S7 - see https://plus.google.com/110070148244138185604/posts/gp8Lk3aCGp3.
+        // https://cs.android.com/android/_/android/platform/system/core/+/fc000489
+        "EXTERNAL_STORAGE",
+        "ASEC_MOUNTPOINT",
+        "LOOP_MOUNTPOINT",
+        "ANDROID_RUNTIME_ROOT",
+        "ANDROID_ART_ROOT",
+        "ANDROID_I18N_ROOT",
+        "ANDROID_TZDATA_ROOT",
+        "BOOTCLASSPATH",
+        "DEX2OATBOOTCLASSPATH",
+        "SYSTEMSERVERCLASSPATH"
+    };
+
     protected ShellCommandShellEnvironment shellCommandShellEnvironment;
 
     public AndroidShellEnvironment() {
@@ -39,26 +59,9 @@ public class AndroidShellEnvironment extends UnixShellEnvironment {
         environment.put(ENV_COLORTERM, "truecolor");
         environment.put(ENV_TERM, "xterm-256color");
 
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "ANDROID_ASSETS");
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "ANDROID_DATA");
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "ANDROID_ROOT");
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "ANDROID_STORAGE");
-
-        // EXTERNAL_STORAGE is needed for /system/bin/am to work on at least
-        // Samsung S7 - see https://plus.google.com/110070148244138185604/posts/gp8Lk3aCGp3.
-        // https://cs.android.com/android/_/android/platform/system/core/+/fc000489
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "EXTERNAL_STORAGE");
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "ASEC_MOUNTPOINT");
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "LOOP_MOUNTPOINT");
-
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "ANDROID_RUNTIME_ROOT");
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "ANDROID_ART_ROOT");
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "ANDROID_I18N_ROOT");
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "ANDROID_TZDATA_ROOT");
-
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "BOOTCLASSPATH");
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "DEX2OATBOOTCLASSPATH");
-        ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, "SYSTEMSERVERCLASSPATH");
+        for (String name : SYSTEM_ENV_NAMES) {
+            ShellEnvironmentUtils.putToEnvIfInSystemEnv(environment, name);
+        }
 
         return environment;
     }

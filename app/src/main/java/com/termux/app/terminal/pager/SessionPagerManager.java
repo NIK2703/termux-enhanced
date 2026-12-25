@@ -150,7 +150,7 @@ public final class SessionPagerManager {
 
     private int resolveLandingIndex(TermuxService service, @Nullable TerminalSession target,
                                     int fallbackIndex, int size) {
-        int index = target != null ? service.getIndexOfSession(target) : -1;
+        int index = TermuxService.indexOfSession(service, target);
         if (index < 0) {
             index = fallbackIndex;
         }
@@ -298,7 +298,7 @@ public final class SessionPagerManager {
         if (idx < 0 || idx >= size) {
             TerminalView view = mActivity.getTerminalView();
             TerminalSession shown = view != null ? view.getCurrentSession() : null;
-            idx = shown != null ? service.getIndexOfSession(shown) : -1;
+            idx = TermuxService.indexOfSession(service, shown);
         }
         return idx >= 0 && idx < size ? idx : size - 1;
     }
@@ -309,11 +309,7 @@ public final class SessionPagerManager {
      * the difference between "the tab strip highlights the wrong tab" and "highlights nothing".
      */
     public boolean isSessionLive(@Nullable TerminalSession session) {
-        if (session == null) {
-            return false;
-        }
-        TermuxService service = mActivity.getTermuxService();
-        return service != null && service.getIndexOfSession(session) >= 0;
+        return TermuxService.indexOfSession(mActivity.getTermuxService(), session) >= 0;
     }
 
     /** Park the pager for a tab drag: drop the placeholder and close it to finger input. */
@@ -339,11 +335,7 @@ public final class SessionPagerManager {
         if (mTerminalPager == null) {
             return;
         }
-        final int activeIndex = getActiveIndex();
-        if (activeIndex >= 0) {
-            managePlaceholderForPosition(activeIndex);
-        }
-        updatePagerUserInputEnabled();
+        rearmPlaceholderAfterStripDrive();
     }
 
     /**
@@ -361,11 +353,15 @@ public final class SessionPagerManager {
         if (mTerminalPagerAdapter.isPlaceholderActive()) {
             final int placeholderIndex = mTerminalPagerAdapter.getPlaceholderIndex();
             if (mTerminalPager.getCurrentItem() < placeholderIndex) {
-                mTerminalPagerAdapter.setPlaceholderActive(false);
-                withTabsController(tabs -> tabs.setPlaceholderActive(false));
+                deactivatePlaceholder();
                 updatePagerUserInputEnabled();
             }
         }
+    }
+
+    private void deactivatePlaceholder() {
+        mTerminalPagerAdapter.setPlaceholderActive(false);
+        withTabsController(tabs -> tabs.setPlaceholderActive(false));
     }
 
     /**
@@ -506,7 +502,7 @@ public final class SessionPagerManager {
         // Last resort: the view cache, but only while the session it shows is still alive.
         TerminalView view = mActivity.getTerminalView();
         TerminalSession shown = (view != null) ? view.getCurrentSession() : null;
-        if (shown != null && service.getIndexOfSession(shown) >= 0) {
+        if (TermuxService.indexOfSession(service, shown) >= 0) {
             return shown;
         }
         return null;
@@ -676,11 +672,7 @@ public final class SessionPagerManager {
         if (session == null || mTerminalPager == null) {
             return;
         }
-        TermuxService service = mActivity.getTermuxService();
-        if (service == null) {
-            return;
-        }
-        final int index = service.getIndexOfSession(session);
+        final int index = TermuxService.indexOfSession(mActivity.getTermuxService(), session);
         if (index < 0 || index == mTerminalPager.getCurrentItem()) {
             return;
         }
@@ -984,8 +976,6 @@ public final class SessionPagerManager {
                             mFingerDown = false;
                             clearPendingPick();
                             break;
-                        default:
-                            break;
                     }
                     return false;
                 }
@@ -1037,6 +1027,11 @@ public final class SessionPagerManager {
         if (mTerminalPager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE) {
             return;
         }
+        postClearSwitchGuardWhenIdle();
+    }
+
+    /** Post the IME guard release once the pager is at rest and no landing is pending. */
+    private void postClearSwitchGuardWhenIdle() {
         mTerminalPager.post(() -> {
             if (mTerminalPager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE
                     && !mSwitchCoordinator.hasPending()) {
@@ -1449,8 +1444,7 @@ public final class SessionPagerManager {
                 final int placeholderIndex = mTerminalPagerAdapter.getPlaceholderIndex();
                 if (mTerminalPager == null
                         || mTerminalPager.getCurrentItem() < placeholderIndex) {
-                    mTerminalPagerAdapter.setPlaceholderActive(false);
-                    withTabsController(tabs -> tabs.setPlaceholderActive(false));
+                    deactivatePlaceholder();
                 }
             }
             return;
@@ -1464,8 +1458,7 @@ public final class SessionPagerManager {
         if (mTerminalPagerAdapter.isPlaceholderActive()) {
             if (position < realLast) {
                 // Left the last tab — drop the placeholder page.
-                mTerminalPagerAdapter.setPlaceholderActive(false);
-                withTabsController(tabs -> tabs.setPlaceholderActive(false));
+                deactivatePlaceholder();
             }
             // position == realLast → keep it.
         } else if (position == realLast && isPlaceholderEnabled()) {
@@ -2019,14 +2012,8 @@ public final class SessionPagerManager {
             return;
         }
         TermuxService service = mActivity.getTermuxService();
-        if (service == null || service.getIndexOfSession(session) < 0) {
-            if (mLastLandedSession == session) {
-                mLastLandedSession = null;
-            }
-            clearSwitchGuardIfAtRest();
-            return;
-        }
-        if (getActiveSession() != session) {
+        if (TermuxService.indexOfSession(service, session) < 0
+                || getActiveSession() != session) {
             if (mLastLandedSession == session) {
                 mLastLandedSession = null;
             }
@@ -2063,12 +2050,7 @@ public final class SessionPagerManager {
         // onFocusChange(false) hide the keyboard mid-switch. onPageScrollStateChanged(IDLE) also
         // posts a clear (harmless, idempotent) for the swipe path; the explicit/startup path
         // relies on this one.
-        mTerminalPager.post(() -> {
-            if (mTerminalPager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE
-                    && !mSwitchCoordinator.hasPending()) {
-                mActivity.setTerminalPageSwitchInProgress(false);
-            }
-        });
+        postClearSwitchGuardWhenIdle();
 
         // A keyboard restore may have been deferred until an active page exists
         // (cold start: onResume ran before the service connected and bound page 0).

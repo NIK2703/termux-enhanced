@@ -143,11 +143,7 @@ public class LocalServerSocket implements Closeable {
             close();
         } catch (IOException e) {
             Error error = LocalSocketErrno.ERRNO_CLOSE_SERVER_SOCKET_FAILED_WITH_EXCEPTION.getError(e, mLocalSocketRunConfig.getTitle(), e.getMessage());
-            if (logErrorMessage)
-            {
-                Logger.logErrorExtended(LOG_TAG, error.getErrorLogString());
-            }
-            return error;
+            return LocalSocketManager.logSocketCloseErrorIfNeeded(error, logErrorMessage, LOG_TAG);
         }
 
         return null;

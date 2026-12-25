@@ -49,9 +49,7 @@ public final class OverviewAddTabGhostView extends FrameLayout {
 
     public OverviewAddTabGhostView(@NonNull Context context) {
         super(context);
-        setClickable(false);
-        setFocusable(false);
-        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        OverviewGhostStyle.configureNonInteractive(this);
         mStrokePaint.setStyle(Paint.Style.STROKE);
         setOutlineProvider(new ViewOutlineProvider() {
             @Override
@@ -104,9 +102,7 @@ public final class OverviewAddTabGhostView extends FrameLayout {
         }
         mCardContent = content;
         if (content != null) {
-            content.setClickable(false);
-            content.setFocusable(false);
-            content.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+            OverviewGhostStyle.configureNonInteractive(content);
             if (content.getLayoutParams() != null) {
                 addView(content, content.getLayoutParams());
             } else {

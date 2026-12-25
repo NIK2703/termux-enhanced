@@ -4,6 +4,7 @@ import android.content.Context;
 import android.os.Bundle;
 
 import androidx.annotation.Keep;
+import androidx.annotation.NonNull;
 import androidx.preference.EditTextPreference;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
@@ -12,6 +13,7 @@ import androidx.preference.SwitchPreferenceCompat;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
+import com.termux.app.TermuxActivityUtils;
 import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
 import com.termux.app.notification.TermuxTerminalNotificationDispatcher;
 import com.termux.shared.termux.settings.preferences.TermuxAPIAppSharedPreferences;
@@ -19,6 +21,7 @@ import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxFloatAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxTaskerAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxWidgetAppSharedPreferences;
+import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 
 /**
  * The "Terminal" screen. Every migrated {@code termux.properties} key now lives in
@@ -31,12 +34,7 @@ import com.termux.shared.termux.settings.preferences.TermuxWidgetAppSharedPrefer
 public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
 
     @Override
-    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-        Context context = getContext();
-        if (context == null) {
-            return;
-        }
-
+    protected void onCreatePreferencesWithContext(Bundle savedInstanceState, String rootKey, Context context) {
         setPreferencesFromResource(R.xml.termux_terminal_preferences, rootKey);
 
         TermuxAppSharedPreferences prefs = TermuxAppSharedPreferences.build(context, true);
@@ -160,16 +158,11 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
     // --- Helpers ---
 
     private void configureHapticFeedbackDialog(TermuxAppSharedPreferences prefs) {
-        Preference pref = findPreference("terminal-haptic-feedback");
+        Preference pref = findNonPersistentPreference("terminal-haptic-feedback");
         if (pref == null) {
             return;
         }
-        pref.setPersistent(false);
-        pref.setOnPreferenceClickListener(preference -> {
-            Context ctx = getContext();
-            if (ctx == null) {
-                return true;
-            }
+        setPreferenceClickListenerWithContext(pref, ctx -> {
             final boolean[] checked = {
                 prefs.isTerminalHapticOverviewCardHoverEnabled(),
                 prefs.isTerminalHapticScrollbarMarkEnabled(),
@@ -183,7 +176,8 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
                 ctx.getString(R.string.terminal_haptic_tab_strip_scroll_title)
             };
 
-            new MaterialAlertDialogBuilder(ctx, R.style.ThemeOverlay_TermuxActivity_Dialog)
+            TermuxActivityUtils.showCancelableDialog(new MaterialAlertDialogBuilder(ctx,
+                R.style.ThemeOverlay_TermuxActivity_Dialog)
                 .setTitle(R.string.terminal_haptic_feedback_title)
                 .setMultiChoiceItems(labels, checked,
                     (dialog, which, isChecked) -> checked[which] = isChecked)
@@ -192,78 +186,60 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
                     prefs.setTerminalHapticScrollbarMarkEnabled(checked[1]);
                     prefs.setTerminalHapticLongPressArrowStepEnabled(checked[2]);
                     prefs.setTerminalHapticTabStripScrollEnabled(checked[3]);
-                })
-                .setNegativeButton(android.R.string.cancel, null)
-                .show();
-            return true;
+                }));
         });
     }
 
     private void configureSwitch(String key, boolean current,
                                  PreferenceValueSetter<Boolean> setter, boolean affectsStyling) {
-        SwitchPreferenceCompat pref = findPreference(key);
+        SwitchPreferenceCompat pref = prepareSwitchPreference(key, current);
         if (pref == null) {
             return;
         }
-        pref.setPersistent(false);
-        pref.setChecked(current);
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             boolean value = (Boolean) newValue;
-            setter.set(value);
-            if (affectsStyling) {
-                updateStyling();
-            }
-            return true;
+            return commitPreferenceChange(affectsStyling, () -> setter.set(value));
         });
     }
 
     private void configureListPreference(String key, String current, int valueArrayRes,
                                          PreferenceValueSetter<String> setter, boolean affectsStyling) {
-        ListPreference pref = findPreference(key);
+        ListPreference pref = findNonPersistentPreference(key);
         if (pref == null) {
             return;
         }
-        pref.setPersistent(false);
         if (current != null) {
             pref.setValue(current);
         }
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             String value = (String) newValue;
-            setter.set(value);
-            if (affectsStyling) {
-                updateStyling();
-            }
-            return true;
+            return commitPreferenceChange(affectsStyling, () -> setter.set(value));
         });
     }
 
     private void configureStringEditText(String key, String current,
                                          PreferenceValueSetter<String> setter, boolean affectsStyling) {
-        EditTextPreference pref = findPreference(key);
+        EditTextPreference pref = findNonPersistentPreference(key);
         if (pref == null) {
             return;
         }
-        pref.setPersistent(false);
         pref.setText(current);
         pref.setSummary(current != null && !current.isEmpty() ? current : getString(R.string.empty_value_summary));
         pref.setOnPreferenceChangeListener((preference, newValue) -> {
             String value = (String) newValue;
-            setter.set(value);
-            pref.setSummary(value != null && !value.isEmpty() ? value : getString(R.string.empty_value_summary));
-            if (affectsStyling) {
-                updateStyling();
-            }
-            return true;
+            return commitPreferenceChange(affectsStyling, () -> {
+                setter.set(value);
+                pref.setSummary(value != null && !value.isEmpty() ? value : getString(R.string.empty_value_summary));
+            });
         });
     }
 
     private void configureIntEditText(String key, int current,
                                      PreferenceValueSetter<Integer> setter, boolean affectsStyling) {
-        EditTextPreference pref = findPreference(key);
+        EditTextPreference pref = findNonPersistentPreference(key);
         if (pref == null) {
             return;
         }
-        pref.setPersistent(false);
         String currentStr = String.valueOf(current);
         pref.setText(currentStr);
         pref.setSummary(currentStr);
@@ -282,14 +258,21 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
                 value = 100000;
             }
             String normalized = String.valueOf(value);
-            pref.setText(normalized);
-            pref.setSummary(normalized);
-            setter.set(value);
-            if (affectsStyling) {
-                updateStyling();
-            }
-            return true;
+            final int resolved = value;
+            return commitPreferenceChange(affectsStyling, () -> {
+                pref.setText(normalized);
+                pref.setSummary(normalized);
+                setter.set(resolved);
+            });
         });
+    }
+
+    private boolean commitPreferenceChange(boolean affectsStyling, @NonNull Runnable apply) {
+        apply.run();
+        if (affectsStyling) {
+            updateStyling();
+        }
+        return true;
     }
 
     private void updateStyling() {
@@ -306,21 +289,14 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
     // --- TerminalEmulator bell-behaviour converters ---
 
     private String bellBehaviourToString(int behaviour) {
-        switch (behaviour) {
-            case 2: return "beep";
-            case 3: return "ignore";
-            default: return "vibrate";
-        }
+        String value = TermuxPropertyConstants.MAP_BELL_BEHAVIOUR.inverse().get(behaviour);
+        return value != null ? value : TermuxPropertyConstants.VALUE_BELL_BEHAVIOUR_VIBRATE;
     }
 
     private int stringToBellBehaviour(String value) {
-        if ("beep".equals(value)) {
-            return 2;
-        }
-        if ("ignore".equals(value)) {
-            return 3;
-        }
-        return 1;
+        Integer behaviour = value == null
+            ? null : TermuxPropertyConstants.MAP_BELL_BEHAVIOUR.get(value);
+        return behaviour != null ? behaviour : TermuxPropertyConstants.DEFAULT_IVALUE_BELL_BEHAVIOUR;
     }
 
     // --- Add-on visibility (mirrors SettingsActivity.RootPreferencesFragment) ---

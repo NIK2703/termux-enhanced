@@ -106,6 +106,7 @@ import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 import com.termux.terminal.TextStyle;
+import com.termux.view.ProgressTransition;
 import com.termux.view.TerminalRenderer;
 import com.termux.view.TerminalView;
 import com.termux.view.TerminalViewClient;
@@ -313,14 +314,18 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
         if (background == null) {
             return;
         }
+        applyProgressReveal(background, session, mWindowProgressStatusBarHeight,
+                SessionOverviewTransitionMath.OVERVIEW_PROGRESS_FADE_MS);
+    }
+
+    private void applyProgressReveal(@NonNull TerminalWindowBackgroundDrawable background,
+                                      @NonNull TerminalSession session, int statusBarHeight,
+                                      long durationMs) {
         final int state = session.getGhosttyProgressState();
         background.setStatusBarProgress(
             state, session.getGhosttyProgressValue(), progressColorForState(session, state),
-            mWindowProgressStatusBarHeight,
-            SessionOverviewTransitionMath.OVERVIEW_PROGRESS_FADE_MS);
-        mWindowProgressSession = session;
-        mWindowProgressSuppressed = false;
-        clearWindowProgressPair();
+            statusBarHeight, durationMs);
+        ownWindowProgressSession(session);
     }
 
     @Nullable
@@ -336,15 +341,15 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
     /** Return the band to normal session-driven updates after the closing page has landed. */
     public void endOverviewProgressReveal() {
-        if (mOverviewProgressRevealSession == null) {
-            return;
-        }
-        mOverviewProgressRevealSession = null;
-        updateWindowProgress();
+        finishOverviewProgressReveal();
     }
 
     /** Abort a closing hand-off while the overview remains open. */
     public void cancelOverviewProgressReveal() {
+        finishOverviewProgressReveal();
+    }
+
+    private void finishOverviewProgressReveal() {
         if (mOverviewProgressRevealSession == null) {
             return;
         }
@@ -604,13 +609,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     private final Handler mMainHandler = new Handler(Looper.getMainLooper());
 
     /** Debounced snapshot-persist runnable; see {@link #saveSessionSnapshot()}. */
-    private final Runnable mSaveSnapshotRunnable = () -> {
-        if (!mSnapshotDirty) {
-            return;
-        }      // nothing moved since the last write
-        mSnapshotDirty = false;
-        mSessionSnapshotManager.saveSessionSnapshot();
-    };
+    private final Runnable mSaveSnapshotRunnable = this::saveSessionSnapshotIfDirty;
 
     /** Closes the "just resumed" IME-suppression window; see {@link #mJustResumed}. */
     private final Runnable mClearJustResumedRunnable = () -> mJustResumed = false;
@@ -621,11 +620,7 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * is posted back to the main thread for its consumers.
      */
     private static final java.util.concurrent.ExecutorService CWD_RESOLVER =
-            java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-                Thread t = new Thread(r, "termux-cwd-resolver");
-                t.setDaemon(true);
-                return t;
-            });
+            TermuxActivityUtils.newDaemonSingleThreadExecutor("termux-cwd-resolver");
 
     /**
      * The root view of the {@link TermuxActivity}.
@@ -934,12 +929,16 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      */
     private boolean mSessionUiChurn = false;
     private final Runnable mEndSessionUiChurnRunnable = () -> {
-        mSessionUiChurn = false;
         // The create-specific exemptions live exactly as long as the rebuild window: past it the
         // tab's panel / focus / keyboard state is its own, not something it inherited.
+        clearSessionUiChurnState();
+    };
+
+    private void clearSessionUiChurnState() {
+        mSessionUiChurn = false;
         mKbStateCreateInProgress = false;
         mKbStateInheritedSessionHandle = null;
-    };
+    }
 
     /**
      * True from just before a session is added ({@code createNewSession()}) until the create
@@ -1242,17 +1241,13 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
                         if (mTermuxTerminalSessionActivityClient == null) {
                             return;
                         }
-                        final boolean flight = mSessionOverviewController != null
-                                && mSessionOverviewController.prepareAddTabFlight();
-                        if (keepCurrentTab) {
-                            mTermuxTerminalSessionActivityClient.addNewSessionInOverviewInDirectory(directory);
-                        } else {
-                            mTermuxTerminalSessionActivityClient.addNewSessionInDirectory(directory);
-                        }
-                        if (flight && mSessionOverviewController != null)
-                        {
-                            mSessionOverviewController.finishAddTabRequest();
-                        }
+                        addSessionWithOverviewFlight(() -> {
+                            if (keepCurrentTab) {
+                                mTermuxTerminalSessionActivityClient.addNewSessionInOverviewInDirectory(directory);
+                            } else {
+                                mTermuxTerminalSessionActivityClient.addNewSessionInDirectory(directory);
+                            }
+                        });
                     }
 
                     @Override
@@ -2130,9 +2125,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (decor != null) {
             decor.removeCallbacks(mEndSessionUiChurnRunnable);
         }
-        mSessionUiChurn = false;
-        mKbStateCreateInProgress = false;
-        mKbStateInheritedSessionHandle = null;
+        clearSessionUiChurnState();
         mPendingKeyboardRestore = false;
         mRestoringKeyboard = false;
         mResumeFocusRestore = false;
@@ -3176,77 +3169,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
 
-        final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-        final DirectorySwipeState swipeState = new DirectorySwipeState(keepCurrentTab);
-        button.setOnTouchListener((v, event) -> handleDirectorySwipeTouch(popup, forcedUpward,
-                touchSlop, swipeState, v, event));
-    }
-
-    private boolean handleDirectorySwipeTouch(@NonNull DirectoryHistoryPopupController popup,
-                                              @Nullable Boolean forcedUpward, int touchSlop,
-                                              @NonNull DirectorySwipeState state,
-                                              @NonNull View button,
-                                              @NonNull MotionEvent event) {
-        switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                startDirectorySwipe(state, button, event);
-                return false;   // let click / long-press proceed
-            case MotionEvent.ACTION_MOVE:
-                return moveDirectorySwipe(popup, forcedUpward, touchSlop, state, button, event);
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                return endDirectorySwipe(popup, state, button, event);
-            default:
-                return false;
-        }
-    }
-
-    private void startDirectorySwipe(@NonNull DirectorySwipeState state,
-                                     @NonNull View button,
-                                     @NonNull MotionEvent event) {
-        state.downX = event.getRawX();
-        state.downY = event.getRawY();
-        state.active = true;
-        state.consumed = false;
-        state.generation++;
-        // Show the active background immediately on touch-down and keep it lit for the whole
-        // gesture (tap or swipe). state_pressed is not reliable for the strip button because it
-        // lives in a HorizontalScrollView that can send ACTION_CANCEL, so the selected state is
-        // driven explicitly.
-        button.setSelected(true);
-        // Stop the tabs' HorizontalScrollView from intercepting the touch stream (which would
-        // send ACTION_CANCEL and clear the active state / dismiss the popup). This is a no-op
-        // for the overview button, which has no scrolling ancestor.
-        disallowTabScrollIntercept(button, true);
-    }
-
-    private boolean moveDirectorySwipe(@NonNull DirectoryHistoryPopupController popup,
-                                       @Nullable Boolean forcedUpward, int touchSlop,
-                                       @NonNull DirectorySwipeState state,
-                                       @NonNull View button,
-                                       @NonNull MotionEvent event) {
-        if (!state.active) {
-            return false;
-        }
-        // Popup already open: track the finger to highlight items.
-        if (popup.isShowing()) {
-            popup.updateHighlight(event.getRawX(), event.getRawY());
-            return true;
-        }
-        final float dy = event.getRawY() - state.downY;
-        final float dx = event.getRawX() - state.downX;
-        // Re-read the preference every move so a settings change takes effect without
-        // restarting the activity. A fixed direction is used by the overview's bottom-pinned
-        // button.
-        final boolean upward = forcedUpward != null ? forcedUpward : isTabPanelAtBottom();
-        if (!shouldOpenDirectorySwipe(popup, dy, dx, upward, touchSlop)) {
-            return false;
-        }
-        state.consumed = true;
-        button.setSelected(true);   // keep the active background lit
-        button.cancelLongPress();   // cancel pending long-press before it fires
-        popup.show(button, upward);
-        return true;   // consume: cancels pending click/long-press
+        button.setOnTouchListener(new DirectorySwipeGesture(button, popup, forcedUpward,
+                ViewConfiguration.get(this).getScaledTouchSlop(), keepCurrentTab));
     }
 
     private static boolean shouldOpenDirectorySwipe(
@@ -3255,37 +3179,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // A drag counts only when it dominates vertically.
         final boolean triggered = upward ? dy < -touchSlop : dy > touchSlop;
         return triggered && Math.abs(dy) > Math.abs(dx) && popup.shouldShow();
-    }
-
-    private boolean endDirectorySwipe(@NonNull DirectoryHistoryPopupController popup,
-                                      @NonNull DirectorySwipeState state,
-                                      @NonNull View button,
-                                      @NonNull MotionEvent event) {
-        final boolean wasPopup = popup.isShowing();
-        if (wasPopup) {
-            resolveDirectoryPopupSelection(popup, state.keepCurrentTab, event.getActionMasked());
-        }
-        final boolean consume = wasPopup || state.consumed;
-        state.active = false;
-        disallowTabScrollIntercept(button, false);
-        if (consume) {
-            button.setSelected(false);
-            button.setPressed(false);
-            return true;
-        }
-        if (event.getActionMasked() == MotionEvent.ACTION_UP) {
-            // Do NOT clear the selected state synchronously here: View.setSelected(false) calls
-            // resetPressedState(), and View.onTouchEvent() only performs the click while
-            // PFLAG_PRESSED is still set. Clearing it before returning false swallowed every
-            // plain tap on the add button. Leave pressed alone for onTouchEvent(), then clear
-            // selected once the click has been posted.
-            postDelayedSelectedClear(state, button);
-            return false;   // let onTouchEvent() decide tap vs long-press
-        }
-        // ACTION_CANCEL: there is no click to protect.
-        button.setSelected(false);
-        button.setPressed(false);
-        return false;
     }
 
     private static void resolveDirectoryPopupSelection(
@@ -3304,33 +3197,130 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
     }
 
-    private static void postDelayedSelectedClear(@NonNull DirectorySwipeState state,
-                                                 @NonNull View button) {
-        final int generation = state.generation;
-        button.post(() -> {
-            if (state.generation == generation) {
-                button.setSelected(false);
-            }
-        });
-    }
+    /** Touch listener and per-gesture state for one add-session button's directory-history swipe. */
+    private final class DirectorySwipeGesture implements View.OnTouchListener {
+        @NonNull private final View mButton;
+        @NonNull private final DirectoryHistoryPopupController mPopup;
+        @Nullable private final Boolean mForcedUpward;
+        private final int mTouchSlop;
+        /** Picked directories only append a tab and keep the current one active. */
+        private final boolean mKeepCurrentTab;
 
-    /** Per-gesture state for one add-session button's directory-history swipe. */
-    private static final class DirectorySwipeState {
         /**
          * True once a swipe has opened the popup. Kept for the whole gesture so lifting after
          * the popup closed early still counts as a swipe and cannot turn into a stray click.
          */
-        boolean consumed;
+        private boolean mConsumed;
         /** Guards the deferred selected-state clear against a new press arriving first. */
-        int generation;
-        boolean active;
-        float downX;
-        float downY;
-        /** Picked directories only append a tab and keep the current one active. */
-        final boolean keepCurrentTab;
+        private int mGeneration;
+        private boolean mActive;
+        private float mDownX;
+        private float mDownY;
 
-        private DirectorySwipeState(boolean keepCurrentTab) {
-            this.keepCurrentTab = keepCurrentTab;
+        DirectorySwipeGesture(@NonNull View button,
+                              @NonNull DirectoryHistoryPopupController popup,
+                              @Nullable Boolean forcedUpward, int touchSlop,
+                              boolean keepCurrentTab) {
+            mButton = button;
+            mPopup = popup;
+            mForcedUpward = forcedUpward;
+            mTouchSlop = touchSlop;
+            mKeepCurrentTab = keepCurrentTab;
+        }
+
+        @Override
+        public boolean onTouch(View v, MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    start(event);
+                    return false;   // let click / long-press proceed
+                case MotionEvent.ACTION_MOVE:
+                    return move(event);
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    return end(event);
+                default:
+                    return false;
+            }
+        }
+
+        private void start(@NonNull MotionEvent event) {
+            mDownX = event.getRawX();
+            mDownY = event.getRawY();
+            mActive = true;
+            mConsumed = false;
+            mGeneration++;
+            // Show the active background immediately on touch-down and keep it lit for the whole
+            // gesture (tap or swipe). state_pressed is not reliable for the strip button because
+            // it lives in a HorizontalScrollView that can send ACTION_CANCEL, so the selected
+            // state is driven explicitly.
+            mButton.setSelected(true);
+            // Stop the tabs' HorizontalScrollView from intercepting the touch stream (which would
+            // send ACTION_CANCEL and clear the active state / dismiss the popup). This is a no-op
+            // for the overview button, which has no scrolling ancestor.
+            disallowTabScrollIntercept(mButton, true);
+        }
+
+        private boolean move(@NonNull MotionEvent event) {
+            if (!mActive) {
+                return false;
+            }
+            // Popup already open: track the finger to highlight items.
+            if (mPopup.isShowing()) {
+                mPopup.updateHighlight(event.getRawX(), event.getRawY());
+                return true;
+            }
+            final float dy = event.getRawY() - mDownY;
+            final float dx = event.getRawX() - mDownX;
+            // Re-read the preference every move so a settings change takes effect without
+            // restarting the activity. A fixed direction is used by the overview's bottom-pinned
+            // button.
+            final boolean upward = mForcedUpward != null ? mForcedUpward : isTabPanelAtBottom();
+            if (!shouldOpenDirectorySwipe(mPopup, dy, dx, upward, mTouchSlop)) {
+                return false;
+            }
+            mConsumed = true;
+            mButton.setSelected(true);   // keep the active background lit
+            mButton.cancelLongPress();   // cancel pending long-press before it fires
+            mPopup.show(mButton, upward);
+            return true;   // consume: cancels pending click/long-press
+        }
+
+        private boolean end(@NonNull MotionEvent event) {
+            final boolean wasPopup = mPopup.isShowing();
+            if (wasPopup) {
+                resolveDirectoryPopupSelection(mPopup, mKeepCurrentTab, event.getActionMasked());
+            }
+            final boolean consume = wasPopup || mConsumed;
+            mActive = false;
+            disallowTabScrollIntercept(mButton, false);
+            if (consume) {
+                mButton.setSelected(false);
+                mButton.setPressed(false);
+                return true;
+            }
+            if (event.getActionMasked() == MotionEvent.ACTION_UP) {
+                // Do NOT clear the selected state synchronously here: View.setSelected(false)
+                // calls resetPressedState(), and View.onTouchEvent() only performs the click
+                // while PFLAG_PRESSED is still set. Clearing it before returning false swallowed
+                // every plain tap on the add button. Leave pressed alone for onTouchEvent(), then
+                // clear selected once the click has been posted.
+                postDelayedSelectedClear();
+                return false;   // let onTouchEvent() decide tap vs long-press
+            }
+            // ACTION_CANCEL: there is no click to protect.
+            mButton.setSelected(false);
+            mButton.setPressed(false);
+            return false;
+        }
+
+        private void postDelayedSelectedClear() {
+            final int generation = mGeneration;
+            mButton.post(() -> {
+                if (mGeneration == generation) {
+                    mButton.setSelected(false);
+                }
+            });
         }
     }
 
@@ -3349,15 +3339,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             if (mTermuxTerminalSessionActivityClient == null) {
                 return;
             }
-            final boolean flight = mSessionOverviewController != null
-                    && mSessionOverviewController.prepareAddTabFlight();
-            mTermuxTerminalSessionActivityClient.addNewSessionInOverview(false, null);
-            if (flight && mSessionOverviewController != null)
-            {
-                mSessionOverviewController.finishAddTabRequest();
-            }
+            addSessionWithOverviewFlight(() ->
+                    mTermuxTerminalSessionActivityClient.addNewSessionInOverview(false, null));
         });
         attachDirectoryHistorySwipeGesture(addButton, true, true);
+    }
+
+    /** Bracket an add-session request with the overview's source-to-card flight when open. */
+    private void addSessionWithOverviewFlight(@NonNull Runnable addSession) {
+        final SessionOverviewController overview = mSessionOverviewController;
+        final boolean flight = overview != null && overview.prepareAddTabFlight();
+        addSession.run();
+        if (flight && overview != null) {
+            overview.finishAddTabRequest();
+        }
     }
 
     /**
@@ -3671,6 +3666,27 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      *                      dispatched orientation (or the activity's configuration before the
      *                      first dispatch).
      */
+    @Nullable
+    private int[] bubbleDecorSizePx() {
+        final View decorView = getWindow() != null ? getWindow().getDecorView() : null;
+        if (decorView == null || decorView.getWidth() <= 0 || decorView.getHeight() <= 0) {
+            return null;
+        }
+        return new int[]{decorView.getWidth(), decorView.getHeight()};
+    }
+
+    @Nullable
+    private int[] currentWindowBoundsSizePx() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            final android.graphics.Rect bounds =
+                    getWindowManager().getCurrentWindowMetrics().getBounds();
+            if (bounds.width() > 0 && bounds.height() > 0) {
+                return new int[]{bounds.width(), bounds.height()};
+            }
+        }
+        return null;
+    }
+
     private boolean isLandscape(@Nullable Configuration changedConfig) {
         if (changedConfig != null)
         {
@@ -3678,10 +3694,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
 
         if (isBubbleWindow()) {
-            final View decorView = getWindow() != null ? getWindow().getDecorView() : null;
-            if (decorView != null && decorView.getWidth() > 0 && decorView.getHeight() > 0)
-            {
-                return decorView.getWidth() > decorView.getHeight();
+            final int[] size = bubbleDecorSizePx();
+            if (size != null) {
+                return size[0] > size[1];
             }
         }
 
@@ -4291,20 +4306,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private boolean measureWindowLandscape() {
         if (isBubbleWindow()) {
-            final View decorView = getWindow() != null ? getWindow().getDecorView() : null;
-            if (decorView != null && decorView.getWidth() > 0 && decorView.getHeight() > 0)
-            {
-                return decorView.getWidth() > decorView.getHeight();
-            }
-            return mLastWindowLandscape;
+            final int[] size = bubbleDecorSizePx();
+            return size != null ? size[0] > size[1] : mLastWindowLandscape;
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            final android.graphics.Rect bounds =
-                    getWindowManager().getCurrentWindowMetrics().getBounds();
-            if (bounds.width() > 0 && bounds.height() > 0)
-            {
-                return bounds.width() > bounds.height();
-            }
+        final int[] size = currentWindowBoundsSizePx();
+        if (size != null) {
+            return size[0] > size[1];
         }
         return TabStripMetrics.isWindowLandscape(getResources().getConfiguration());
     }
@@ -4317,22 +4324,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     @Nullable
     private int[] measureWindowSizePx() {
         if (isBubbleWindow()) {
-            final View decorView = getWindow() != null ? getWindow().getDecorView() : null;
-            if (decorView == null || decorView.getWidth() <= 0 || decorView.getHeight() <= 0)
-            {
-                return null;
-            }
-            return new int[]{decorView.getWidth(), decorView.getHeight()};
+            return bubbleDecorSizePx();
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            final android.graphics.Rect bounds =
-                    getWindowManager().getCurrentWindowMetrics().getBounds();
-            if (bounds.width() > 0 && bounds.height() > 0)
-            {
-                return new int[]{bounds.width(), bounds.height()};
-            }
-        }
-        return null;
+        return currentWindowBoundsSizePx();
     }
 
     /**
@@ -4462,134 +4456,35 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * off every swipe is available as the fallback.
      */
     private void attachTextInputToggleGesture(@NonNull ImageButton button) {
-        final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-        final TextInputToggleGestureState state = new TextInputToggleGestureState();
-        button.setOnTouchListener((v, event) -> handleTextInputToggleTouch(state, v, event,
-                touchSlop));
+        attachButtonGesture(button, new TextInputToggleGestureState());
     }
 
-    private boolean handleTextInputToggleTouch(@NonNull TextInputToggleGestureState state,
-                                               @NonNull View button,
-                                               @NonNull MotionEvent event,
-                                               int touchSlop) {
+    /** Install the shared DOWN/MOVE/UP dispatcher on a button gesture state. */
+    private void attachButtonGesture(@NonNull View button, @NonNull ButtonGestureState state) {
+        final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
+        button.setOnTouchListener((v, event) -> handleButtonGestureTouch(state, v, event, touchSlop));
+    }
+
+    private boolean handleButtonGestureTouch(@NonNull ButtonGestureState state,
+                                             @NonNull View button,
+                                             @NonNull MotionEvent event,
+                                             int touchSlop) {
         switch (event.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
-                beginTextInputGesture(state, button, event);
+                state.onDown(button, event);
                 return true;
             case MotionEvent.ACTION_MOVE:
-                return moveTextInputGesture(state, button, event, touchSlop);
+                if (state.active) {
+                    state.onMove(button, event, touchSlop);
+                }
+                return true;
             case MotionEvent.ACTION_UP:
             case MotionEvent.ACTION_CANCEL:
-                return endTextInputGesture(state, button, event);
+                state.onUp(button, event);
+                return true;
             default:
                 return false;
         }
-    }
-
-    private void beginTextInputGesture(@NonNull TextInputToggleGestureState state,
-                                       @NonNull View button, @NonNull MotionEvent event) {
-        state.downX = event.getRawX();
-        state.downY = event.getRawY();
-        // Capture the panel state at gesture start — the EditText drops focus on ACTION_DOWN,
-        // which may trigger an IME-hide and (via WindowInsetsListener) auto-close the panel
-        // before ACTION_UP.
-        state.panelOpenAtDown = isTextInputVisible();
-        // A touchable history popup may be open from the quick actions; close it so this press
-        // toggles the panel instead of selecting a row.
-        if (state.panelOpenAtDown && mPopupCtrl.isHistoryPopupShowing()) {
-            mPopupCtrl.dismissMessageHistoryPopup();
-        }
-        state.moved = false;
-        state.swipeDownPending = false;
-        state.swipeLeftPending = false;
-        state.active = true;
-        mButtonTouchInProgress = true;
-        button.setPressed(true);
-    }
-
-    private boolean moveTextInputGesture(@NonNull TextInputToggleGestureState state,
-                                         @NonNull View button, @NonNull MotionEvent event,
-                                         int touchSlop) {
-        if (!state.active) {
-            return true;
-        }
-        final float dy = event.getRawY() - state.downY;
-        final float dx = event.getRawX() - state.downX;
-        if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
-            state.moved = true;
-        }
-        final boolean quickActionsEnabled = areInputPanelQuickActionsEnabled();
-        if (InputPanelToggleGesturePolicy.handlesPasteAndAttachSwipes(quickActionsEnabled)) {
-            handlePasteAndAttachSwipes(state, dx, dy, touchSlop);
-        }
-        if (InputPanelToggleGesturePolicy.handlesHistorySwipe(
-                state.panelOpenAtDown, quickActionsEnabled)) {
-            showHistorySwipeIfTriggered(state, button, dx, dy, touchSlop);
-        }
-        if (mPopupCtrl.isHistoryPopupShowing()) {
-            // Keep the button visually active (filled with the stroke colour) while the finger
-            // is still held, even though it has left the button.
-            button.setPressed(true);
-            mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
-        }
-        return true;
-    }
-
-    /**
-     * The row owns paste and attach as soon as the preference is on, even while the panel is
-     * closed and the row itself is not on screen. Both fire immediately upon recognition, not
-     * on release, and latch so a wiggle back mid-drag cannot fire again or fall back to a toggle.
-     */
-    private void handlePasteAndAttachSwipes(@NonNull TextInputToggleGestureState state,
-                                            float dx, float dy, int touchSlop) {
-        if (mPopupCtrl.isHistoryPopupShowing()) {
-            return;
-        }
-        if (state.swipeDownPending || state.swipeLeftPending) {
-            return;
-        }
-        if (dy > touchSlop && Math.abs(dy) > Math.abs(dx)) {
-            state.swipeDownPending = true;
-            pasteClipboardIntoTextInput();
-            return;
-        }
-        // Swipe left past the touch slop opens the system document picker directly. The selected
-        // paths are inserted into the input panel when the picker returns.
-        if (dx < -touchSlop && Math.abs(dx) > Math.abs(dy)) {
-            state.swipeLeftPending = true;
-            launchAttachmentFilePicker();
-        }
-    }
-
-    /** Open the history popup once the finger has dragged up past the touch slop. */
-    private void showHistorySwipeIfTriggered(@NonNull TextInputToggleGestureState state,
-                                             @NonNull View button, float dx, float dy,
-                                             int touchSlop) {
-        if (mPopupCtrl.isHistoryPopupShowing()) {
-            return;
-        }
-        if (state.swipeDownPending || state.swipeLeftPending) {
-            return;
-        }
-        if (dy < -touchSlop && Math.abs(dy) > Math.abs(dx)) {
-            mPopupCtrl.showMessageHistoryPopup(button);
-        }
-    }
-
-    private boolean endTextInputGesture(@NonNull TextInputToggleGestureState state,
-                                        @NonNull View button, @NonNull MotionEvent event) {
-        button.setPressed(false);
-        if (mPopupCtrl.isHistoryPopupShowing()) {
-            finishHistoryGesture(event.getActionMasked());
-        } else {
-            togglePanelOnPlainTap(state, event.getActionMasked());
-        }
-        state.active = false;
-        state.moved = false;
-        state.swipeDownPending = false;
-        state.swipeLeftPending = false;
-        mButtonTouchInProgress = false;
-        return true;
     }
 
     private void finishHistoryGesture(int action) {
@@ -4600,34 +4495,155 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
     }
 
-    /**
-     * A plain tap toggles the panel; a swipe that did nothing does not. The swipe-down paste and
-     * the swipe-left picker already fired on recognition in ACTION_MOVE, so a release after
-     * either must never fall back to a toggle.
-     */
-    private void togglePanelOnPlainTap(@NonNull TextInputToggleGestureState state, int action) {
-        if (state.swipeDownPending || state.swipeLeftPending) {
-            return;
-        }
-        if (!state.active || state.moved || action != MotionEvent.ACTION_UP) {
-            return;
-        }
-        setTextInputVisible(!state.panelOpenAtDown);
-    }
-
-    /** Per-gesture state for the pencil button's tap/swipe recognizer. */
-    private static final class TextInputToggleGestureState {
+    /** Shared press/swipe state and lifecycle for the two button gesture recognizers. */
+    private abstract class ButtonGestureState {
         float downX;
         float downY;
         boolean active;
         boolean moved;
+
+        final void beginCoordinates(@NonNull MotionEvent event) {
+            downX = event.getRawX();
+            downY = event.getRawY();
+        }
+
+        final void markPressActive(@NonNull View button) {
+            active = true;
+            moved = false;
+            mButtonTouchInProgress = true;
+            button.setPressed(true);
+        }
+
+        abstract void onDown(@NonNull View button, @NonNull MotionEvent event);
+        abstract void onMove(@NonNull View button, @NonNull MotionEvent event, int touchSlop);
+
+        void onUp(@NonNull View button, @NonNull MotionEvent event) {
+            button.setPressed(false);
+            final int action = event.getActionMasked();
+            if (mPopupCtrl.isHistoryPopupShowing()) {
+                finishHistoryGesture(action);
+            } else {
+                onUpOutsideHistoryPopup(button, action);
+            }
+            active = false;
+            moved = false;
+            onUpFinished(button);
+        }
+
+        abstract void onUpOutsideHistoryPopup(@NonNull View button, int action);
+        abstract void onUpFinished(@NonNull View button);
+    }
+
+    /** Per-gesture state for the pencil button's tap/swipe recognizer. */
+    private final class TextInputToggleGestureState extends ButtonGestureState {
         boolean panelOpenAtDown;
         /** Set once the finger swiped down past the touch slop; a release must not toggle. */
         boolean swipeDownPending;
         /** Set once the finger swiped left past the touch slop; a release must not toggle. */
         boolean swipeLeftPending;
 
-        private TextInputToggleGestureState() {
+        @Override
+        void onDown(@NonNull View button, @NonNull MotionEvent event) {
+            beginCoordinates(event);
+            // Capture the panel state at gesture start — the EditText drops focus on ACTION_DOWN,
+            // which may trigger an IME-hide and (via WindowInsetsListener) auto-close the panel
+            // before ACTION_UP.
+            panelOpenAtDown = isTextInputVisible();
+            // A touchable history popup may be open from the quick actions; close it so this press
+            // toggles the panel instead of selecting a row.
+            if (panelOpenAtDown && mPopupCtrl.isHistoryPopupShowing()) {
+                mPopupCtrl.dismissMessageHistoryPopup();
+            }
+            swipeDownPending = false;
+            swipeLeftPending = false;
+            markPressActive(button);
+        }
+
+        @Override
+        void onMove(@NonNull View button, @NonNull MotionEvent event, int touchSlop) {
+            final float dy = event.getRawY() - downY;
+            final float dx = event.getRawX() - downX;
+            if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
+                moved = true;
+            }
+            final boolean quickActionsEnabled = areInputPanelQuickActionsEnabled();
+            if (InputPanelToggleGesturePolicy.handlesPasteAndAttachSwipes(quickActionsEnabled)) {
+                handlePasteAndAttachSwipes(dx, dy, touchSlop);
+            }
+            if (InputPanelToggleGesturePolicy.handlesHistorySwipe(
+                    panelOpenAtDown, quickActionsEnabled)) {
+                showHistorySwipeIfTriggered(button, dx, dy, touchSlop);
+            }
+            if (mPopupCtrl.isHistoryPopupShowing()) {
+                // Keep the button visually active (filled with the stroke colour) while the finger
+                // is still held, even though it has left the button.
+                button.setPressed(true);
+                mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
+            }
+        }
+
+        /**
+         * The row owns paste and attach as soon as the preference is on, even while the panel is
+         * closed and the row itself is not on screen. Both fire immediately upon recognition, not
+         * on release, and latch so a wiggle back mid-drag cannot fire again or fall back to a toggle.
+         */
+        private void handlePasteAndAttachSwipes(float dx, float dy, int touchSlop) {
+            if (edgeSwipeBlocked()) {
+                return;
+            }
+            if (dy > touchSlop && Math.abs(dy) > Math.abs(dx)) {
+                swipeDownPending = true;
+                pasteClipboardIntoTextInput();
+                return;
+            }
+            // Swipe left past the touch slop opens the system document picker directly. The selected
+            // paths are inserted into the input panel when the picker returns.
+            if (dx < -touchSlop && Math.abs(dx) > Math.abs(dy)) {
+                swipeLeftPending = true;
+                launchAttachmentFilePicker();
+            }
+        }
+
+        /** Open the history popup once the finger has dragged up past the touch slop. */
+        private void showHistorySwipeIfTriggered(@NonNull View button, float dx, float dy,
+                                                 int touchSlop) {
+            if (edgeSwipeBlocked()) {
+                return;
+            }
+            if (dy < -touchSlop && Math.abs(dy) > Math.abs(dx)) {
+                mPopupCtrl.showMessageHistoryPopup(button);
+            }
+        }
+
+        private boolean edgeSwipeBlocked() {
+            return mPopupCtrl.isHistoryPopupShowing() || swipeDownPending || swipeLeftPending;
+        }
+
+        @Override
+        void onUpOutsideHistoryPopup(@NonNull View button, int action) {
+            togglePanelOnPlainTap(action);
+        }
+
+        @Override
+        void onUpFinished(@NonNull View button) {
+            swipeDownPending = false;
+            swipeLeftPending = false;
+            mButtonTouchInProgress = false;
+        }
+
+        /**
+         * A plain tap toggles the panel; a swipe that did nothing does not. The swipe-down paste and
+         * the swipe-left picker already fired on recognition in ACTION_MOVE, so a release after
+         * either must never fall back to a toggle.
+         */
+        private void togglePanelOnPlainTap(int action) {
+            if (swipeDownPending || swipeLeftPending) {
+                return;
+            }
+            if (!active || moved || action != MotionEvent.ACTION_UP) {
+                return;
+            }
+            setTextInputVisible(!panelOpenAtDown);
         }
     }
 
@@ -4664,18 +4680,24 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         updatePasteActionButtonVisibility();
     }
 
+    @Nullable
+    private View inputPanelActions() {
+        if (mInputPanelActions == null) {
+            mInputPanelActions = findViewById(R.id.input_panel_actions);
+        }
+        return mInputPanelActions;
+    }
+
     private void updatePasteActionButtonVisibility() {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             mMainHandler.post(this::updatePasteActionButtonVisibility);
             return;
         }
-        if (mInputPanelActions == null) {
-            mInputPanelActions = findViewById(R.id.input_panel_actions);
-        }
-        if (mInputPanelActions == null) {
+        final View actions = inputPanelActions();
+        if (actions == null) {
             return;
         }
-        final View pasteButton = mInputPanelActions.findViewById(R.id.input_panel_paste_button);
+        final View pasteButton = actions.findViewById(R.id.input_panel_paste_button);
         if (pasteButton == null) {
             return;
         }
@@ -4722,119 +4744,79 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * non-touchable popup and picks a row on release.
      */
     private void setHistoryActionButtonGesture(@NonNull View historyButton) {
-        final int touchSlop = ViewConfiguration.get(this).getScaledTouchSlop();
-        final HistoryGestureState state = new HistoryGestureState();
-        historyButton.setOnTouchListener((v, event) -> handleHistoryGestureTouch(state, v, event,
-                touchSlop));
-    }
-
-    private boolean handleHistoryGestureTouch(@NonNull HistoryGestureState state,
-                                              @NonNull View historyButton,
-                                              @NonNull MotionEvent event, int touchSlop) {
-        switch (event.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                beginHistoryGesture(state, historyButton, event);
-                return true;
-            case MotionEvent.ACTION_MOVE:
-                moveHistoryGesture(state, historyButton, event, touchSlop);
-                return true;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                endHistoryGesture(state, historyButton, event);
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private void beginHistoryGesture(@NonNull HistoryGestureState state,
-                                     @NonNull View historyButton, @NonNull MotionEvent event) {
-        state.downX = event.getRawX();
-        state.downY = event.getRawY();
-        state.active = true;
-        state.moved = false;
-        // While the popup is open, a press only closes it; the release must not reopen it.
-        state.closePopupOnly = mPopupCtrl.isHistoryPopupShowing();
-        mPopupCtrl.dismissMessageHistoryPopup();
-        mButtonTouchInProgress = true;
-        historyButton.setPressed(true);
-    }
-
-    private void moveHistoryGesture(@NonNull HistoryGestureState state,
-                                    @NonNull View historyButton, @NonNull MotionEvent event,
-                                    int touchSlop) {
-        if (!state.active) {
-            return;
-        }
-        if (state.closePopupOnly) {
-            historyButton.setPressed(true);
-            return;
-        }
-        if (followHistoryPopup(historyButton, event)) {
-            return;
-        }
-        final float dx = event.getRawX() - state.downX;
-        final float dy = event.getRawY() - state.downY;
-        if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
-            state.moved = true;
-        }
-        openHistoryPopupOnSwipeUp(historyButton, event, dx, dy, touchSlop);
-    }
-
-    /** Let the popup follow the finger, as with the pencil's swipe-up selection. */
-    private boolean followHistoryPopup(@NonNull View historyButton, @NonNull MotionEvent event) {
-        if (!mPopupCtrl.isHistoryPopupShowing()) {
-            return false;
-        }
-        historyButton.setPressed(true);
-        mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
-        return true;
-    }
-
-    private void openHistoryPopupOnSwipeUp(@NonNull View historyButton,
-                                           @NonNull MotionEvent event, float dx, float dy,
-                                           int touchSlop) {
-        if (dy >= -touchSlop || Math.abs(dy) <= Math.abs(dx)) {
-            return;
-        }
-        mPopupCtrl.showMessageHistoryPopup(historyButton);
-        // The finger is already at the popup's lower edge; highlight its row
-        // without waiting for another move event.
-        mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
-        historyButton.setPressed(true);
-    }
-
-    private boolean endHistoryGesture(@NonNull HistoryGestureState state,
-                                      @NonNull View historyButton, @NonNull MotionEvent event) {
-        historyButton.setPressed(false);
-        if (mPopupCtrl.isHistoryPopupShowing()) {
-            finishHistoryGesture(event.getActionMasked());
-        } else if (isHistoryPlainTap(state, event.getActionMasked())) {
-            // A press without a swipe is a tap; performClick keeps accessibility and feedback.
-            historyButton.performClick();
-        }
-        state.active = false;
-        state.moved = false;
-        state.closePopupOnly = false;
-        historyButton.post(() -> mButtonTouchInProgress = false);
-        return true;
-    }
-
-    private static boolean isHistoryPlainTap(@NonNull HistoryGestureState state, int action) {
-        return !state.closePopupOnly && state.active && !state.moved
-                && action == MotionEvent.ACTION_UP;
+        attachButtonGesture(historyButton, new HistoryGestureState());
     }
 
     /** Per-gesture state for the history button's tap/swipe recognizer. */
-    private static final class HistoryGestureState {
-        float downX;
-        float downY;
-        boolean active;
-        boolean moved;
+    private final class HistoryGestureState extends ButtonGestureState {
         /** The press only closed an open popup; the release must not reopen it. */
         boolean closePopupOnly;
 
-        private HistoryGestureState() {
+        @Override
+        void onDown(@NonNull View button, @NonNull MotionEvent event) {
+            beginCoordinates(event);
+            // While the popup is open, a press only closes it; the release must not reopen it.
+            closePopupOnly = mPopupCtrl.isHistoryPopupShowing();
+            mPopupCtrl.dismissMessageHistoryPopup();
+            markPressActive(button);
+        }
+
+        @Override
+        void onMove(@NonNull View button, @NonNull MotionEvent event, int touchSlop) {
+            if (closePopupOnly) {
+                button.setPressed(true);
+                return;
+            }
+            if (followHistoryPopup(button, event)) {
+                return;
+            }
+            final float dx = event.getRawX() - downX;
+            final float dy = event.getRawY() - downY;
+            if (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop) {
+                moved = true;
+            }
+            openHistoryPopupOnSwipeUp(button, event, dx, dy, touchSlop);
+        }
+
+        /** Let the popup follow the finger, as with the pencil's swipe-up selection. */
+        private boolean followHistoryPopup(@NonNull View button, @NonNull MotionEvent event) {
+            if (!mPopupCtrl.isHistoryPopupShowing()) {
+                return false;
+            }
+            button.setPressed(true);
+            mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
+            return true;
+        }
+
+        private void openHistoryPopupOnSwipeUp(@NonNull View button, @NonNull MotionEvent event,
+                                               float dx, float dy, int touchSlop) {
+            if (dy >= -touchSlop || Math.abs(dy) <= Math.abs(dx)) {
+                return;
+            }
+            mPopupCtrl.showMessageHistoryPopup(button);
+            // The finger is already at the popup's lower edge; highlight its row
+            // without waiting for another move event.
+            mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
+            button.setPressed(true);
+        }
+
+        @Override
+        void onUpOutsideHistoryPopup(@NonNull View button, int action) {
+            if (isHistoryPlainTap(action)) {
+                // A press without a swipe is a tap; performClick keeps accessibility and feedback.
+                button.performClick();
+            }
+        }
+
+        @Override
+        void onUpFinished(@NonNull View button) {
+            closePopupOnly = false;
+            button.post(() -> mButtonTouchInProgress = false);
+        }
+
+        private boolean isHistoryPlainTap(int action) {
+            return !closePopupOnly && active && !moved
+                    && action == MotionEvent.ACTION_UP;
         }
     }
 
@@ -4970,21 +4952,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * replaced or formatted immediately. Shared by the clipboard paste and the attachment picker.
      */
     private void insertTextIntoTextInput(@NonNull String text) {
-        final EditText editText = prepareTextInputForInsertion();
-        if (editText == null) {
-            return;
-        }
-
-        int insertedStart = replaceTextInputSelection(editText, text);
-        if (insertedStart < 0) {
-            editText.setText(text);
-            insertedStart = 0;
-        }
-
-        setFocusOnInputForCurrentSession(true);
-        editText.requestFocus();
-        editText.setSelection(insertedStart, insertedStart + text.length());
-        saveTextInputForCurrentSession();
+        updateTextInputText(editText -> {
+            int insertedStart = replaceTextInputSelection(editText, text);
+            if (insertedStart < 0) {
+                editText.setText(text);
+                insertedStart = 0;
+            }
+            editText.setSelection(insertedStart, insertedStart + text.length());
+        }, false);
     }
 
     /**
@@ -5150,13 +5125,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * {@link #applyFloatingButtonMarginEnd}), so only the layout margin changes here.
      */
     private void updateInputPanelActionsEndMargin(@NonNull ImageButton toggleButton) {
-        if (mInputPanelActions == null) {
-            mInputPanelActions = findViewById(R.id.input_panel_actions);
-        }
-        if (mInputPanelActions == null) {
+        final View actions = inputPanelActions();
+        if (actions == null) {
             return;
         }
-        final ViewGroup.LayoutParams rawParams = mInputPanelActions.getLayoutParams();
+        final ViewGroup.LayoutParams rawParams = actions.getLayoutParams();
         if (!(rawParams instanceof RelativeLayout.LayoutParams)) {
             return;
         }
@@ -5174,23 +5147,21 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         if (params.getMarginEnd() != wantedMarginEnd) {
             params.setMarginEnd(wantedMarginEnd);
-            mInputPanelActions.setLayoutParams(params);
+            actions.setLayoutParams(params);
         }
     }
 
     private void updateInputPanelActionButtonsVisibility() {
-        if (mInputPanelActions == null) {
-            mInputPanelActions = findViewById(R.id.input_panel_actions);
-        }
-        if (mInputPanelActions == null) {
+        final View actions = inputPanelActions();
+        if (actions == null) {
             return;
         }
         final int wanted = !isSessionOverviewShowing()
                 && isTextInputVisible() && isTextInputPanelOnScreen()
                 && areInputPanelQuickActionsEnabled() ? View.VISIBLE : View.GONE;
-        final int previous = mInputPanelActions.getVisibility();
+        final int previous = actions.getVisibility();
         if (previous != wanted) {
-            mInputPanelActions.setVisibility(wanted);
+            actions.setVisibility(wanted);
         }
         if (wanted == View.VISIBLE && previous != View.VISIBLE) {
             // Reflect a copy made while the panel was closed. When the row stays visible the
@@ -5458,11 +5429,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // symmetric corner inset and the opening morph flies from the pencil into it.
         // Carry the same translation to the row so the gap to the pencil stays exact while the
         // button dodges the scrollbar.
-        if (mInputPanelActions == null) {
-            mInputPanelActions = findViewById(R.id.input_panel_actions);
-        }
-        if (mInputPanelActions != null) {
-            mInputPanelActions.setTranslationX(translationX);
+        final View actions = inputPanelActions();
+        if (actions != null) {
+            actions.setTranslationX(translationX);
         }
     }
 
@@ -5506,11 +5475,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (toggleButton != null && toggleButton.getTranslationX() != 0f) {
             toggleButton.setTranslationX(0f);
         }
-        if (mInputPanelActions == null) {
-            mInputPanelActions = findViewById(R.id.input_panel_actions);
-        }
-        if (mInputPanelActions != null && mInputPanelActions.getTranslationX() != 0f) {
-            mInputPanelActions.setTranslationX(0f);
+        final View actions = inputPanelActions();
+        if (actions != null && actions.getTranslationX() != 0f) {
+            actions.setTranslationX(0f);
         }
     }
 
@@ -5628,13 +5595,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
 
-        if (!isTextInputVisible()) {
-            setTextInputVisible(true);
-        }
-        editText.setText("");
-        setFocusOnInputForCurrentSession(true);
-        saveTextInputForCurrentSession();
-        editText.requestFocus();
+        updateTextInputText(field -> field.setText(""), false);
     }
 
     /** A history item was chosen: opens the input panel and replaces its whole content. */
@@ -5651,37 +5612,53 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
     /** Opens the input panel and inserts the message at the caret or replaces the whole field. */
     private void insertHistoryMessage(@NonNull String message, boolean insertAtCursor) {
+        mAutoCompleteCtrl.invalidateHistoryVersion();
+        updateTextInputText(editText -> {
+            if (insertAtCursor) {
+                // Insert mode does not save the existing text to history; only send and clear do.
+                final int selStart = replaceTextInputSelection(editText, message);
+                if (selStart < 0) {
+                    editText.setText(message);
+                    editText.setSelection(message.length());
+                } else {
+                    editText.setSelection(selStart, selStart + message.length());
+                }
+            } else {
+                // Replacing the field first saves the existing text to history.
+                String existing = editText.getText().toString();
+                if (!MessageHistoryController.isBlankMessage(existing)
+                        && !MessageHistoryController.messagesEqual(existing, message)) {
+                    addNewOnTop(existing);
+                }
+                editText.setText(message);
+                editText.setSelection(message.length());
+            }
+        }, true);
+    }
+
+    /**
+     * Apply an edit to the text input field, opening its panel when hidden and restoring focus
+     * and the persisted input state afterwards.
+     *
+     * <p>When the panel was just opened, {@link #setTextInputVisible(boolean)} already scheduled
+     * focus (and optional IME show) after layout; only an already-visible panel may take focus
+     * immediately here.</p>
+     */
+    private void updateTextInputText(@NonNull Consumer<EditText> edit, boolean showKeyboard) {
+        final boolean panelWasVisible = isTextInputVisible();
         final EditText editText = prepareTextInputForInsertion();
         if (editText == null) {
             return;
         }
-
-        mAutoCompleteCtrl.invalidateHistoryVersion();
-
-        if (insertAtCursor) {
-            // Insert mode does not save the existing text to history; only send and clear do.
-            final int selStart = replaceTextInputSelection(editText, message);
-            if (selStart < 0) {
-                editText.setText(message);
-                editText.setSelection(message.length());
-            } else {
-                editText.setSelection(selStart, selStart + message.length());
-            }
-        } else {
-            // Replacing the field first saves the existing text to history.
-            String existing = editText.getText().toString();
-            if (!MessageHistoryController.isBlankMessage(existing)
-                    && !MessageHistoryController.messagesEqual(existing, message)) {
-                addNewOnTop(existing);
-            }
-            editText.setText(message);
-            editText.setSelection(message.length());
-        }
+        edit.accept(editText);
         setFocusOnInputForCurrentSession(true);
+        if (panelWasVisible) {
+            editText.requestFocus();
+        }
         saveTextInputForCurrentSession();
-
-        editText.requestFocus();
-        editText.post(() -> showSoftKeyboardImplicit(editText));
+        if (panelWasVisible && showKeyboard) {
+            editText.post(() -> showSoftKeyboardImplicit(editText));
+        }
     }
 
     @Nullable
@@ -6061,14 +6038,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (session == null) {
             return;
         }
-        final int state = session.getGhosttyProgressState();
-        background.setStatusBarProgress(
-            state, session.getGhosttyProgressValue(), progressColorForState(session, state),
-            statusBarHeight);
-        mWindowProgressSession = session;
-        mWindowProgressSuppressed = false;
-        mWindowProgressFadeNextSession = false;
-        clearWindowProgressPair();
+        applyProgressReveal(background, session, statusBarHeight, ProgressTransition.DURATION_MS);
     }
 
     /** Apply the settled page's progress after the pager-pair branch has had its chance. */
@@ -6110,6 +6080,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         } else {
             background.setStatusBarProgress(state, value, color, statusBarHeight);
         }
+        ownWindowProgressSession(session);
+    }
+
+    /** Make {@code session} the resting owner and drop any transient fade or pair state. */
+    private void ownWindowProgressSession(@NonNull TerminalSession session) {
         mWindowProgressSession = session;
         mWindowProgressSuppressed = false;
         mWindowProgressFadeNextSession = false;
@@ -6340,17 +6315,48 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         applyContextMenuTint(source, csm, schemeBg, schemeFg, dividerColor, dividerHeight);
     }
 
-    /** Apply the scheme colours to the context-menu popup, with a graceful fallback path. */
+    /**
+     * Apply the scheme colours to the context-menu popup, with a graceful fallback path.
+     *
+     * <p>The framework and AppCompat both expose the popup only through reflection on the helper
+     * {@link View#showContextMenu()} creates, so resolve it once here and reuse the same helper
+     * handle for every fallback instead of reflecting it three times.</p>
+     */
     private void applyContextMenuTint(@NonNull View source, @NonNull TermuxColorSchemeManager csm,
                                       int schemeBg, int schemeFg, int dividerColor, int dividerHeight) {
-        android.widget.ListView listView = findContextMenuListView(source);
+        Object helper = getContextMenuHelper(source);
+        if (helper == null) {
+            return;
+        }
+        Object dialogObject = invokeContextMenuGetDialog(helper);
+        android.app.Dialog dialog = dialogObject instanceof android.app.Dialog
+                ? (android.app.Dialog) dialogObject : null;
+        android.widget.ListView listView = null;
+        if (dialog != null) {
+            View list = dialog.findViewById(android.R.id.list);
+            if (list instanceof android.widget.ListView) {
+                listView = (android.widget.ListView) list;
+            }
+        }
+        if (listView == null) {
+            // AppCompat path: MenuPopupHelper.mMenuView is the ListView.
+            listView = readContextMenuMenuView(helper);
+        }
         if (listView != null) {
             tintContextMenuList(listView, schemeBg, schemeFg, dividerColor, dividerHeight, csm);
             return;
         }
 
         // Fallback: paint whatever popup view we can resolve (covers AppCompat PopupWindow path).
-        View menuView = findContextMenuPopupView(source);
+        View menuView = null;
+        if (dialog != null) {
+            menuView = dialog.getWindow().getDecorView();
+        } else {
+            Object popupWindow = getContextMenuPopupWindow(helper);
+            if (popupWindow instanceof android.widget.PopupWindow) {
+                menuView = (View) ((android.widget.PopupWindow) popupWindow).getContentView();
+            }
+        }
         if (menuView instanceof android.widget.ListView) {
             android.widget.ListView lv = (android.widget.ListView) menuView;
             tintContextMenuList(lv, schemeBg, schemeFg, dividerColor, dividerHeight, csm);
@@ -6418,26 +6424,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return selector;
     }
 
-    /**
-     * Locate the context-menu {@link android.widget.ListView} via reflection on the framework /
-     * AppCompat helper that {@link View#showContextMenu()} creates. Returns it, or {@code null} if it
-     * cannot be resolved on this Android version.
-     */
-    private static android.widget.ListView findContextMenuListView(@NonNull View source) {
-        Object helper = getContextMenuHelper(source);
-        if (helper == null) {
-            return null;
-        }
-        // Framework path: MenuDialogHelper.getDialog() -> AlertDialog list view.
-        Object dialog = invokeContextMenuGetDialog(helper);
-        if (dialog instanceof android.app.Dialog) {
-            android.view.View list = ((android.app.Dialog) dialog)
-                    .findViewById(android.R.id.list);
-            if (list instanceof android.widget.ListView) {
-                return (android.widget.ListView) list;
-            }
-        }
-        // AppCompat path: MenuPopupHelper.mMenuView is the ListView.
+    /** AppCompat path: {@code MenuPopupHelper.mMenuView} holds the context-menu ListView. */
+    @Nullable
+    private static android.widget.ListView readContextMenuMenuView(@NonNull Object helper) {
         try {
             java.lang.reflect.Field menuViewField = helper.getClass().getDeclaredField("mMenuView");
             menuViewField.setAccessible(true);
@@ -6447,29 +6436,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             }
         } catch (Exception ignored) {
             // Ignored.
-        }
-        return null;
-    }
-
-    /**
-     * Locate the context-menu popup view via reflection on the framework / AppCompat helper that
-     * {@link View#showContextMenu()} creates. Returns the popup's root view, or {@code null} if it
-     * cannot be resolved on this Android version.
-     */
-    private static View findContextMenuPopupView(@NonNull View source) {
-        Object helper = getContextMenuHelper(source);
-        if (helper == null) {
-            return null;
-        }
-        // Framework path: MenuDialogHelper.getDialog() -> AlertDialog whose content view is the menu.
-        Object dialog = invokeContextMenuGetDialog(helper);
-        if (dialog instanceof android.app.Dialog) {
-            return ((android.app.Dialog) dialog).getWindow().getDecorView();
-        }
-        // AppCompat path: MenuPopupHelper.mPopup (PopupWindow) with mPopupView.
-        Object popupWindow = getContextMenuPopupWindow(helper);
-        if (popupWindow instanceof android.widget.PopupWindow) {
-            return (View) ((android.widget.PopupWindow) popupWindow).getContentView();
         }
         return null;
     }
@@ -7074,6 +7040,14 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return mServiceConnectionManager != null ? mServiceConnectionManager.getTermuxService() : null;
     }
 
+    /** Run {@code action} with the bound service, or do nothing when it is not bound yet. */
+    public void runWithTermuxService(@NonNull Consumer<TermuxService> action) {
+        TermuxService service = getTermuxService();
+        if (service != null) {
+            action.accept(service);
+        }
+    }
+
     /**
      * Re-evaluate the OSC 133 tab prefix rules against every session. A changed flag repaints
      * the tab, overview and scrollbar marks through the session client callback.
@@ -7447,6 +7421,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // Nothing changed since the debounced write landed — the on-disk snapshot is already
         // current, so skip the N /proc readlinks entirely (onStop runs inside the window that
         // QueuedWork.waitToFinish() blocks on the main thread).
+        saveSessionSnapshotIfDirty();
+    }
+
+    /** Persist only when a session mutation has happened since the last write. */
+    private void saveSessionSnapshotIfDirty() {
         if (!mSnapshotDirty) {
             return;
         }
@@ -8317,14 +8296,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
         if (showKeyboardIfFocused) {
-            TerminalSession current = getCurrentSession();
-            if (current != null && !mTextInputState.isSoftKeyboardIntent(current)) {
-                return;   // user hid it while this switch was waiting for layout
-            }
             // Explicit show intent: ensure the window is not left in
             // SOFT_INPUT_STATE_ALWAYS_HIDDEN from a resume-with-hidden-intent.
-            KeyboardUtils.setSoftInputModeAdjustResize(this);
-            showSoftKeyboardImplicit(textInput);
+            if (prepareSoftKeyboardForCurrentSession()) {
+                showSoftKeyboardImplicit(textInput);
+            }
             return;
         }
         // Keyboard must stay hidden on this session. Nothing schedules IME
@@ -8377,17 +8353,28 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware())) {
             return;
         }
-        TerminalSession current = getCurrentSession();
-        if (current != null && !mTextInputState.isSoftKeyboardIntent(current)) {
-            return;   // user hid it during the switch
-        }
         // SHOW_IMPLICIT is ignored while SOFT_INPUT_STATE_ALWAYS_HIDDEN is set;
         // an open-intent is an explicit user intent — make the window showable first.
-        KeyboardUtils.setSoftInputModeAdjustResize(this);
+        if (!prepareSoftKeyboardForCurrentSession()) {
+            return;
+        }
         final View showTarget = mTerminalView != null ? mTerminalView : currentInput;
         if (showTarget != null) {
             showSoftKeyboardImplicit(showTarget);
         }
+    }
+
+    /**
+     * Verify the target session still wants the keyboard and make the window able to show it.
+     * Returns false when the user hid the keyboard while the session switch was pending.
+     */
+    private boolean prepareSoftKeyboardForCurrentSession() {
+        TerminalSession current = getCurrentSession();
+        if (current != null && !mTextInputState.isSoftKeyboardIntent(current)) {
+            return false;
+        }
+        KeyboardUtils.setSoftInputModeAdjustResize(this);
+        return true;
     }
 
     private boolean hasFocusedInput() {
@@ -8470,14 +8457,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         final boolean fullScreen = mPreferences.shouldUseFullScreen(isLandscape(changedConfig));
         if (fullScreen != mFullScreenApplied) {
-            if (fullScreen)
-            {
-                getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-            }
-            else
-            {
-                getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-            }
+            TermuxActivityUtils.setFullScreenFlag(getWindow(), fullScreen);
             mFullScreenApplied = fullScreen;
         }
         setDisplayCutoutMode();

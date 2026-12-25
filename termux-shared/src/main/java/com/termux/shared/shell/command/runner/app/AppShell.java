@@ -134,12 +134,8 @@ public final class AppShell {
 
     private static void resolveWorkingDirectory(ExecutionCommand executionCommand,
                                                 IShellEnvironment shellEnvironmentClient) {
-        if (executionCommand.workingDirectory == null || executionCommand.workingDirectory.isEmpty()) {
-            executionCommand.workingDirectory = shellEnvironmentClient.getDefaultWorkingDirectoryPath();
-        }
-        if (executionCommand.workingDirectory.isEmpty()) {
-            executionCommand.workingDirectory = "/";
-        }
+        executionCommand.workingDirectory = ShellUtils.resolveWorkingDirectory(
+            executionCommand.workingDirectory, shellEnvironmentClient);
     }
 
     private static void applyDefaultNames(ExecutionCommand executionCommand,
@@ -248,8 +244,7 @@ public final class AppShell {
         }
 
         // If the execution command has already failed, like SIGKILL was sent, then don't continue
-        if (mExecutionCommand.isStateFailed()) {
-            Logger.logDebug(LOG_TAG, "Ignoring setting \"" + mExecutionCommand.getCommandIdAndLabelLogString() + "\" AppShell state to ExecutionState.EXECUTED and processing results since it has already failed");
+        if (!ShellUtils.shouldMarkExecuted(mExecutionCommand, LOG_TAG, "AppShell")) {
             return;
         }
 
@@ -272,19 +267,9 @@ public final class AppShell {
      *                      will be called to process the failure.
      */
     public void killIfExecuting(@NonNull final Context context, boolean processResult) {
-        // If execution command has already finished executing, then no need to process results or send SIGKILL
-        if (mExecutionCommand.hasExecuted()) {
-            Logger.logDebug(LOG_TAG, "Ignoring sending SIGKILL to \"" + mExecutionCommand.getCommandIdAndLabelLogString() + "\" AppShell since it has already finished executing");
+        if (!ShellUtils.prepareKillIfExecuting(context, mExecutionCommand, LOG_TAG, "AppShell",
+                processResult, null, () -> AppShell.processAppShellResult(this, null))) {
             return;
-        }
-
-        Logger.logDebug(LOG_TAG, "Send SIGKILL to \"" + mExecutionCommand.getCommandIdAndLabelLogString() + "\" AppShell");
-
-        if (mExecutionCommand.setStateFailed(Errno.ERRNO_FAILED.getCode(), context.getString(R.string.error_sending_sigkill_to_process))) {
-            if (processResult) {
-                mExecutionCommand.resultData.exitCode = 137; // SIGKILL
-                AppShell.processAppShellResult(this, null);
-            }
         }
 
         if (mExecutionCommand.isExecuting()) {

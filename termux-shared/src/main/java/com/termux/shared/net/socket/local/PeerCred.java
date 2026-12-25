@@ -14,7 +14,7 @@ import com.termux.shared.markdown.MarkdownUtils;
 
 /** The {@link PeerCred} of the {@link LocalClientSocket} containing info of client/peer. */
 @Keep
-public class PeerCred {
+public class PeerCred implements MarkdownUtils.Formattable {
 
     public int pid;
     public String pname;
@@ -66,26 +66,12 @@ public class PeerCred {
         }
     }
 
-    /** Get a log {@link String} for the {@link PeerCred}. */
     @NonNull
-    public String getLogString() {
-        return formatString(false);
-    }
-
-    /** Get a markdown {@link String} for the {@link PeerCred}. */
-    @NonNull
-    public String getMarkdownString() {
-        return formatString(true);
-    }
-
-    private String formatString(boolean markdown) {
+    @Override
+    public String formatString(boolean markdown) {
         final StringBuilder string = new StringBuilder();
 
-        if (markdown) {
-            string.append(MarkdownUtils.HEADING_PREFIX).append("Peer Cred");
-        } else {
-            string.append("Peer Cred:");
-        }
+        MarkdownUtils.appendHeading(string, markdown, "Peer Cred");
         MarkdownUtils.appendSingleLineStringEntry(string, markdown, "Process", getProcessString(),
             CommonValues.EMPTY_VALUE_PLACEHOLDER);
         MarkdownUtils.appendSingleLineStringEntry(string, markdown, "User", getUserString(),

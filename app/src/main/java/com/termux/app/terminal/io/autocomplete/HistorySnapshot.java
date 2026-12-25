@@ -99,14 +99,13 @@ final class HistorySnapshot {
         }
     }
 
-    private HistorySnapshot(int version, @NonNull String[] entries, @NonNull Spans[] spans,
-            @NonNull long[] ids, @NonNull BitSet[] dismissed, int sentenceModel) {
+    private HistorySnapshot(int version, int size) {
         this.version = version;
-        this.entries = entries;
-        this.spans = spans;
-        this.ids = ids;
-        this.dismissed = dismissed;
-        this.sentenceModel = sentenceModel;
+        this.entries = new String[size];
+        this.spans = new Spans[size];
+        this.ids = new long[size];
+        this.dismissed = new BitSet[size];
+        this.sentenceModel = SuggestionDismissals.SENTENCE_MODEL;
     }
 
     /** Build a snapshot, parsing every entry (used by tests and one-off consumers). */
@@ -125,25 +124,16 @@ final class HistorySnapshot {
     static HistorySnapshot build(int version, @NonNull List<String> history,
             @NonNull Map<String, Spans> cache) {
         final int n = history.size();
-        String[] entries = new String[n];
-        Spans[] spans = new Spans[n];
-        long[] ids = new long[n];
-        BitSet[] dismissed = new BitSet[n];
+        final HistorySnapshot snapshot = new HistorySnapshot(version, n);
         for (int i = 0; i < n; i++) {
             String entry = history.get(i);
             if (entry == null) {
                 entry = "";
             }
-            entries[i] = entry;
-            Spans s = cache.get(entry);
-            if (s == null) {
-                s = parseSpans(entry);
-                cache.put(entry, s);
-            }
-            spans[i] = s;
+            snapshot.entries[i] = entry;
+            snapshot.spans[i] = cachedSpans(entry, cache);
         }
-        return new HistorySnapshot(version, entries, spans, ids, dismissed,
-                SuggestionDismissals.SENTENCE_MODEL);
+        return snapshot;
     }
 
     /**
@@ -155,25 +145,26 @@ final class HistorySnapshot {
     static HistorySnapshot build(int version, @NonNull List<HistoryEntry> history,
             @NonNull Map<String, Spans> cache, @NonNull SuggestionDismissals dismissals) {
         final int n = history.size();
-        String[] entries = new String[n];
-        Spans[] spans = new Spans[n];
-        long[] ids = new long[n];
-        BitSet[] dismissed = new BitSet[n];
+        final HistorySnapshot snapshot = new HistorySnapshot(version, n);
         for (int i = 0; i < n; i++) {
             HistoryEntry entry = history.get(i);
             String text = entry.text;
-            entries[i] = text;
-            ids[i] = entry.id;
-            dismissed[i] = dismissals.bitsFor(entry.id);
-            Spans s = cache.get(text);
-            if (s == null) {
-                s = parseSpans(text);
-                cache.put(text, s);
-            }
-            spans[i] = s;
+            snapshot.entries[i] = text;
+            snapshot.ids[i] = entry.id;
+            snapshot.dismissed[i] = dismissals.bitsFor(entry.id);
+            snapshot.spans[i] = cachedSpans(text, cache);
         }
-        return new HistorySnapshot(version, entries, spans, ids, dismissed,
-                SuggestionDismissals.SENTENCE_MODEL);
+        return snapshot;
+    }
+
+    @NonNull
+    private static Spans cachedSpans(@NonNull String entry, @NonNull Map<String, Spans> cache) {
+        Spans spans = cache.get(entry);
+        if (spans == null) {
+            spans = parseSpans(entry);
+            cache.put(entry, spans);
+        }
+        return spans;
     }
 
     /** Whether the full-entry suggestion for {@code entry} is hidden. */

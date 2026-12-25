@@ -43,9 +43,7 @@ public final class SessionOverviewTabGhostView extends FrameLayout {
         // belong to this view, so clipping its children does not clip the pill itself.
         setClipChildren(true);
         setClipToPadding(false);
-        setClickable(false);
-        setFocusable(false);
-        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        OverviewGhostStyle.configureNonInteractive(this);
 
         mBackground = new TabProgressDrawable();
         setBackground(mBackground);
@@ -54,7 +52,7 @@ public final class SessionOverviewTabGhostView extends FrameLayout {
         mTitle.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
         mTitle.setIncludeFontPadding(true);
         mTitle.setBackground(null);
-        mTitle.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        OverviewGhostStyle.configureNonInteractive(mTitle);
         addView(mTitle, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
@@ -62,9 +60,7 @@ public final class SessionOverviewTabGhostView extends FrameLayout {
         mClose = new ImageView(context);
         mClose.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         mClose.setImageResource(R.drawable.ic_close);
-        mClose.setClickable(false);
-        mClose.setFocusable(false);
-        mClose.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+        OverviewGhostStyle.configureNonInteractive(mClose);
         addView(mClose, new FrameLayout.LayoutParams(0, 0));
     }
 

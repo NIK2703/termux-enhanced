@@ -171,8 +171,13 @@ public final class TermuxBackupService extends Service {
         }
     }
 
+    @Nullable
+    private NotificationManager notificationManager() {
+        return NotificationUtils.getNotificationManager(this);
+    }
+
     private void cancelBackupNotification() {
-        NotificationManager nm = NotificationUtils.getNotificationManager(this);
+        NotificationManager nm = notificationManager();
         if (nm != null) {
             nm.cancel(TermuxConstants.TERMUX_BACKUP_NOTIFICATION_ID);
         }
@@ -316,17 +321,21 @@ public final class TermuxBackupService extends Service {
         cancelOperation();
         // Immediately remove the notification from the shade — the user asked to cancel.
         cancelBackupNotification();
-        if (mStartedForeground) {
-            stopForegroundRemove();
-            mStartedForeground = false;
-        }
-        mInForeground = false;
+        leaveStartedForeground();
         showBottomToast(getString(R.string.backup_restore_cancelled), Toast.LENGTH_SHORT);
         // If no live operation exists, clean up entirely. Otherwise the worker eventually
         // finishes and sees !mInForeground && isCancelled → stopSelf() by itself.
         if (mWorker == null || !mWorker.isAlive()) {
             stopSelf();
         }
+    }
+
+    private void leaveStartedForeground() {
+        if (mStartedForeground) {
+            stopForegroundRemove();
+            mStartedForeground = false;
+        }
+        mInForeground = false;
     }
 
     private void resetOperationState() {
@@ -344,11 +353,7 @@ public final class TermuxBackupService extends Service {
             mMainHandler.removeCallbacks(mAutoDismissRunnable);
             mAutoDismissRunnable = null;
         }
-        if (mStartedForeground) {
-            stopForegroundRemove();
-            mStartedForeground = false;
-        }
-        mInForeground = false;
+        leaveStartedForeground();
         cancelBackupNotification();
         // New operation: the previous progress notification (if any) is gone; the next
         // publishProgress() must re-post the current state instead of being throttled.
@@ -641,16 +646,21 @@ public final class TermuxBackupService extends Service {
         if (key == mLastPostedProgressKey) {
             return;
         }
-
-        NotificationManager nm = NotificationUtils.getNotificationManager(this);
-        if (nm == null) {
+        if (!notifyProgress(isRestore, copied, total)) {
             return;
         }
 
+        mLastPostedProgressKey = key;
+    }
+
+    private boolean notifyProgress(boolean isRestore, long copied, long total) {
+        NotificationManager nm = notificationManager();
+        if (nm == null) {
+            return false;
+        }
         nm.notify(TermuxConstants.TERMUX_BACKUP_NOTIFICATION_ID,
             buildProgressNotification(isRestore, copied, total));
-
-        mLastPostedProgressKey = key;
+        return true;
     }
 
     /** Build the final (success / warning / failed / cancelled) heads-up notification. */
@@ -723,15 +733,11 @@ public final class TermuxBackupService extends Service {
         }
     }
 
-    private void showResult(boolean isRestore, @Nullable TermuxBackupUtils.Result result) {
-        // Run at most once (worker and enterBackground() can both race to call this).
-        if (!mResultShown.compareAndSet(false, true)) {
-            return;
-        }
-
-        NotificationManager nm = NotificationUtils.getNotificationManager(this);
+    private boolean postResultNotification(boolean isRestore,
+                                            @Nullable TermuxBackupUtils.Result result) {
+        NotificationManager nm = notificationManager();
         if (nm == null) {
-            return;
+            return false;
         }
 
         // For a restore we intentionally do NOT pop a heads-up completion notification — the
@@ -746,6 +752,18 @@ public final class TermuxBackupService extends Service {
             // often suppresses it.
             nm.notify(TermuxConstants.TERMUX_BACKUP_NOTIFICATION_ID,
                 buildResultNotification(isRestore, result));
+        }
+        return true;
+    }
+
+    private void showResult(boolean isRestore, @Nullable TermuxBackupUtils.Result result) {
+        // Run at most once (worker and enterBackground() can both race to call this).
+        if (!mResultShown.compareAndSet(false, true)) {
+            return;
+        }
+
+        if (!postResultNotification(isRestore, result)) {
+            return;
         }
 
         // Leave foreground only if we actually entered it (else stopForeground() would throw).

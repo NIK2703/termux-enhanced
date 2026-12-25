@@ -3,7 +3,6 @@ package com.termux.app.notification;
 import com.termux.app.TermuxAppConstants;
 
 import android.app.RemoteInput;
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -17,6 +16,7 @@ import androidx.annotation.Nullable;
 import com.termux.R;
 import com.termux.app.terminal.io.autocomplete.MessageHistoryController;
 import com.termux.shared.logger.Logger;
+import com.termux.shared.receiver.SafeBroadcastReceiver;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.terminal.TerminalSession;
 
@@ -33,7 +33,7 @@ import com.termux.terminal.TerminalSession;
  * history. The card is cancelled rather than left to the platform, which would append the typed text
  * to it, leave the thread on screen, and keep the reply's progress indicator spinning.
  */
-public class TermuxTerminalNotificationReplyReceiver extends BroadcastReceiver {
+public class TermuxTerminalNotificationReplyReceiver extends SafeBroadcastReceiver {
 
     private static final String LOG_TAG = "TermuxTerminalNotificationReplyReceiver";
 
@@ -50,10 +50,7 @@ public class TermuxTerminalNotificationReplyReceiver extends BroadcastReceiver {
     };
 
     @Override
-    public void onReceive(Context context, Intent intent) {
-        if (intent == null) {
-            return;
-        }
+    protected void onReceiveNonNull(Context context, @NonNull Intent intent) {
         if (!TermuxConstants.ACTION_TERMINAL_NOTIFICATION_REPLIED.equals(intent.getAction())) {
             return;
         }

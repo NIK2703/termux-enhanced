@@ -31,6 +31,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.function.Consumer;
 
 import java.util.stream.Collectors;
 
@@ -494,18 +495,21 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     /** Re-apply the current button colors to every child view already added by {@link #reload(ExtraKeysInfo, float)}. */
     private void applyColorsToExistingButtons() {
-        for (int i = 0; i < getChildCount(); i++) {
-            View child = getChildAt(i);
-            if (!(child instanceof MaterialButton)) {
-                continue;
-            }
-            MaterialButton button = (MaterialButton) child;
-            applyButtonColors(button, false);
-        }
+        forEachButton(button -> applyButtonColors(button, false));
         // Keep tinted special buttons consistent with their current active state.
         for (SpecialButtonState state : mSpecialButtons.values()) {
             for (MaterialButton button : state.buttons) {
                 applyButtonColors(button, state.isActive);
+            }
+        }
+    }
+
+    /** Run {@code action} for every key button child, skipping non-button views. */
+    private void forEachButton(@NonNull Consumer<MaterialButton> action) {
+        for (int i = 0; i < getChildCount(); i++) {
+            final View child = getChildAt(i);
+            if (child instanceof MaterialButton) {
+                action.accept((MaterialButton) child);
             }
         }
     }
@@ -543,19 +547,15 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         }
         mButtonTextAllCaps = buttonTextAllCaps;
         mCachedFittedFontSp = -1f;
-        for (int i = 0; i < getChildCount(); i++) {
-            View child = getChildAt(i);
-            if (child instanceof MaterialButton) {
-                MaterialButton btn = (MaterialButton) child;
-                String original = mOriginalButtonTexts.get(btn);
-                if (original == null) {
-                    original = btn.getText() == null ? "" : btn.getText().toString();
-                    mOriginalButtonTexts.put(btn, original);
-                }
-                btn.setText(getDisplayTextForCurrentCapsMode(original));
-                btn.setAllCaps(false);
+        forEachButton(btn -> {
+            String original = mOriginalButtonTexts.get(btn);
+            if (original == null) {
+                original = btn.getText() == null ? "" : btn.getText().toString();
+                mOriginalButtonTexts.put(btn, original);
             }
-        }
+            btn.setText(getDisplayTextForCurrentCapsMode(original));
+            btn.setAllCaps(false);
+        });
         post(this::applyDynamicFontAfterLayout);
     }
 
@@ -567,12 +567,8 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         if (!enabled) {
             mCachedFittedFontSp = -1f;
             // Reset all buttons to base font immediately when dynamic is turned off
-            for (int i = 0; i < getChildCount(); i++) {
-                View child = getChildAt(i);
-                if (child instanceof MaterialButton) {
-                    ((MaterialButton) child).setTextSize(TypedValue.COMPLEX_UNIT_SP, mBaseFontSizeSp);
-                }
-            }
+            forEachButton(button ->
+                    button.setTextSize(TypedValue.COMPLEX_UNIT_SP, mBaseFontSizeSp));
         }
         // Run immediately if layout is ready, otherwise post.
         // Synchronous execution avoids races with activity recreate() destroying the view.
@@ -787,12 +783,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
     }
 
     private void collectPooledButtons() {
-        for (int i = 0; i < getChildCount(); i++) {
-            final View child = getChildAt(i);
-            if (child instanceof MaterialButton) {
-                mButtonPool.add((MaterialButton) child);
-            }
-        }
+        forEachButton(mButtonPool::add);
     }
 
     private void resetSpecialButtonStateLists() {
@@ -902,10 +893,14 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         return isMacroButton ? Math.max(mBaseFontSizeSp - 2f, 8f) : mBaseFontSizeSp;
     }
 
+    private static void applySingleLineButton(MaterialButton button) {
+        button.setMaxLines(1);
+        button.setSingleLine(true);
+    }
+
     private void applyLineMode(MaterialButton button, boolean isSingleChar, float heightPx) {
         if (isSingleChar) {
-            button.setMaxLines(1);
-            button.setSingleLine(true);
+            applySingleLineButton(button);
             return;
         }
         // Multi-line with ellipsize (font size refined post-layout)
@@ -1566,12 +1561,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         recordFittedFontState();
 
         final int buttonH = buttonHeightPx();
-        for (int i = 0; i < getChildCount(); i++) {
-            final View child = getChildAt(i);
-            if (child instanceof MaterialButton) {
-                applyButtonFont((MaterialButton) child, buttonH, fittedFontSp, minFontSp);
-            }
-        }
+        forEachButton(button -> applyButtonFont(button, buttonH, fittedFontSp, minFontSp));
 
         // Macro-text truncation uses the newly set font sizes
         applyMacroTruncationAfterLayout();
@@ -1584,7 +1574,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
 
     private void applyButtonFont(MaterialButton button, int buttonH, float fittedFontSp,
                                  float minFontSp) {
-        final String display = button.getText() == null ? "" : button.getText().toString();
+        final String display = buttonDisplayText(button);
         if (display.isEmpty()) {
             return;
         }
@@ -1594,8 +1584,7 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         if (codePointCount <= 1) {
             // Single-char: keep full base font size
             button.setTextSize(TypedValue.COMPLEX_UNIT_SP, mBaseFontSizeSp);
-            button.setMaxLines(1);
-            button.setSingleLine(true);
+            applySingleLineButton(button);
             return;
         }
 
@@ -1604,6 +1593,11 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
                 ? Math.max(fittedFontSp - 2f, minFontSp) : fittedFontSp;
         button.setTextSize(TypedValue.COMPLEX_UNIT_SP, actualFontSp);
         button.setMaxLines(TextLayout.maxLines(button, buttonH));
+    }
+
+    @NonNull
+    private static String buttonDisplayText(@NonNull MaterialButton button) {
+        return button.getText() == null ? "" : button.getText().toString();
     }
 
     private static boolean isMacroButton(MaterialButton button) {
@@ -1624,17 +1618,11 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             return;
         }
 
-        for (int i = 0; i < getChildCount(); i++) {
-            applyMacroTruncation(getChildAt(i), buttonW);
-        }
+        forEachButton(button -> applyMacroTruncation(button, buttonW));
     }
 
-    private void applyMacroTruncation(View child, int buttonW) {
-        if (!(child instanceof MaterialButton)) {
-            return;
-        }
-        final MaterialButton button = (MaterialButton) child;
-        final String display = button.getText() == null ? "" : button.getText().toString();
+    private void applyMacroTruncation(@NonNull MaterialButton button, int buttonW) {
+        final String display = buttonDisplayText(button);
         if (display.isEmpty()) {
             return;
         }
@@ -1694,6 +1682,10 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
         private final Paint mRuntimeEdgePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF mEditorOval = new RectF();
         private final Path mEditorPath = new Path();
+        private float mChildLeft;
+        private float mChildTop;
+        private float mChildRight;
+        private float mChildBottom;
 
         EdgeIndicatorPainter() {}
 
@@ -1755,19 +1747,24 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             }
             final int flags = arr[2];
 
-            final float l = child.getLeft();
-            final float t = child.getTop();
-            final float r = child.getRight();
-            final float b = child.getBottom();
-
-            final float effectiveCornerPx = effectiveCornerRadiusPx(l, t, r, b, cornerPx);
+            readChildBounds(child);
+            final float effectiveCornerPx = effectiveCornerRadiusPx(mChildLeft, mChildTop,
+                mChildRight, mChildBottom, cornerPx);
             final float effectiveCenterRadius = Math.max(0f, effectiveCornerPx - halfThick);
             if (effectiveCenterRadius <= 0f) {
-                drawSharpEditorEdges(canvas, flags, l, t, r, b, thickness, halfThick);
+                drawSharpEditorEdges(canvas, flags, mChildLeft, mChildTop, mChildRight,
+                    mChildBottom, thickness, halfThick);
                 return;
             }
-            drawRoundedEditorEdges(canvas, flags, l, t, r, b, effectiveCornerPx,
-                    effectiveCenterRadius);
+            drawRoundedEditorEdges(canvas, flags, mChildLeft, mChildTop, mChildRight,
+                    mChildBottom, effectiveCornerPx, effectiveCenterRadius);
+        }
+
+        private void readChildBounds(View child) {
+            mChildLeft = child.getLeft();
+            mChildTop = child.getTop();
+            mChildRight = child.getRight();
+            mChildBottom = child.getBottom();
         }
 
         /** A child's width, height and edge flags, or {@code null} when it has no edge tag. */
@@ -1858,12 +1855,9 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
                 return;
             }
 
-            final float l = child.getLeft();
-            final float t = child.getTop();
-            final float r = child.getRight();
-            final float b = child.getBottom();
-
-            final float ecp = effectiveCornerRadiusPx(l, t, r, b, cornerPx);
+            readChildBounds(child);
+            final float ecp = effectiveCornerRadiusPx(mChildLeft, mChildTop, mChildRight,
+                mChildBottom, cornerPx);
 
             // INSET: stroke outer edge sits exactly at the child boundary.
             // Same geometry as the editor's dispatchDraw.
@@ -1873,10 +1867,12 @@ public final class ExtraKeysView extends GridLayout implements SpecialButtonStat
             final boolean isSwipeSource = swipeActive && child == mGestureActiveView;
 
             if (cr <= 0f) {
-                drawSharpRuntimeEdges(canvas, info, isSwipeSource, l, t, r, b, thickness);
+                drawSharpRuntimeEdges(canvas, info, isSwipeSource, mChildLeft, mChildTop,
+                    mChildRight, mChildBottom, thickness);
                 return;
             }
-            drawRoundedRuntimeEdges(canvas, info, isSwipeSource, l, t, r, b, ecp, cr);
+            drawRoundedRuntimeEdges(canvas, info, isSwipeSource, mChildLeft, mChildTop,
+                mChildRight, mChildBottom, ecp, cr);
         }
 
         /** Corner too small for arcs — use FILL rects inset from each edge. */

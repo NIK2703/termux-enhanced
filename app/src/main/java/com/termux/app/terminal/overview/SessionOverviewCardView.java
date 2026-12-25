@@ -1,7 +1,5 @@
 package com.termux.app.terminal.overview;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -9,11 +7,13 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.util.AttributeSet;
+import android.view.LayoutInflater;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
 import android.view.View;
 import android.view.ViewConfiguration;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.ImageButton;
 import android.widget.ImageView;
@@ -21,6 +21,8 @@ import android.widget.ImageView;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.view.support.AnimatorUtils;
+import com.termux.R;
 import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.terminal.TerminalSession;
@@ -249,11 +251,15 @@ public class SessionOverviewCardView extends FrameLayout {
 
     /** Let a drag take over the lift without animating the hover values back to rest first. */
     public void cancelHoverLift() {
+        cancelHoverAnimator();
+        mHoverHighlighted = false;
+    }
+
+    private void cancelHoverAnimator() {
         if (mHoverAnimator != null) {
             mHoverAnimator.cancel();
             mHoverAnimator = null;
         }
-        mHoverHighlighted = false;
     }
 
     /**
@@ -267,10 +273,7 @@ public class SessionOverviewCardView extends FrameLayout {
             return;
         }
         mHoverHighlighted = highlighted;
-        if (mHoverAnimator != null) {
-            mHoverAnimator.cancel();
-            mHoverAnimator = null;
-        }
+        cancelHoverAnimator();
         final float targetZ = highlighted ? mHoverElevationPx : 0f;
         final float targetScale = highlighted
                 ? FloatingShadow.OVERVIEW_CARD_LIFT_SCALE : 1f;
@@ -297,18 +300,15 @@ public class SessionOverviewCardView extends FrameLayout {
             setShadowAlphaFraction(
                     fromShadow + (targetShadow - fromShadow) * fraction);
         });
-        mHoverAnimator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                mHoverAnimator = null;
-                setTranslationZ(targetZ);
-                setScaleX(targetScale);
-                setScaleY(targetScale);
-                setAlpha(targetAlpha);
-                // Z is zero on the way out, so restoring the full colour here cannot pop the
-                // shadow back into view; it only prepares the next lift.
-                restoreShadowColor();
-            }
+        AnimatorUtils.onEnd(mHoverAnimator, () -> {
+            mHoverAnimator = null;
+            setTranslationZ(targetZ);
+            setScaleX(targetScale);
+            setScaleY(targetScale);
+            setAlpha(targetAlpha);
+            // Z is zero on the way out, so restoring the full colour here cannot pop the
+            // shadow back into view; it only prepares the next lift.
+            restoreShadowColor();
         });
         mHoverAnimator.start();
     }
@@ -323,6 +323,10 @@ public class SessionOverviewCardView extends FrameLayout {
         mSettling = false;
         clearSwipeTracking();
         resetVisual(this);
+        allowParentIntercept();
+    }
+
+    private void allowParentIntercept() {
         final android.view.ViewParent parent = getParent();
         if (parent != null) {
             parent.requestDisallowInterceptTouchEvent(false);
@@ -331,12 +335,16 @@ public class SessionOverviewCardView extends FrameLayout {
 
     private void clearSwipeTracking() {
         mTracking = false;
-        mDragging = false;
-        mDismissThresholdPassed = false;
-        mMovedPastTapSlop = false;
+        resetSwipeDragFlags();
         mActivePointerId = MotionEvent.INVALID_POINTER_ID;
         releaseVelocityTracker();
         setPressed(false);
+    }
+
+    private void resetSwipeDragFlags() {
+        mDragging = false;
+        mDismissThresholdPassed = false;
+        mMovedPastTapSlop = false;
     }
 
     /**
@@ -391,9 +399,7 @@ public class SessionOverviewCardView extends FrameLayout {
         mDownY = event.getY() + getTranslationY();
         mActivePointerId = event.getPointerId(0);
         mTracking = true;
-        mDragging = false;
-        mDismissThresholdPassed = false;
-        mMovedPastTapSlop = false;
+        resetSwipeDragFlags();
         obtainVelocityTracker();
         addMovementToTracker(event);
         // Let the normal click handling arm itself. A drag cancels it below.
@@ -555,25 +561,19 @@ public class SessionOverviewCardView extends FrameLayout {
             // strength while the card itself becomes transparent.
             setShadowAlphaFraction(fromShadow * (1f - progress));
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                mSettleAnimator = null;
-                if (mSwipeDismissListener != null
-                        && mSwipeDismissListener.onSwipeDismiss(
-                        SessionOverviewCardView.this, direction)) {
-                    return;
-                }
-                if (isAttachedToWindow()) {
-                    animateBack();
-                } else {
-                    resetSwipeState();
-                }
+        addSettleAnimatorEndListener(animator, () -> {
+            if (mSwipeDismissListener != null
+                    && mSwipeDismissListener.onSwipeDismiss(
+                    SessionOverviewCardView.this, direction)) {
+                return;
+            }
+            if (isAttachedToWindow()) {
+                animateBack();
+            } else {
+                resetSwipeState();
             }
         });
-        mSettleAnimator = animator;
-        mSettling = true;
-        animator.start();
+        startSettleAnimator(animator);
     }
 
     private void animateBack() {
@@ -596,18 +596,22 @@ public class SessionOverviewCardView extends FrameLayout {
             setScaleX(scale);
             setScaleY(scale);
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                mSettleAnimator = null;
-                mSettling = false;
-                resetVisual(SessionOverviewCardView.this);
-                final android.view.ViewParent parent = getParent();
-                if (parent != null) {
-                    parent.requestDisallowInterceptTouchEvent(false);
-                }
-            }
+        addSettleAnimatorEndListener(animator, () -> {
+            mSettling = false;
+            resetVisual(SessionOverviewCardView.this);
+            allowParentIntercept();
         });
+        startSettleAnimator(animator);
+    }
+
+    private void addSettleAnimatorEndListener(ValueAnimator animator, Runnable onEnd) {
+        AnimatorUtils.onEnd(animator, () -> {
+            mSettleAnimator = null;
+            onEnd.run();
+        });
+    }
+
+    private void startSettleAnimator(ValueAnimator animator) {
         mSettleAnimator = animator;
         mSettling = true;
         animator.start();
@@ -617,8 +621,7 @@ public class SessionOverviewCardView extends FrameLayout {
         if (mSettleAnimator != null) {
             final ValueAnimator animator = mSettleAnimator;
             mSettleAnimator = null;
-            animator.removeAllListeners();
-            animator.cancel();
+            SessionOverviewMotion.cancel(animator);
         }
     }
 
@@ -747,6 +750,20 @@ public class SessionOverviewCardView extends FrameLayout {
                     TerminalSession session) {
             this.views = new Views(root, preview, tab, close);
             this.model = new Model(session);
+        }
+
+        /** Inflate the card layout and bind its four views to a new card record. */
+        @NonNull
+        public static Card inflate(@NonNull LayoutInflater inflater, @Nullable ViewGroup parent,
+                                   @NonNull TerminalSession session) {
+            final SessionOverviewCardView root =
+                    (SessionOverviewCardView) inflater.inflate(
+                            R.layout.item_session_overview_card, parent, false);
+            final ImageView preview = root.findViewById(R.id.session_overview_preview);
+            final SessionOverviewTabTitleView tab =
+                    root.findViewById(R.id.session_overview_tab);
+            final ImageButton close = root.findViewById(R.id.session_overview_close);
+            return new Card(root, preview, tab, close, session);
         }
     }
 

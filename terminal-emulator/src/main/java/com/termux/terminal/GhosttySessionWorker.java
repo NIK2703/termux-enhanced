@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntSupplier;
+import java.util.function.Supplier;
 
 /**
  * A dedicated worker thread for Ghostty-backed terminal sessions.
@@ -356,14 +357,84 @@ final class GhosttySessionWorker extends Thread {
         }
     }
 
+    private void sendWorkerMessage(int what) {
+        sendWorkerMessage(what, 0, 0, null);
+    }
+
+    private void sendWorkerMessage(int what, @Nullable Object obj) {
+        sendWorkerMessage(what, 0, 0, obj);
+    }
+
+    private void sendWorkerMessage(int what, int arg1, int arg2) {
+        sendWorkerMessage(what, arg1, arg2, null);
+    }
+
+    private void sendWorkerMessage(int what, int arg1, int arg2, @Nullable Object obj) {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.obtainMessage(what, arg1, arg2, obj).sendToTarget();
+        }
+    }
+
+    private void sendWorkerMessageDelayed(int what, long delayMillis) {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.sendEmptyMessageDelayed(what, delayMillis);
+        }
+    }
+
+    private void sendWorkerMessageIfAbsent(int what) {
+        Handler handler = getWorkerHandler();
+        if (handler == null || handler.hasMessages(what)) {
+            return;
+        }
+        handler.sendEmptyMessage(what);
+    }
+
+    private void replaceWorkerMessage(int what) {
+        replaceWorkerMessage(what, 0, 0, null, -1L);
+    }
+
+    private void replaceWorkerMessage(int what, int arg1, int arg2) {
+        replaceWorkerMessage(what, arg1, arg2, null, -1L);
+    }
+
+    private void replaceWorkerMessageDelayed(int what, @Nullable Object obj, long delayMillis) {
+        replaceWorkerMessage(what, 0, 0, obj, delayMillis);
+    }
+
+    private boolean replaceWorkerMessageDelayed(int what, long delayMillis) {
+        return replaceWorkerMessage(what, 0, 0, null, delayMillis);
+    }
+
+    private boolean replaceWorkerMessage(int what, int arg1, int arg2, @Nullable Object obj,
+                                         long delayMillis) {
+        Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return false;
+        }
+        handler.removeMessages(what);
+        Message message = handler.obtainMessage(what, arg1, arg2, obj);
+        if (delayMillis < 0L) {
+            message.sendToTarget();
+        } else {
+            handler.sendMessageDelayed(message, delayMillis);
+        }
+        return true;
+    }
+
+    private void removeWorkerMessages(int what) {
+        Handler handler = getWorkerHandler();
+        if (handler != null) {
+            handler.removeMessages(what);
+        }
+    }
+
     void onOutputAvailable() {
         if (!mAppendMessageQueued.compareAndSet(false, true)) {
             return;
         }
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.sendEmptyMessage(MSG_APPEND);
-        }
+        sendWorkerMessage(MSG_APPEND);
     }
 
     void resize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
@@ -378,44 +449,41 @@ final class GhosttySessionWorker extends Thread {
         // while events queued before it are rejected.
         mSelectionGeneration.incrementAndGet();
 
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
-        if (handler.hasMessages(MSG_RESIZE)) {
-            handler.removeMessages(MSG_RESIZE);
-        }
-        handler.sendEmptyMessage(MSG_RESIZE);
+        replaceWorkerMessage(MSG_RESIZE);
     }
 
     void reset() {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.sendEmptyMessage(MSG_RESET);
-        }
+        sendWorkerMessage(MSG_RESET);
     }
 
     void sendInput(TerminalInputItem[] items) {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_INPUT, items).sendToTarget();
-        }
+        sendWorkerMessage(MSG_INPUT, items);
     }
 
-    CompletableFuture<byte[]> encodeInputSequence(TerminalInputItem[] items) {
-        CompletableFuture<byte[]> future = new CompletableFuture<>();
+    @Nullable
+    private Handler workerHandlerForFuture(CompletableFuture<?> future) {
         Handler handler = getWorkerHandler();
-        boolean queued = handler != null && handler.post(() -> {
-            boolean appendedOutput = appendQueuedOutputBeforeInput();
+        if (handler == null) {
+            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
+        }
+        return handler;
+    }
+
+    /**
+     * Run {@code operation} on the worker and complete the returned future with its result. A
+     * stopped worker or a rejected post fails the future instead of leaving it pending.
+     */
+    private <T> CompletableFuture<T> postOnWorker(@NonNull Supplier<T> operation) {
+        CompletableFuture<T> future = new CompletableFuture<>();
+        Handler handler = workerHandlerForFuture(future);
+        if (handler == null) {
+            return future;
+        }
+        boolean queued = handler.post(() -> {
             try {
-                byte[] bytes = encodeInput(items, mContent.isCursorKeysApplicationMode(),
-                    mContent.isKeypadApplicationMode(), mContent.getKittyKeyboardFlags(),
-                    mContent.isKittyKeyboardExplicit());
-                future.complete(bytes == null ? new byte[0] : bytes);
+                future.complete(operation.get());
             } catch (RuntimeException error) {
                 future.completeExceptionally(error);
-            } finally {
-                publishPredrainedOutput(appendedOutput);
             }
         });
         if (!queued) {
@@ -424,99 +492,89 @@ final class GhosttySessionWorker extends Thread {
         return future;
     }
 
+    CompletableFuture<byte[]> encodeInputSequence(TerminalInputItem[] items) {
+        return postOnWorker(() -> {
+            boolean appendedOutput = appendQueuedOutputBeforeInput();
+            try {
+                byte[] bytes = encodeInput(items, mContent.isCursorKeysApplicationMode(),
+                    mContent.isKeypadApplicationMode(), mContent.getKittyKeyboardFlags(),
+                    mContent.isKittyKeyboardExplicit());
+                return bytes == null ? new byte[0] : bytes;
+            } finally {
+                publishPredrainedOutput(appendedOutput);
+            }
+        });
+    }
+
     void sendMouseEvent(GhosttyMouseEvent event) {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_MOUSE_EVENT, event).sendToTarget();
-        }
+        sendWorkerMessage(MSG_MOUSE_EVENT, event);
     }
 
     void sendPromptClick(int column, int externalRow) {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_PROMPT_CLICK, column, externalRow).sendToTarget();
-        }
+        sendWorkerMessage(MSG_PROMPT_CLICK, column, externalRow);
     }
 
     // --- Selection requests (worker-thread state machine) ---
 
-    void selectionPress(int column, int externalRow, double xpos, double ypos,
-                        boolean hasTime, long timeNanos, double maxDistance, long repeatInterval,
-                        int behavior0, int behavior1, int behavior2) {
+    private void sendSelectionRequest(int what, boolean replacePending,
+                                      @Nullable Object request) {
         Handler handler = getWorkerHandler();
         if (handler == null) {
             return;
         }
-        handler.obtainMessage(MSG_SELECTION_PRESS, new SelectionPressRequest(
+        if (replacePending) {
+            handler.removeMessages(what);
+        }
+        handler.obtainMessage(what, request).sendToTarget();
+    }
+
+    void selectionPress(int column, int externalRow, double xpos, double ypos,
+                        boolean hasTime, long timeNanos, double maxDistance, long repeatInterval,
+                        int behavior0, int behavior1, int behavior2) {
+        sendSelectionRequest(MSG_SELECTION_PRESS, false, new SelectionPressRequest(
             mSelectionGeneration.get(), column, externalRow, xpos, ypos, hasTime, timeNanos,
-            maxDistance, repeatInterval, behavior0, behavior1, behavior2)).sendToTarget();
+            maxDistance, repeatInterval, behavior0, behavior1, behavior2));
     }
 
     void selectionDrag(int column, int externalRow, double xpos, double ypos, boolean rectangle,
                        int columns, int cellWidth, int paddingLeft, int screenHeight) {
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
-        handler.removeMessages(MSG_SELECTION_DRAG);
-        handler.obtainMessage(MSG_SELECTION_DRAG, new SelectionDragRequest(
+        sendSelectionRequest(MSG_SELECTION_DRAG, true, new SelectionDragRequest(
             mSelectionGeneration.get(), column, externalRow, xpos, ypos, rectangle,
-            columns, cellWidth, paddingLeft, screenHeight)).sendToTarget();
+            columns, cellWidth, paddingLeft, screenHeight));
     }
 
     void selectionAutoscrollTick(int viewportX, int viewportY, double xpos, double ypos,
                                  boolean rectangle, int columns, int cellWidth,
                                  int paddingLeft, int screenHeight) {
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
-        handler.removeMessages(MSG_SELECTION_AUTOSCROLL_TICK);
-        handler.obtainMessage(MSG_SELECTION_AUTOSCROLL_TICK, new SelectionAutoscrollRequest(
+        sendSelectionRequest(MSG_SELECTION_AUTOSCROLL_TICK, true, new SelectionAutoscrollRequest(
             mSelectionGeneration.get(), viewportX, viewportY, xpos, ypos, rectangle,
-            columns, cellWidth, paddingLeft, screenHeight)).sendToTarget();
+            columns, cellWidth, paddingLeft, screenHeight));
     }
 
     void selectionRelease(boolean hasPin, int column, int externalRow) {
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
-        handler.obtainMessage(MSG_SELECTION_RELEASE, new SelectionReleaseRequest(
-            mSelectionGeneration.get(), hasPin, column, externalRow)).sendToTarget();
+        sendSelectionRequest(MSG_SELECTION_RELEASE, false, new SelectionReleaseRequest(
+            mSelectionGeneration.get(), hasPin, column, externalRow));
     }
 
     void selectionClear() {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_SELECTION_CLEAR).sendToTarget();
-        }
+        sendSelectionRequest(MSG_SELECTION_CLEAR, false, null);
     }
 
     void selectionResetGesture() {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_SELECTION_RESET_GESTURE).sendToTarget();
-        }
+        sendSelectionRequest(MSG_SELECTION_RESET_GESTURE, false, null);
     }
 
     void selectionMoveEndpoint(int which, int column, int externalRow, int edge) {
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
         final int what = which == GhosttyNative.SELECTION_ENDPOINT_END
             ? MSG_SELECTION_MOVE_ENDPOINT_END : MSG_SELECTION_MOVE_ENDPOINT;
-        handler.removeMessages(what);
-        handler.obtainMessage(what, new SelectionEndpointRequest(
-            mSelectionGeneration.get(), which, column, externalRow, edge)).sendToTarget();
+        sendSelectionRequest(what, true, new SelectionEndpointRequest(
+            mSelectionGeneration.get(), which, column, externalRow, edge));
     }
 
     CompletableFuture<String> requestSelectionText(int flags) {
         CompletableFuture<String> future = new CompletableFuture<>();
-        Handler handler = getWorkerHandler();
+        Handler handler = workerHandlerForFuture(future);
         if (handler == null) {
-            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
             return future;
         }
         mPendingSelectionCopies.add(future);
@@ -526,10 +584,7 @@ final class GhosttySessionWorker extends Thread {
     }
 
     void clearSelectionOnTyping() {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_SELECTION_CLEAR_ON_TYPING).sendToTarget();
-        }
+        sendWorkerMessage(MSG_SELECTION_CLEAR_ON_TYPING);
     }
 
     /** Called from the UI thread when geometry changed synchronously in native content. */
@@ -548,44 +603,19 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private CompletableFuture<Integer> postScrollOperation(@NonNull IntSupplier operation) {
-        CompletableFuture<Integer> future = new CompletableFuture<>();
-        Handler handler = getWorkerHandler();
-        boolean queued = handler != null && handler.post(() -> {
-            try {
-                future.complete(operation.getAsInt());
-            } catch (RuntimeException error) {
-                future.completeExceptionally(error);
-            }
-        });
-        if (!queued) {
-            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
-        }
-        return future;
+        return postOnWorker(operation::getAsInt);
     }
 
     void sendTerminalFocus(boolean focused) {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_FOCUS_EVENT, focused ? 1 : 0, 0).sendToTarget();
-        }
+        sendWorkerMessage(MSG_FOCUS_EVENT, focused ? 1 : 0, 0);
     }
 
     void setCursorBlinkingEnabled(boolean enabled) {
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
-        handler.removeMessages(MSG_SET_CURSOR_BLINKING_ENABLED);
-        handler.obtainMessage(MSG_SET_CURSOR_BLINKING_ENABLED, enabled ? 1 : 0, 0).sendToTarget();
+        replaceWorkerMessage(MSG_SET_CURSOR_BLINKING_ENABLED, enabled ? 1 : 0, 0);
     }
 
     void setCursorBlinkState(boolean visible) {
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
-        handler.removeMessages(MSG_SET_CURSOR_BLINK_STATE);
-        handler.obtainMessage(MSG_SET_CURSOR_BLINK_STATE, visible ? 1 : 0, 0).sendToTarget();
+        replaceWorkerMessage(MSG_SET_CURSOR_BLINK_STATE, visible ? 1 : 0, 0);
     }
 
     void shutdown() {
@@ -670,20 +700,14 @@ final class GhosttySessionWorker extends Thread {
     }
 
     void appendDirect(byte[] data) {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_APPEND_DIRECT, data).sendToTarget();
-        }
+        sendWorkerMessage(MSG_APPEND_DIRECT, data);
     }
 
     public void onNativeSshOutput(byte[] data) {
         if (data == null || data.length == 0 || mSshShellHandle == 0L) {
             return;
         }
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_APPEND_DIRECT, data).sendToTarget();
-        }
+        sendWorkerMessage(MSG_APPEND_DIRECT, data);
     }
 
     public void onNativeSshClosed() {
@@ -694,41 +718,22 @@ final class GhosttySessionWorker extends Thread {
     }
 
     void requestFullSnapshotRefresh() {
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
-        if (handler.hasMessages(MSG_REQUEST_FULL_SNAPSHOT_REFRESH)) {
-            return;
-        }
-        handler.sendEmptyMessage(MSG_REQUEST_FULL_SNAPSHOT_REFRESH);
+        sendWorkerMessageIfAbsent(MSG_REQUEST_FULL_SNAPSHOT_REFRESH);
     }
 
     /** Re-send one image generation that the Java payload store can no longer provide. */
     void invalidateImagePayload(int imageId, long generation) {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_INVALIDATE_IMAGE_PAYLOAD, imageId, 0, generation)
-                .sendToTarget();
-        }
+        sendWorkerMessage(MSG_INVALIDATE_IMAGE_PAYLOAD, imageId, 0, generation);
     }
 
     /** Drop every sent-image record and publish a frame that carries all visible payloads. */
     void resetImagePayloads() {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.sendEmptyMessage(MSG_RESET_IMAGE_PAYLOADS);
-        }
+        sendWorkerMessage(MSG_RESET_IMAGE_PAYLOADS);
     }
 
     /** Enable or pause the Kitty animation timer; paused terminals do no animation work. */
     void setImageAnimationEnabled(boolean enabled) {
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
-        handler.removeMessages(MSG_SET_IMAGE_ANIMATION_ENABLED);
-        handler.obtainMessage(MSG_SET_IMAGE_ANIMATION_ENABLED, enabled ? 1 : 0, 0).sendToTarget();
+        replaceWorkerMessage(MSG_SET_IMAGE_ANIMATION_ENABLED, enabled ? 1 : 0, 0);
     }
 
     /**
@@ -751,15 +756,17 @@ final class GhosttySessionWorker extends Thread {
         return mPublishedFrameCount;
     }
 
-    CompletableFuture<byte[]> captureStateSnapshot() {
-        CompletableFuture<byte[]> future = new CompletableFuture<>();
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
-            return future;
+    private <T> CompletableFuture<T> requestOnWorker(int what) {
+        CompletableFuture<T> future = new CompletableFuture<>();
+        Handler handler = workerHandlerForFuture(future);
+        if (handler != null) {
+            handler.obtainMessage(what, future).sendToTarget();
         }
-        handler.obtainMessage(MSG_CAPTURE_STATE_SNAPSHOT, future).sendToTarget();
         return future;
+    }
+
+    CompletableFuture<byte[]> captureStateSnapshot() {
+        return requestOnWorker(MSG_CAPTURE_STATE_SNAPSHOT);
     }
 
     CompletableFuture<Void> restoreStateSnapshot(byte[] snapshot) {
@@ -768,9 +775,8 @@ final class GhosttySessionWorker extends Thread {
             future.completeExceptionally(new IllegalArgumentException("snapshot must not be empty"));
             return future;
         }
-        Handler handler = getWorkerHandler();
+        Handler handler = workerHandlerForFuture(future);
         if (handler == null) {
-            future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
             return future;
         }
         handler.obtainMessage(
@@ -847,20 +853,8 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void handleAppend() {
-        boolean changed = false;
-        int bytesProcessed = 0;
-        long deadline = SystemClock.uptimeMillis() + MAX_APPEND_TIME_MILLIS;
-
-        while (bytesProcessed < MAX_APPEND_BYTES_PER_SLICE && SystemClock.uptimeMillis() < deadline) {
-            int read = mQueue.read(mReadBuffer, false);
-            if (read <= 0) {
-                break;
-            }
-
-            appendToNative(mReadBuffer, 0, read);
-            bytesProcessed += read;
-            changed = true;
-        }
+        final long deadline = SystemClock.uptimeMillis() + MAX_APPEND_TIME_MILLIS;
+        final boolean changed = drainQueue(MAX_APPEND_BYTES_PER_SLICE, deadline) > 0;
 
         int queuedBytes = mQueue.available();
         mAppendMessageQueued.set(false);
@@ -873,8 +867,26 @@ final class GhosttySessionWorker extends Thread {
         }
 
         addPendingFrameReason(FrameDelta.REASON_APPEND);
-        mFramePublicationGate.markSnapshotDirty();
-        scheduleSnapshotBuild();
+        markSnapshotDirtyAndScheduleBuild();
+    }
+
+    /**
+     * Append queued PTY bytes until {@code maxBytes} or {@code deadlineMillis} is reached.
+     * A zero deadline means no time limit; the input path takes it so it never reads the clock.
+     */
+    private int drainQueue(int maxBytes, long deadlineMillis) {
+        int bytesProcessed = 0;
+        while (bytesProcessed < maxBytes
+                && (deadlineMillis == 0L || SystemClock.uptimeMillis() < deadlineMillis)) {
+            int read = mQueue.read(mReadBuffer, false);
+            if (read <= 0) {
+                break;
+            }
+
+            appendToNative(mReadBuffer, 0, read);
+            bytesProcessed += read;
+        }
+        return bytesProcessed;
     }
 
     private void appendToNative(byte[] buffer, int offset, int length) {
@@ -994,8 +1006,7 @@ final class GhosttySessionWorker extends Thread {
         mContent.requestFullSnapshotRefresh();
         updateCachedState();
         mPromptRowsDirty = true;
-        mFramePublicationGate.markSnapshotDirty();
-        scheduleSnapshotBuild();
+        markSnapshotDirtyAndScheduleBuild();
     }
 
     private void handleReset() {
@@ -1020,8 +1031,7 @@ final class GhosttySessionWorker extends Thread {
         invalidatePromptMarks(false);
         handleProgressUpdate();
         handleProgramStatusUpdate();
-        mFramePublicationGate.markSnapshotDirty();
-        buildAndPublishSnapshot();
+        markSnapshotDirtyAndPublish();
         mMainThreadHandler.post(mSession::onColorsChanged);
     }
 
@@ -1032,8 +1042,7 @@ final class GhosttySessionWorker extends Thread {
         // the cached render state before the UI can read it.
         updateCachedState();
         mContent.requestFullSnapshotRefresh();
-        mFramePublicationGate.markSnapshotDirty();
-        buildAndPublishSnapshot();
+        markSnapshotDirtyAndPublish();
         mMainThreadHandler.post(mSession::onColorsChanged);
     }
 
@@ -1083,17 +1092,7 @@ final class GhosttySessionWorker extends Thread {
 
     /** Parses PTY bytes that happened-before this input before consulting native input modes. */
     private boolean appendQueuedOutputBeforeInput() {
-        int queuedBeforeInput = mQueue.available();
-        int processedBytes = 0;
-        while (processedBytes < queuedBeforeInput) {
-            int read = mQueue.read(mReadBuffer, false);
-            if (read <= 0) {
-                break;
-            }
-            appendToNative(mReadBuffer, 0, read);
-            processedBytes += read;
-        }
-        return processedBytes > 0;
+        return drainQueue(mQueue.available(), 0L) > 0;
     }
 
     private void repeatMouseScroll(GhosttyScrollEvent event) {
@@ -1288,8 +1287,7 @@ final class GhosttySessionWorker extends Thread {
         if (mPendingFrameReasonFlags.get() == 0) {
             return;
         }
-        mFramePublicationGate.markSnapshotDirty();
-        scheduleSnapshotBuild();
+        markSnapshotDirtyAndScheduleBuild();
     }
 
     private void processAppendResult(int result) {
@@ -1401,19 +1399,12 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void scheduleProgressTimeout(long generation) {
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
-        handler.removeMessages(MSG_PROGRESS_TIMEOUT);
-        handler.sendMessageDelayed(handler.obtainMessage(MSG_PROGRESS_TIMEOUT, Long.valueOf(generation)), PROGRESS_TIMEOUT_MILLIS);
+        replaceWorkerMessageDelayed(MSG_PROGRESS_TIMEOUT, Long.valueOf(generation),
+            PROGRESS_TIMEOUT_MILLIS);
     }
 
     private void cancelProgressTimeout() {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.removeMessages(MSG_PROGRESS_TIMEOUT);
-        }
+        removeWorkerMessages(MSG_PROGRESS_TIMEOUT);
     }
 
     private void handleProgressTimeout(long expectedGeneration) {
@@ -1431,21 +1422,22 @@ final class GhosttySessionWorker extends Thread {
 
     private void handleRequestFullSnapshotRefresh() {
         GhosttyLog.debug("Forcing full Ghostty snapshot refresh session=" + mSession.mHandle);
+        requestFullSnapshotRefreshAndPublish();
+    }
+
+    private void requestFullSnapshotRefreshAndPublish() {
         mContent.requestFullSnapshotRefresh();
-        mFramePublicationGate.markSnapshotDirty();
-        buildAndPublishSnapshot();
+        markSnapshotDirtyAndPublish();
     }
 
     private void handleInvalidateImagePayload(int imageId, long generation) {
         mContent.invalidateImagePayload(imageId, generation);
-        mFramePublicationGate.markSnapshotDirty();
-        scheduleSnapshotBuild();
+        markSnapshotDirtyAndScheduleBuild();
     }
 
     private void handleResetImagePayloads() {
         mContent.resetImagePayloads();
-        mFramePublicationGate.markSnapshotDirty();
-        scheduleSnapshotBuild();
+        markSnapshotDirtyAndScheduleBuild();
     }
 
     private void handleSetImageAnimationEnabled(boolean enabled) {
@@ -1475,8 +1467,7 @@ final class GhosttySessionWorker extends Thread {
         if (delay < 0L) {
             return;
         }
-        mFramePublicationGate.markSnapshotDirty();
-        scheduleSnapshotBuild();
+        markSnapshotDirtyAndScheduleBuild();
         scheduleAnimationTick(Math.max(MIN_ANIMATION_TICK_DELAY_MILLIS,
             Math.min(delay, MAX_ANIMATION_TICK_DELAY_MILLIS)));
     }
@@ -1485,21 +1476,14 @@ final class GhosttySessionWorker extends Thread {
         if (!mImageAnimationEnabled) {
             return;
         }
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
+        if (replaceWorkerMessageDelayed(MSG_ANIMATION_TICK, Math.max(0L, delayMillis))) {
+            mAnimationTickScheduled = true;
         }
-        handler.removeMessages(MSG_ANIMATION_TICK);
-        mAnimationTickScheduled = true;
-        handler.sendEmptyMessageDelayed(MSG_ANIMATION_TICK, Math.max(0L, delayMillis));
     }
 
     private void cancelAnimationTick() {
         mAnimationTickScheduled = false;
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.removeMessages(MSG_ANIMATION_TICK);
-        }
+        removeWorkerMessages(MSG_ANIMATION_TICK);
     }
 
     private void noteCompressionActivity() {
@@ -1511,12 +1495,7 @@ final class GhosttySessionWorker extends Thread {
             return;
         }
         mCompressionActivity = activity;
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
-        handler.removeMessages(MSG_COMPRESS_SCROLLBACK);
-        handler.sendEmptyMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_IDLE_MILLIS);
+        replaceWorkerMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_IDLE_MILLIS);
     }
 
     private void handleCompressScrollback() {
@@ -1527,10 +1506,7 @@ final class GhosttySessionWorker extends Thread {
         if (activity != mCompressionActivity) {
             mCompressionActivity = activity;
             mCompressionInProgress = false;
-            Handler handler = getWorkerHandler();
-            if (handler != null) {
-                handler.sendEmptyMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_IDLE_MILLIS);
-            }
+            sendWorkerMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_IDLE_MILLIS);
             return;
         }
 
@@ -1540,10 +1516,7 @@ final class GhosttySessionWorker extends Thread {
         }
         int result = mContent.compressScrollback();
         if (result == GhosttyNative.COMPRESSION_RESULT_PENDING) {
-            Handler handler = getWorkerHandler();
-            if (handler != null) {
-                handler.sendEmptyMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_STEP_MILLIS);
-            }
+            sendWorkerMessageDelayed(MSG_COMPRESS_SCROLLBACK, COMPRESSION_STEP_MILLIS);
             return;
         }
         mCompressionInProgress = false;
@@ -1586,9 +1559,7 @@ final class GhosttySessionWorker extends Thread {
             if (mContent.selectionRevision() != previousSelectionRevision) {
                 addPendingFrameReason(FrameDelta.REASON_SELECTION);
             }
-            mContent.requestFullSnapshotRefresh();
-            mFramePublicationGate.markSnapshotDirty();
-            buildAndPublishSnapshot();
+            requestFullSnapshotRefreshAndPublish();
             mMainThreadHandler.post(() -> request.future.complete(null));
         } catch (RuntimeException error) {
             mMainThreadHandler.post(() -> request.future.completeExceptionally(error));
@@ -1603,6 +1574,16 @@ final class GhosttySessionWorker extends Thread {
             }
             mSession.writeFromWorker(mDrainBuffer, 0, written);
         }
+    }
+
+    private void markSnapshotDirtyAndScheduleBuild() {
+        mFramePublicationGate.markSnapshotDirty();
+        scheduleSnapshotBuild();
+    }
+
+    private void markSnapshotDirtyAndPublish() {
+        mFramePublicationGate.markSnapshotDirty();
+        buildAndPublishSnapshot();
     }
 
     private void scheduleSnapshotBuild() {
@@ -1628,11 +1609,15 @@ final class GhosttySessionWorker extends Thread {
         handler.sendEmptyMessageDelayed(MSG_BUILD_SNAPSHOT, delay);
     }
 
-    private void invalidatePromptMarks(boolean refill) {
-        mPromptRows = mEmptyPromptRows;
+    private void resetPromptMarkedRange() {
         mPromptRowOffset = 0;
         mPromptTranscriptRows = mSession.mLastKnownGhosttyTranscriptRows;
         mPromptScreenRows = mContent.getRows();
+    }
+
+    private void invalidatePromptMarks(boolean refill) {
+        mPromptRows = mEmptyPromptRows;
+        resetPromptMarkedRange();
         if (refill) {
             mPromptGeneration = -1L;
             mPromptRowsDirty = GhosttyNative.PROMPT_MARKS_APIS_AVAILABLE;
@@ -1732,9 +1717,7 @@ final class GhosttySessionWorker extends Thread {
         }
         // The native list was filled against the current transcript, so any
         // accumulated offset has already been applied to the row values.
-        mPromptRowOffset = 0;
-        mPromptTranscriptRows = mSession.mLastKnownGhosttyTranscriptRows;
-        mPromptScreenRows = mContent.getRows();
+        resetPromptMarkedRange();
     }
 
     private PromptMarksSnapshot currentPromptMarksSnapshot() {
@@ -1815,8 +1798,7 @@ final class GhosttySessionWorker extends Thread {
                 // A synchronous UI mutation replaced the backend content while this snapshot was
                 // being built. Publishing it now would overwrite the newer frame with the old
                 // grid; keep the pending reasons and rebuild from the current content instead.
-                mFramePublicationGate.markSnapshotDirty();
-                scheduleSnapshotBuild();
+                markSnapshotDirtyAndScheduleBuild();
                 return;
             }
 
@@ -2018,10 +2000,7 @@ final class GhosttySessionWorker extends Thread {
     }
 
     void setTopRow(int topRow) {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.obtainMessage(MSG_VIEWPORT_SCROLL, topRow, 0).sendToTarget();
-        }
+        sendWorkerMessage(MSG_VIEWPORT_SCROLL, topRow, 0);
     }
 
     private void addPendingFrameReason(int reasonFlag) {
@@ -2081,46 +2060,68 @@ final class GhosttySessionWorker extends Thread {
         if (mPendingFrameReasonFlags.get() == 0) {
             return;
         }
-        mFramePublicationGate.markSnapshotDirty();
-        buildAndPublishSnapshot();
+        markSnapshotDirtyAndPublish();
     }
 
-    private boolean selectionChangedAfterRequest(int result, long revisionBefore, String action,
-                                                 int column, int externalRow) {
+    /** A native selection mutation run by one of the worker-thread request helpers. */
+    private interface SelectionMutation {
+        void run();
+    }
+
+    private void logSelectionRequestFailure(int result, String action, int column, int externalRow) {
         if (result < 0) {
             GhosttyLog.error("Ghostty selection " + action + " failed session=" + mSession.mHandle
                 + " column=" + column + " row=" + externalRow + " result=" + result);
         }
-        return mContent.selectionRevision() != revisionBefore;
+    }
+
+    /**
+     * Run a generation-guarded selection mutation and publish the resulting frame reasons.
+     * The viewport is compared only when the mutation can scroll the buffer.
+     */
+    private void runSelectionRequest(long generation, boolean syncViewport,
+                                     SelectionMutation mutation) {
+        boolean appended = appendQueuedOutputBeforeInput();
+        boolean changed = false;
+        boolean viewportChanged = false;
+        if (selectionGenerationMatches(generation)) {
+            final long before = mContent.selectionRevision();
+            final int previousTopRow = mCurrentTopRow;
+            mutation.run();
+            changed = mContent.selectionRevision() != before;
+            if (syncViewport) {
+                viewportChanged = syncSelectionViewport(previousTopRow);
+            }
+        }
+        publishSelectionUpdate(changed, viewportChanged, appended);
+    }
+
+    /** Run an unguarded selection mutation and publish the resulting frame reasons. */
+    private void runSelectionMutation(SelectionMutation mutation) {
+        final boolean appended = appendQueuedOutputBeforeInput();
+        final long before = mContent.selectionRevision();
+        mutation.run();
+        final boolean changed = mContent.selectionRevision() != before;
+        publishSelectionUpdate(changed, false, appended);
     }
 
     private void handleSelectionPress(SelectionPressRequest request) {
-        boolean appended = appendQueuedOutputBeforeInput();
-        boolean changed = false;
-        if (selectionGenerationMatches(request.generation)) {
-            long before = mContent.selectionRevision();
-            int result = mContent.selectionPress(request.column, request.externalRow,
+        runSelectionRequest(request.generation, false, () -> {
+            final int result = mContent.selectionPress(request.column, request.externalRow,
                 request.xpos, request.ypos, request.hasTime, request.timeNanos,
                 request.maxDistance, request.repeatInterval,
                 request.behavior0, request.behavior1, request.behavior2);
-            changed = selectionChangedAfterRequest(result, before, "press",
-                request.column, request.externalRow);
-        }
-        publishSelectionUpdate(changed, false, appended);
+            logSelectionRequestFailure(result, "press", request.column, request.externalRow);
+        });
     }
 
     private void handleSelectionDrag(SelectionDragRequest request) {
-        boolean appended = appendQueuedOutputBeforeInput();
-        boolean changed = false;
-        if (selectionGenerationMatches(request.generation)) {
-            long before = mContent.selectionRevision();
-            int result = mContent.selectionDrag(request.column, request.externalRow,
+        runSelectionRequest(request.generation, false, () -> {
+            final int result = mContent.selectionDrag(request.column, request.externalRow,
                 request.xpos, request.ypos, request.rectangle, request.columns,
                 request.cellWidth, request.paddingLeft, request.screenHeight);
-            changed = selectionChangedAfterRequest(result, before, "drag",
-                request.column, request.externalRow);
-        }
-        publishSelectionUpdate(changed, false, appended);
+            logSelectionRequestFailure(result, "drag", request.column, request.externalRow);
+        });
     }
 
     private boolean syncSelectionViewport(int previousTopRow) {
@@ -2133,69 +2134,40 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void handleSelectionAutoscrollTick(SelectionAutoscrollRequest request) {
-        boolean appended = appendQueuedOutputBeforeInput();
-        boolean changed = false;
-        boolean viewportChanged = false;
-        if (selectionGenerationMatches(request.generation)) {
-            long before = mContent.selectionRevision();
-            int previousTopRow = mCurrentTopRow;
-            int result = mContent.selectionAutoscrollTick(request.viewportX, request.viewportY,
-                request.xpos, request.ypos, request.rectangle, request.columns,
-                request.cellWidth, request.paddingLeft, request.screenHeight);
+        runSelectionRequest(request.generation, true, () -> {
+            final int result = mContent.selectionAutoscrollTick(request.viewportX,
+                request.viewportY, request.xpos, request.ypos, request.rectangle,
+                request.columns, request.cellWidth, request.paddingLeft, request.screenHeight);
             if (result < 0) {
                 GhosttyLog.error("Ghostty selection autoscroll failed session=" + mSession.mHandle
                     + " result=" + result);
             }
-            changed = mContent.selectionRevision() != before;
-            viewportChanged = syncSelectionViewport(previousTopRow);
-        }
-        publishSelectionUpdate(changed, viewportChanged, appended);
+        });
     }
 
     private void handleSelectionRelease(SelectionReleaseRequest request) {
-        boolean appended = appendQueuedOutputBeforeInput();
-        boolean changed = false;
-        if (selectionGenerationMatches(request.generation)) {
-            long before = mContent.selectionRevision();
-            mContent.selectionRelease(request.hasPin, request.column, request.externalRow);
-            changed = mContent.selectionRevision() != before;
-        }
-        publishSelectionUpdate(changed, false, appended);
+        runSelectionRequest(request.generation, false,
+            () -> mContent.selectionRelease(request.hasPin, request.column, request.externalRow));
     }
 
     private void handleSelectionClear() {
-        boolean appended = appendQueuedOutputBeforeInput();
-        long before = mContent.selectionRevision();
-        mContent.selectionClear();
-        boolean changed = mContent.selectionRevision() != before;
-        publishSelectionUpdate(changed, false, appended);
+        runSelectionMutation(mContent::selectionClear);
     }
 
     private void handleSelectionResetGesture() {
-        boolean appended = appendQueuedOutputBeforeInput();
-        long before = mContent.selectionRevision();
-        mContent.selectionResetGesture();
-        boolean changed = mContent.selectionRevision() != before;
-        publishSelectionUpdate(changed, false, appended);
+        runSelectionMutation(mContent::selectionResetGesture);
     }
 
     private void handleSelectionMoveEndpoint(SelectionEndpointRequest request) {
-        boolean appended = appendQueuedOutputBeforeInput();
-        boolean changed = false;
-        boolean viewportChanged = false;
-        if (selectionGenerationMatches(request.generation)) {
-            long before = mContent.selectionRevision();
-            int previousTopRow = mCurrentTopRow;
-            int result = mContent.selectionSetEndpoint(request.which, request.column, request.externalRow, request.edge);
+        runSelectionRequest(request.generation, true, () -> {
+            final int result = mContent.selectionSetEndpoint(request.which, request.column,
+                request.externalRow, request.edge);
             if (result < 0) {
                 GhosttyLog.error("Ghostty selection endpoint failed session=" + mSession.mHandle
                     + " which=" + request.which + " column=" + request.column
                     + " row=" + request.externalRow + " result=" + result);
             }
-            changed = mContent.selectionRevision() != before;
-            viewportChanged = syncSelectionViewport(previousTopRow);
-        }
-        publishSelectionUpdate(changed, viewportChanged, appended);
+        });
     }
 
     private void handleSelectionCopy(int flags, CompletableFuture<String> future) {
@@ -2220,15 +2192,12 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void handleSelectionClearOnTyping() {
-        boolean appended = appendQueuedOutputBeforeInput();
-        boolean changed = clearSelectionForTyping();
-        publishSelectionUpdate(changed, false, appended);
+        runSelectionMutation(mContent::selectionClear);
     }
 
     private void publishCursorBlinkChange() {
         addPendingFrameReason(FrameDelta.REASON_CURSOR_BLINK);
-        mFramePublicationGate.markSnapshotDirty();
-        scheduleSnapshotBuild();
+        markSnapshotDirtyAndScheduleBuild();
     }
 
     private boolean isSynchronizedOutputHeld() {
@@ -2258,19 +2227,11 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void scheduleSynchronizedOutputTimeout() {
-        Handler handler = getWorkerHandler();
-        if (handler == null) {
-            return;
-        }
-        handler.removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
-        handler.sendEmptyMessageDelayed(MSG_SYNC_OUTPUT_TIMEOUT, SYNC_OUTPUT_TIMEOUT_MILLIS);
+        replaceWorkerMessageDelayed(MSG_SYNC_OUTPUT_TIMEOUT, SYNC_OUTPUT_TIMEOUT_MILLIS);
     }
 
     private void cancelSynchronizedOutputTimeout() {
-        Handler handler = getWorkerHandler();
-        if (handler != null) {
-            handler.removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
-        }
+        removeWorkerMessages(MSG_SYNC_OUTPUT_TIMEOUT);
     }
 
     /** Ghostty's syncResetCallback: release a hold the program never released. */
@@ -2281,20 +2242,46 @@ final class GhosttySessionWorker extends Thread {
 
         mContent.clearSynchronizedOutput();
         updateCachedState();
-        mFramePublicationGate.markSnapshotDirty();
-        buildAndPublishSnapshot();
+        markSnapshotDirtyAndPublish();
     }
 
     private static String formatDurationMillis(long durationNanos) {
         return Double.toString(durationNanos / 1_000_000.0d);
     }
 
-    private static final class SelectionPressRequest {
+    private static class SelectionRequest {
         final long generation;
-        final int column;
-        final int externalRow;
         final double xpos;
         final double ypos;
+
+        SelectionRequest(long generation, double xpos, double ypos) {
+            this.generation = generation;
+            this.xpos = xpos;
+            this.ypos = ypos;
+        }
+    }
+
+    private static class SelectionGridRequest extends SelectionRequest {
+        final boolean rectangle;
+        final int columns;
+        final int cellWidth;
+        final int paddingLeft;
+        final int screenHeight;
+
+        SelectionGridRequest(long generation, double xpos, double ypos, boolean rectangle,
+                             int columns, int cellWidth, int paddingLeft, int screenHeight) {
+            super(generation, xpos, ypos);
+            this.rectangle = rectangle;
+            this.columns = columns;
+            this.cellWidth = cellWidth;
+            this.paddingLeft = paddingLeft;
+            this.screenHeight = screenHeight;
+        }
+    }
+
+    private static final class SelectionPressRequest extends SelectionRequest {
+        final int column;
+        final int externalRow;
         final boolean hasTime;
         final long timeNanos;
         final double maxDistance;
@@ -2306,11 +2293,9 @@ final class GhosttySessionWorker extends Thread {
         SelectionPressRequest(long generation, int column, int externalRow, double xpos, double ypos,
                               boolean hasTime, long timeNanos, double maxDistance, long repeatInterval,
                               int behavior0, int behavior1, int behavior2) {
-            this.generation = generation;
+            super(generation, xpos, ypos);
             this.column = column;
             this.externalRow = externalRow;
-            this.xpos = xpos;
-            this.ypos = ypos;
             this.hasTime = hasTime;
             this.timeNanos = timeNanos;
             this.maxDistance = maxDistance;
@@ -2321,59 +2306,29 @@ final class GhosttySessionWorker extends Thread {
         }
     }
 
-    private static final class SelectionDragRequest {
-        final long generation;
+    private static final class SelectionDragRequest extends SelectionGridRequest {
         final int column;
         final int externalRow;
-        final double xpos;
-        final double ypos;
-        final boolean rectangle;
-        final int columns;
-        final int cellWidth;
-        final int paddingLeft;
-        final int screenHeight;
 
         SelectionDragRequest(long generation, int column, int externalRow, double xpos, double ypos,
                              boolean rectangle, int columns, int cellWidth, int paddingLeft,
                              int screenHeight) {
-            this.generation = generation;
+            super(generation, xpos, ypos, rectangle, columns, cellWidth, paddingLeft, screenHeight);
             this.column = column;
             this.externalRow = externalRow;
-            this.xpos = xpos;
-            this.ypos = ypos;
-            this.rectangle = rectangle;
-            this.columns = columns;
-            this.cellWidth = cellWidth;
-            this.paddingLeft = paddingLeft;
-            this.screenHeight = screenHeight;
         }
     }
 
-    private static final class SelectionAutoscrollRequest {
-        final long generation;
+    private static final class SelectionAutoscrollRequest extends SelectionGridRequest {
         final int viewportX;
         final int viewportY;
-        final double xpos;
-        final double ypos;
-        final boolean rectangle;
-        final int columns;
-        final int cellWidth;
-        final int paddingLeft;
-        final int screenHeight;
 
         SelectionAutoscrollRequest(long generation, int viewportX, int viewportY, double xpos,
                                    double ypos, boolean rectangle, int columns, int cellWidth,
                                    int paddingLeft, int screenHeight) {
-            this.generation = generation;
+            super(generation, xpos, ypos, rectangle, columns, cellWidth, paddingLeft, screenHeight);
             this.viewportX = viewportX;
             this.viewportY = viewportY;
-            this.xpos = xpos;
-            this.ypos = ypos;
-            this.rectangle = rectangle;
-            this.columns = columns;
-            this.cellWidth = cellWidth;
-            this.paddingLeft = paddingLeft;
-            this.screenHeight = screenHeight;
         }
     }
 
@@ -2432,8 +2387,7 @@ final class GhosttySessionWorker extends Thread {
                     byte[] data = (byte[]) msg.obj;
                     appendToNative(data, 0, data.length);
                     addPendingFrameReason(FrameDelta.REASON_APPEND_DIRECT);
-                    mFramePublicationGate.markSnapshotDirty();
-                    scheduleSnapshotBuild();
+                    markSnapshotDirtyAndScheduleBuild();
                     break;
                 case MSG_BUILD_SNAPSHOT:
                     buildAndPublishSnapshot();

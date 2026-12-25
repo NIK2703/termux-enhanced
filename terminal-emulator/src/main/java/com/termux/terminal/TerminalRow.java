@@ -12,9 +12,6 @@ public final class TerminalRow {
 
     private static final float SPARE_CAPACITY_FACTOR = 1.5f;
     private static final AtomicLong NEXT_ROW_ID = new AtomicLong(1);
-    private static final int[] EMPTY_CELL_STARTS = new int[0];
-    private static final short[] EMPTY_CELL_LENGTHS = new short[0];
-    private static final byte[] EMPTY_CELL_WIDTHS = new byte[0];
 
     /**
      * Max combining characters per column, separate from the base character; extras are ignored.
@@ -45,9 +42,7 @@ public final class TerminalRow {
      * true: a snapshot-backed row keeps the backend's own grapheme boundaries and display widths
      * instead of letting Java re-segment the packed text with different width tables.
      */
-    private int[] mCellTextStart = EMPTY_CELL_STARTS;
-    private short[] mCellTextLength = EMPTY_CELL_LENGTHS;
-    private byte[] mCellDisplayWidth = EMPTY_CELL_WIDTHS;
+    private final CellLayoutArrays mCellLayout = new CellLayoutArrays();
     private boolean mHasCellLayout;
     /** If this row might contain chars with width != 1, used for deactivating fast path */
     boolean mHasNonOneWidthOrSurrogateChars;
@@ -224,9 +219,9 @@ public final class TerminalRow {
         mSourceGeneration = source.mSourceGeneration;
         mHasCellLayout = source.mHasCellLayout;
         if (mHasCellLayout) {
-            mCellTextStart = Arrays.copyOf(source.mCellTextStart, mColumns);
-            mCellTextLength = Arrays.copyOf(source.mCellTextLength, mColumns);
-            mCellDisplayWidth = Arrays.copyOf(source.mCellDisplayWidth, mColumns);
+            mCellLayout.textStart = Arrays.copyOf(source.mCellLayout.textStart, mColumns);
+            mCellLayout.textLength = Arrays.copyOf(source.mCellLayout.textLength, mColumns);
+            mCellLayout.displayWidth = Arrays.copyOf(source.mCellLayout.displayWidth, mColumns);
         }
     }
 
@@ -349,55 +344,29 @@ public final class TerminalRow {
             if (column < 0 || column >= mColumns) {
                 return mSpaceUsed;
             }
-            final int width = mCellDisplayWidth[column] & 0xFF;
+            final int width = mCellLayout.displayWidth[column] & 0xFF;
             if (width > 0) {
-                return mCellTextStart[column];
+                return mCellLayout.textStart[column];
             }
-            if (column > 0 && (mCellDisplayWidth[column - 1] & 0xFF) == 2) {
+            if (column > 0 && (mCellLayout.displayWidth[column - 1] & 0xFF) == 2) {
                 // Second half of a wide cell: report the owning cell's start.
-                return mCellTextStart[column - 1];
+                return mCellLayout.textStart[column - 1];
             }
             return mSpaceUsed;
         }
 
-        // A1: resume the scan from the memoized position when the requested column is at or after it,
-        // which is the common case for left-to-right output. Otherwise scan from the start.
-        int currentColumn;
-        int currentCharIndex;
-        if (canResumeColumnMemo(column)) {
-            currentColumn = mCachedColumn;
-            currentCharIndex = mCachedCharIndex;
-        } else {
-            currentColumn = 0;
-            currentCharIndex = 0;
+        final long scan = scanColumn(column);
+        final int charIndex = (int) scan;
+        if (scanStatus(scan) == SCAN_EXACT) {
+            mCachedColumn = column;
+            mCachedCharIndex = charIndex;
+            return charIndex;
         }
-
-        while (currentCharIndex < mSpaceUsed) {
-            final long cluster = EmojiWidth.clusterEndAndWidth(mText, currentCharIndex, mSpaceUsed);
-            final int newCharIndex = (int) (cluster >>> 32);
-            final int wcwidth = (int) cluster;
-            if (wcwidth > 0) {
-                currentColumn += wcwidth;
-                if (currentColumn == column) {
-                    mCachedColumn = column;
-                    mCachedCharIndex = newCharIndex;
-                    return newCharIndex;
-                } else if (currentColumn > column) {
-                    // Wide column going past end.
-                    // A1: the requested column falls *inside* a wide char, so (column,
-                    // currentCharIndex) is not a consistent "column → index of its first char" pair.
-                    // Memoizing it would make every later scan for a greater column resume one
-                    // column off and return the wrong char index. Drop the memo instead.
-                    mCachedColumn = -1;
-                    mCachedCharIndex = -1;
-                    return currentCharIndex;
-                }
-            }
-            currentCharIndex = newCharIndex;
-        }
+        // A1: a column inside a wide char is not a consistent "column → index of its first
+        // char" pair; memoizing it would shift every later scan one column off. Drop the memo.
         mCachedColumn = -1;
         mCachedCharIndex = -1;
-        return mSpaceUsed;
+        return charIndex;
     }
 
     /**
@@ -409,11 +378,11 @@ public final class TerminalRow {
             return 0;
         }
         if (mHasCellLayout) {
-            final int width = mCellDisplayWidth[column] & 0xFF;
+            final int width = mCellLayout.displayWidth[column] & 0xFF;
             if (width > 0) {
                 return width;
             }
-            if (column > 0 && (mCellDisplayWidth[column - 1] & 0xFF) == 2) {
+            if (column > 0 && (mCellLayout.displayWidth[column - 1] & 0xFF) == 2) {
                 return 2;
             }
             return 0;
@@ -481,12 +450,28 @@ public final class TerminalRow {
             return false;
         }
         if (mHasCellLayout) {
-            return (mCellDisplayWidth[column] & 0xFF) == 2;
+            return (mCellLayout.displayWidth[column] & 0xFF) == 2;
         }
+        final long scan = scanColumn(column);
+        return scanStatus(scan) == SCAN_EXACT && scanWidth(scan) == 2;
+    }
+
+    private static final int SCAN_MISS = 0;
+    private static final int SCAN_EXACT = 1;
+    private static final int SCAN_INSIDE = 2;
+
+    /**
+     * Walk clusters from the memoized position to locate {@code column}. The packed result
+     * stores status in the top byte, the cluster display width in bits 32..55 and the character
+     * index in the low 32 bits. {@link #SCAN_EXACT} means a cluster starts at {@code column}
+     * and the width is its display width; {@link #SCAN_INSIDE} means {@code column} falls inside
+     * a wide cluster and the character index is that cluster's start; {@link #SCAN_MISS} means
+     * the scan reached the end of the row and the character index is the space used.
+     */
+    private long scanColumn(int column) {
         int currentColumn;
         int currentCharIndex;
         if (canResumeColumnMemo(column)) {
-            // Resume from the A1 memo; the invariant is the one findStartOfColumn() already relies on.
             currentColumn = mCachedColumn;
             currentCharIndex = mCachedCharIndex;
         } else {
@@ -499,16 +484,28 @@ public final class TerminalRow {
             final int wcwidth = (int) cluster;
             if (wcwidth > 0) {
                 if (currentColumn == column) {
-                    return wcwidth == 2;
+                    return packScan(SCAN_EXACT, wcwidth, currentCharIndex);
                 }
                 currentColumn += wcwidth;
                 if (currentColumn > column) {
-                    return false;
+                    return packScan(SCAN_INSIDE, 0, currentCharIndex);
                 }
             }
             currentCharIndex = newCharIndex;
         }
-        return false;
+        return packScan(SCAN_MISS, 0, mSpaceUsed);
+    }
+
+    private static long packScan(int status, int width, int charIndex) {
+        return ((long) status << 56) | ((long) width << 32) | (charIndex & 0xFFFFFFFFL);
+    }
+
+    private static int scanStatus(long scan) {
+        return (int) (scan >>> 56);
+    }
+
+    private static int scanWidth(long scan) {
+        return (int) ((scan >>> 32) & 0xFFFFFF);
     }
 
     /**
@@ -964,11 +961,11 @@ public final class TerminalRow {
         mCachedColumn = -1;
 
         if (source.hasCellLayout()) {
-            ensureCellLayoutCapacity(columns);
+            mCellLayout.ensureCapacity(columns);
             if (columns > 0) {
-                System.arraycopy(source.getCellTextStartArray(), 0, mCellTextStart, 0, columns);
-                System.arraycopy(source.getCellTextLengthArray(), 0, mCellTextLength, 0, columns);
-                System.arraycopy(source.getCellDisplayWidthArray(), 0, mCellDisplayWidth, 0, columns);
+                System.arraycopy(source.getCellTextStartArray(), 0, mCellLayout.textStart, 0, columns);
+                System.arraycopy(source.getCellTextLengthArray(), 0, mCellLayout.textLength, 0, columns);
+                System.arraycopy(source.getCellDisplayWidthArray(), 0, mCellLayout.displayWidth, 0, columns);
             }
             mHasCellLayout = true;
             // Native snapshots precompute all three derived flags while validating the row on
@@ -1030,18 +1027,6 @@ public final class TerminalRow {
         mSourceGeneration = source.getContentGeneration();
     }
 
-    private void ensureCellLayoutCapacity(int size) {
-        if (mCellTextStart.length < size) {
-            mCellTextStart = new int[size];
-        }
-        if (mCellTextLength.length < size) {
-            mCellTextLength = new short[size];
-        }
-        if (mCellDisplayWidth.length < size) {
-            mCellDisplayWidth = new byte[size];
-        }
-    }
-
     public int getColumns() {
         return mColumns;
     }
@@ -1053,17 +1038,17 @@ public final class TerminalRow {
 
     /** Start index in {@link #mText} of the cell at {@code column}. */
     public int getCellTextStart(int column) {
-        return mCellTextStart[column];
+        return mCellLayout.textStart[column];
     }
 
     /** Number of Java chars in {@link #mText} that belong to the cell at {@code column}. */
     public int getCellTextLength(int column) {
-        return mCellTextLength[column] & 0xFFFF;
+        return mCellLayout.textLength[column] & 0xFFFF;
     }
 
     /** Terminal display width (0, 1 or 2) of the cell at {@code column}. */
     public int getCellDisplayWidth(int column) {
-        return mCellDisplayWidth[column] & 0xFF;
+        return mCellLayout.displayWidth[column] & 0xFF;
     }
 
     /**
@@ -1072,8 +1057,8 @@ public final class TerminalRow {
      * lookup and one method call per cell instead of two.
      */
     public int getCellLayout(int column) {
-        return ((mCellTextLength[column] & 0xFFFF) << 16)
-            | (mCellDisplayWidth[column] & 0xFF);
+        return ((mCellLayout.textLength[column] & 0xFFFF) << 16)
+            | (mCellLayout.displayWidth[column] & 0xFF);
     }
 
     public final long getStyle(int column) {

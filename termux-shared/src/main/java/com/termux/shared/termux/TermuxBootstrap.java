@@ -10,6 +10,7 @@ import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP;
 
 import java.io.File;
+import java.util.function.Function;
 
 public class TermuxBootstrap {
 
@@ -140,15 +141,7 @@ public class TermuxBootstrap {
         /** Get {@link PackageManager} for {@code name} if found, otherwise {@code null}. */
         @Nullable
         public static PackageManager managerOf(String name) {
-            if (name == null || name.isEmpty()) {
-                return null;
-            }
-            for (PackageManager v : PackageManager.values()) {
-                if (v.name.equals(name)) {
-                    return v;
-                }
-            }
-            return null;
+            return findByName(PackageManager.values(), name, PackageManager::getName);
         }
 
     }
@@ -177,17 +170,23 @@ public class TermuxBootstrap {
         /** Get {@link PackageVariant} for {@code name} if found, otherwise {@code null}. */
         @Nullable
         public static PackageVariant variantOf(String name) {
-            if (name == null || name.isEmpty()) {
-                return null;
-            }
-            for (PackageVariant v : PackageVariant.values()) {
-                if (v.name.equals(name)) {
-                    return v;
-                }
-            }
-            return null;
+            return findByName(PackageVariant.values(), name, PackageVariant::getName);
         }
 
+    }
+
+    @Nullable
+    private static <T> T findByName(T[] values, @Nullable String name,
+                                    Function<T, String> nameOf) {
+        if (name == null || name.isEmpty()) {
+            return null;
+        }
+        for (T value : values) {
+            if (name.equals(nameOf.apply(value))) {
+                return value;
+            }
+        }
+        return null;
     }
 
     private TermuxBootstrap() {}

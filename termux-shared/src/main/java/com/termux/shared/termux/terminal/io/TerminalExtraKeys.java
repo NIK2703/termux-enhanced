@@ -58,10 +58,7 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
     public void onExtraKeyButtonClick(View view, ExtraKeyButton buttonInfo, MaterialButton button) {
         if (buttonInfo.hasDelay()) {
             // Reset modifier state for new macro
-            mMacroCtrlDown = false;
-            mMacroAltDown = false;
-            mMacroShiftDown = false;
-            mMacroFnDown = false;
+            resetMacroModifiers();
             // Use asynchronous macro runner for bindings with delays
             List<String> tokens = buttonInfo.getParsedTokens();
             mMacroRunner.start(tokens);
@@ -117,11 +114,15 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
         } else {
             onTerminalExtraKeyButtonClick(null, token,
                 mMacroCtrlDown, mMacroAltDown, mMacroShiftDown, mMacroFnDown);
-            mMacroCtrlDown = false;
-            mMacroAltDown = false;
-            mMacroShiftDown = false;
-            mMacroFnDown = false;
+            resetMacroModifiers();
         }
+    }
+
+    private void resetMacroModifiers() {
+        mMacroCtrlDown = false;
+        mMacroAltDown = false;
+        mMacroShiftDown = false;
+        mMacroFnDown = false;
     }
 
     protected void onTerminalExtraKeyButtonClick(View view, String key, boolean ctrlDown, boolean altDown, boolean shiftDown, boolean fnDown) {

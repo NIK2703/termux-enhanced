@@ -288,19 +288,8 @@ public class BindingTokenizer {
      * @param token the delay token.
      */
     public static int parseDelayMs(String token) {
-        if (token == null) {
-            return 0;
-        }
-        String upper = token.toUpperCase(Locale.US);
-        int prefixLen = delayPrefixLength(upper);
-        if (prefixLen < 0) {
-            return 0;
-        }
-        int ms = parseUnsignedIntSuffix(upper, prefixLen);
-        if (ms < 0) {
-            return 0;
-        }
-        return clamp(ms);
+        final int ms = parseClampedDelayMsOrNegative(token);
+        return ms < 0 ? 0 : ms;
     }
 
     /**
@@ -353,16 +342,22 @@ public class BindingTokenizer {
      */
     @NonNull
     private static String normalize(@NonNull String token) {
+        final int ms = parseClampedDelayMsOrNegative(token);
+        return ms < 0 ? token : delayToken(ms);
+    }
+
+    /** Return the clamped delay in ms, or {@code -1} when the token is not a valid delay. */
+    private static int parseClampedDelayMsOrNegative(@Nullable String token) {
+        if (token == null) {
+            return -1;
+        }
         String upper = token.toUpperCase(Locale.US);
         int prefixLen = delayPrefixLength(upper);
         if (prefixLen < 0) {
-            return token;
+            return -1;
         }
         int ms = parseUnsignedIntSuffix(upper, prefixLen);
-        if (ms < 0) {
-            return token;
-        }
-        return delayToken(ms);
+        return ms < 0 ? -1 : clamp(ms);
     }
 
     private static int delayPrefixLength(@NonNull String upper) {

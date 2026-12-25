@@ -37,15 +37,15 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
      */
     private static final int BUCKET_COUNT = 128;
     private static final int BUCKET_SIZE = 8;
-    private static final int BUCKET_MASK = BUCKET_COUNT - 1;
-    private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
+    private static final ShapedBucketTable<Entry> TABLE =
+        new ShapedBucketTable<>(BUCKET_COUNT, BUCKET_SIZE);
     /**
      * Direct-mapped front cache that avoids taking the shared table lock on repeat runs. Owned
      * by the view (or a private cache for public/preview renderers) and not thread-safe;
      * matching still validates the full key because entries from other renderers can share it.
      */
 
-    private static final class Entry {
+    private static final class Entry implements ShapedBucketTable.Hashed {
         final long configHash;
         final long hash;
         /** Packed (skewBits, scaleXBits) and (textSizeBits, spacingBits) plus boolean flags. */
@@ -76,22 +76,19 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
             this.font = font;
         }
 
+        @Override
+        public long cacheHash() {
+            return hash;
+        }
+
         boolean matches(long configHash, char[] source, int start, int count, long shapeKey,
                         long sizeKey, int flags) {
-            if (this.configHash != configHash
-                    || this.textLength != count
-                    || this.shapeKey != shapeKey
-                    || this.sizeKey != sizeKey
-                    || this.flags != flags) {
-                return false;
-            }
-            final char[] stored = this.text;
-            for (int i = 0; i < count; i++) {
-                if (stored[i] != source[start + i]) {
-                    return false;
-                }
-            }
-            return true;
+            return this.configHash == configHash
+                && this.textLength == count
+                && this.shapeKey == shapeKey
+                && this.sizeKey == sizeKey
+                && this.flags == flags
+                && ShapedBucketTable.textMatches(this.text, source, start, count);
         }
     }
 
@@ -105,17 +102,10 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
      * their immutable entries until their owner trims.
      */
     static void trimSharedCache() {
-        synchronized (TABLE_LOCK) {
-            sBuckets = null;
-            sLengths = null;
+        synchronized (TABLE.lock()) {
+            TABLE.clearLocked(null);
         }
     }
-
-    /** Guards every mutation and lookup of the process-wide shaped run table. */
-    private static final Object TABLE_LOCK = new Object();
-    /** Guarded by {@link #TABLE_LOCK}; null until the first insertion after a trim. */
-    private static Entry[] sBuckets;
-    private static byte[] sLengths;
 
     /** Replay scratch owned by one renderer; entries themselves are immutable. */
     private float[] mScratchPositions = new float[64];
@@ -130,62 +120,6 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         mFrontCache = frontCache;
     }
 
-    private static int bucketIndex(long hash) {
-        final long mixed = hash ^ (hash >>> 32);
-        return (int) mixed & BUCKET_MASK;
-    }
-
-    /** Search and touch one shared bucket. Caller must hold {@link #TABLE_LOCK}. */
-    private static Entry findLocked(int bucket, long hash, long configHash, char[] text,
-                                    int start, int count, long shapeKey, long sizeKey,
-                                    int flags) {
-        if (sBuckets == null) {
-            return null;
-        }
-        final int base = bucket * BUCKET_SIZE;
-        final int length = sLengths[bucket];
-        for (int i = length - 1; i >= 0; i--) {
-            final int slot = base + i;
-            final Entry entry = sBuckets[slot];
-            if (entry.hash != hash
-                    || !entry.matches(configHash, text, start, count, shapeKey, sizeKey,
-                        flags)) {
-                continue;
-            }
-            if (i != length - 1) {
-                final int moved = length - 1 - i;
-                System.arraycopy(sBuckets, slot + 1, sBuckets, slot, moved);
-                sBuckets[base + length - 1] = entry;
-            }
-            return entry;
-        }
-        return null;
-    }
-
-    /** Insert one immutable entry into the LRU head. Caller must hold {@link #TABLE_LOCK}. */
-    private static void insertLocked(int bucket, Entry entry) {
-        if (sBuckets == null) {
-            sBuckets = new Entry[SLOT_COUNT];
-            sLengths = new byte[BUCKET_COUNT];
-        }
-        final int base = bucket * BUCKET_SIZE;
-        final int length = sLengths[bucket];
-        if (length < BUCKET_SIZE) {
-            sBuckets[base + length] = entry;
-            sLengths[bucket] = (byte) (length + 1);
-            return;
-        }
-        System.arraycopy(sBuckets, base + 1, sBuckets, base, BUCKET_SIZE - 1);
-        sBuckets[base + BUCKET_SIZE - 1] = entry;
-    }
-
-    @Override
-    int drawOrShape(Canvas canvas, char[] text, int start, int count, float x, float y,
-                    Paint paint, int skewBits, int scaleXBits, int textSizeBits,
-                    boolean fakeBold, int spacingBits, boolean drawText) {
-        return drawOrShapeWithHash(canvas, text, start, count, x, y, paint, skewBits,
-            scaleXBits, textSizeBits, fakeBold, spacingBits, drawText, 0L);
-    }
 
     @Override
     int drawOrShapeWithHash(Canvas canvas, char[] text, int start, int count, float x, float y,
@@ -198,7 +132,7 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
         final long hash = precomputedHash != 0L ? precomputedHash
             : VisualShapedGlyphCache.hash(text, start, count, configHash,
                 skewBits, scaleXBits, textSizeBits, spacingBits, fakeBold, drawText);
-        final int bucket = bucketIndex(hash);
+        final int bucket = TABLE.bucketFor(hash);
         final int frontSlot = mFrontCache.indexFor(hash);
         final long shapeKey = pairKey(skewBits, scaleXBits);
         final long sizeKey = pairKey(textSizeBits, spacingBits);
@@ -210,9 +144,9 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
             return RESULT_HIT;
         }
         final Entry hit;
-        synchronized (TABLE_LOCK) {
-            hit = findLocked(bucket, hash, configHash, text, start, count, shapeKey, sizeKey,
-                flags);
+        synchronized (TABLE.lock()) {
+            hit = TABLE.findLocked(bucket, hash,
+                entry -> entry.matches(configHash, text, start, count, shapeKey, sizeKey, flags));
         }
         if (hit != null) {
             mFrontCache.put(frontSlot, hit);
@@ -252,14 +186,14 @@ final class VisualShapedGlyphCacheV31 extends VisualShapedGlyphCache {
             shapeKey, sizeKey, flags, glyphCount, glyphIds, positions, font);
         final Entry entry;
         final boolean stored;
-        synchronized (TABLE_LOCK) {
-            final Entry existing = findLocked(bucket, hash, configHash, text, start, count,
-                shapeKey, sizeKey, flags);
+        synchronized (TABLE.lock()) {
+            final Entry existing = TABLE.findLocked(bucket, hash,
+                cached -> cached.matches(configHash, text, start, count, shapeKey, sizeKey, flags));
             if (existing != null) {
                 entry = existing;
                 stored = false;
             } else {
-                insertLocked(bucket, candidate);
+                TABLE.insertLocked(bucket, candidate, null);
                 entry = candidate;
                 stored = true;
             }

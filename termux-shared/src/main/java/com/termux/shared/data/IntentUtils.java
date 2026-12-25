@@ -19,14 +19,7 @@ public class IntentUtils {
     public static String getStringExtraIfSet(@NonNull Intent intent, String key, String def) {
         String value = intent.getStringExtra(key);
         if (value == null || value.isEmpty()) {
-            if (def != null && !def.isEmpty())
-            {
-                return def;
-            }
-            else
-            {
-                return null;
-            }
+            return def != null && !def.isEmpty() ? def : null;
         }
         return value;
     }
@@ -60,14 +53,7 @@ public class IntentUtils {
     public static String[] getStringArrayExtraIfSet(Intent intent, String key, String[] def) {
         String[] value = intent.getStringArrayExtra(key);
         if (value == null || value.length == 0) {
-            if (def != null && def.length != 0)
-            {
-                return def;
-            }
-            else
-            {
-                return null;
-            }
+            return def != null && def.length != 0 ? def : null;
         }
         return value;
     }

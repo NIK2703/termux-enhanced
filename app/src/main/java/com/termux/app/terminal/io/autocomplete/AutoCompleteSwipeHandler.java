@@ -353,10 +353,13 @@ final class AutoCompleteSwipeHandler {
         // touch handler crashes. Clear the suppression guard and update the
         // popup on the next looper step, AFTER the gesture has finished
         // (the finally below correctly resets the state).
-        final EditText f = inputField;
-        f.post(() -> {
+        postAfterGesture(inputField, wordsAdded > 0 ? wordCommitCallback : null);
+    }
+
+    private void postAfterGesture(@NonNull EditText inputField, @Nullable Runnable wordCommitCallback) {
+        inputField.post(() -> {
             mClearSuppress.run();
-            if (wordsAdded > 0 && wordCommitCallback != null) {
+            if (wordCommitCallback != null) {
                 wordCommitCallback.run();
             }
             mRefreshCallback.run();
@@ -371,11 +374,7 @@ final class AutoCompleteSwipeHandler {
             applyWordSelection(0);
             int end = inputField.length();
             inputField.setSelection(end, end);
-            final EditText f = inputField;
-            f.post(() -> {
-                mClearSuppress.run();
-                mRefreshCallback.run();
-            });
+            postAfterGesture(inputField, null);
         }
         return wasEngaged;
     }

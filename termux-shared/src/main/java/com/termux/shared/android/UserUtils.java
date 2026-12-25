@@ -61,9 +61,15 @@ public class UserUtils {
             } // Remove ":<uid>" suffix
             return name;
         } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to get name for uid \"" + uid + "\" from package manager", e);
-            return null;
+            return logNameLookupFailure(uid, "package manager", e);
         }
+    }
+
+    @Nullable
+    private static String logNameLookupFailure(int uid, @NonNull String source, Exception e) {
+        Logger.logStackTraceWithMessage(LOG_TAG,
+            "Failed to get name for uid \"" + uid + "\" from " + source, e);
+        return null;
     }
 
     /**
@@ -108,8 +114,7 @@ public class UserUtils {
             }
             return structPasswdName(structPasswd);
         } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to get name for uid \"" + uid + "\" from Libcore", e);
-            return null;
+            return logNameLookupFailure(uid, "Libcore", e);
         }
     }
 

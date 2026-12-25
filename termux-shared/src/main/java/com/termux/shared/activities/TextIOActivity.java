@@ -22,9 +22,9 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.appcompat.widget.Toolbar;
 
 import com.termux.shared.activity.ActivityUtils;
+import com.termux.shared.activity.media.AppCompatActivityUtils;
 import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.interact.SchemeDialogTheme;
 import com.termux.shared.logger.Logger;
@@ -79,10 +79,7 @@ public class TextIOActivity extends AppCompatActivity {
         mTextIOTextLinearLayout = findViewById(R.id.text_io_text_linear_layout);
         mTextIOTextCharacterUsage = findViewById(R.id.text_io_text_character_usage);
 
-        Toolbar toolbar = findViewById(R.id.toolbar);
-        if (toolbar != null) {
-            setSupportActionBar(toolbar);
-        }
+        AppCompatActivityUtils.setToolbar(this, R.id.toolbar);
 
         // Colour the toolbar + status bar with the active Termux:Style scheme (no red leak).
         SchemeDialogTheme.applyToToolbar(this);
@@ -180,11 +177,7 @@ public class TextIOActivity extends AppCompatActivity {
             mTextIOTextCharacterUsage.setVisibility(View.VISIBLE);
             updateTextIOTextCharacterUsage(mTextIOInfo.getText());
 
-            mTextIOText.addTextChangedListener(new TextWatcher() {
-                @Override
-                public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-                @Override
-                public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            mTextIOText.addTextChangedListener(new SimpleTextWatcher() {
                 @Override
                 public void afterTextChanged(Editable editable) {
                     if (editable != null)

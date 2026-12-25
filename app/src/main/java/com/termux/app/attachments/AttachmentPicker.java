@@ -184,12 +184,20 @@ public final class AttachmentPicker {
         if (isTermuxDocumentsAuthority(context, authority)) {
             return documentId;
         }
+        return resolveKnownDocumentId(context, authority, documentId);
+    }
+
+    /** Resolve the authorities shared by path and id lookups. */
+    @Nullable
+    private static String resolveKnownDocumentId(@NonNull Context context, @NonNull String authority,
+                                                 @NonNull String documentId) {
         if (AUTHORITY_EXTERNAL_STORAGE.equals(authority)) {
             return resolveExternalStorageDocumentId(documentId);
         }
         if (AUTHORITY_DOWNLOADS.equals(authority)) {
             return resolveDownloadsDocumentId(context, documentId);
         }
+        // Some third-party providers use absolute paths as document ids.
         if (documentId.startsWith("/")) {
             return documentId;
         }
@@ -233,22 +241,10 @@ public final class AttachmentPicker {
     @Nullable
     private static String resolveDocumentId(@NonNull Context context, @NonNull String authority,
                                              @NonNull String documentId) {
-        if (AUTHORITY_EXTERNAL_STORAGE.equals(authority)) {
-            return resolveExternalStorageDocumentId(documentId);
-        }
-        if (AUTHORITY_DOWNLOADS.equals(authority)) {
-            return resolveDownloadsDocumentId(context, documentId);
-        }
         if (AUTHORITY_MEDIA.equals(authority)) {
             return resolveMediaDocumentId(context, documentId);
         }
-
-        // Some third-party providers use absolute paths as document ids.
-        if (documentId.startsWith("/")) {
-            return documentId;
-        }
-
-        return null;
+        return resolveKnownDocumentId(context, authority, documentId);
     }
 
     @Nullable

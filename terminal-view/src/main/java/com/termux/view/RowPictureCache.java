@@ -190,17 +190,14 @@ final class RowPictureCache {
     void prepare(int columns, boolean reverseVideo, long paletteHash) {
         if (!mInitialized) {
             mInitialized = true;
-            mColumns = columns;
-            mReverseVideo = reverseVideo;
-            mPaletteHash = paletteHash;
-            return;
+        } else {
+            if (columns == mColumns
+                    && reverseVideo == mReverseVideo
+                    && paletteHash == mPaletteHash) {
+                return;
+            }
+            mTable.clearEntries();
         }
-        if (columns == mColumns
-                && reverseVideo == mReverseVideo
-                && paletteHash == mPaletteHash) {
-            return;
-        }
-        mTable.clearEntries();
         mColumns = columns;
         mReverseVideo = reverseVideo;
         mPaletteHash = paletteHash;

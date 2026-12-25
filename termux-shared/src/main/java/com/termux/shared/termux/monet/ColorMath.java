@@ -10,6 +10,7 @@ import com.google.android.material.color.utilities.Hct;
 import com.google.android.material.color.utilities.TonalPalette;
 
 import java.util.Locale;
+import com.termux.view.FiniteMath;
 
 /**
  * Thin wrapper around {@code com.google.android.material.color.utilities}.
@@ -131,13 +132,7 @@ public final class ColorMath {
 
     /** Clamp into [{@code min}, {@code max}]. */
     public static double clamp(double value, double min, double max) {
-        if (value < min) {
-            return min;
-        }
-        if (value > max) {
-            return max;
-        }
-        return value;
+        return FiniteMath.clamp(value, min, max);
     }
 
     /** Strip a matching pair of surrounding double quotes and trim, if present. */

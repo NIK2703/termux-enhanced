@@ -3,8 +3,6 @@ package com.termux.shared.termux.extrakeys;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.graphics.drawable.GradientDrawable;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.widget.EditText;
@@ -13,6 +11,7 @@ import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.termux.shared.activities.SimpleTextWatcher;
 import com.termux.shared.R;
 
 /**
@@ -42,40 +41,22 @@ public final class ColorPickerDialog {
 
         pickerView.setColor(initialColor);
         preview.setBackground(createSwatchDrawable(dialogContext, initialColor));
-        updatingText[0] = true;
-        hexInput.setText(ColorSchemeUtils.formatHexColor(initialColor));
-        hexInput.setSelection(hexInput.length());
-        updatingText[0] = false;
+        setHexInput(hexInput, updatingText, initialColor);
 
         pickerView.setOnColorChangedListener(color -> {
             preview.setBackground(createSwatchDrawable(dialogContext, color));
-            updatingText[0] = true;
-            hexInput.setText(ColorSchemeUtils.formatHexColor(color));
-            hexInput.setSelection(hexInput.length());
-            updatingText[0] = false;
+            setHexInput(hexInput, updatingText, color);
             hexInput.setError(null);
         });
 
-        hexInput.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                if (updatingText[0]) {
-                    return;
-                }
-                final int parsed = ColorSchemeUtils.parseHexColor(s.toString());
-                if (parsed != 0) {
-                    pickerView.setColor(parsed);
-                    preview.setBackground(createSwatchDrawable(dialogContext, parsed));
-                    hexInput.setError(null);
-                }
+        hexInput.addTextChangedListener(SimpleTextWatcher.ignoringWhileSuppressed(updatingText, s -> {
+            final int parsed = ColorSchemeUtils.parseHexColor(s.toString());
+            if (parsed != 0) {
+                pickerView.setColor(parsed);
+                preview.setBackground(createSwatchDrawable(dialogContext, parsed));
+                hexInput.setError(null);
             }
-        });
+        }));
 
         final AlertDialog dialog = new MaterialAlertDialogBuilder(dialogContext)
             .setTitle(R.string.color_picker_title)
@@ -123,4 +104,12 @@ public final class ColorPickerDialog {
         drawable.setStroke(Math.max(1, Math.round(density)), borderColor);
         return drawable;
     }
+    private static void setHexInput(@NonNull EditText hexInput, @NonNull boolean[] updatingText,
+                                    int color) {
+        updatingText[0] = true;
+        hexInput.setText(ColorSchemeUtils.formatHexColor(color));
+        hexInput.setSelection(hexInput.length());
+        updatingText[0] = false;
+    }
+
 }

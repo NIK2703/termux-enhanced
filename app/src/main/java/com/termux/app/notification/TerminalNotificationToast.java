@@ -1,7 +1,6 @@
 package com.termux.app.notification;
 
 import android.content.Context;
-import android.graphics.drawable.GradientDrawable;
 import android.media.AudioAttributes;
 import android.media.Ringtone;
 import android.media.RingtoneManager;
@@ -23,6 +22,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
@@ -146,10 +146,7 @@ public final class TerminalNotificationToast {
         int background = 0xFF000000
             | (TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND] & 0x00FFFFFF);
         int foreground = ColorSchemeUtils.getSchemeForeground();
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(background);
-        drawable.setCornerRadius(CORNER_RADIUS_DP * context.getResources().getDisplayMetrics().density);
-        view.setBackground(drawable);
+        view.setBackground(ToastUtils.createToastBackground(context, background, CORNER_RADIUS_DP));
         titleView.setTextColor(foreground);
         bodyView.setTextColor(foreground);
 
@@ -282,9 +279,13 @@ public final class TerminalNotificationToast {
             vibrator.vibrate(VibrationEffect.createWaveform(timings, amplitudes, -1));
             return true;
         } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to run amplitude tick", e);
-            return false;
+            return logTickFailure("Failed to run amplitude tick", e);
         }
+    }
+
+    private static boolean logTickFailure(String message, Exception e) {
+        Logger.logStackTraceWithMessage(LOG_TAG, message, e);
+        return false;
     }
 
     /**
@@ -303,8 +304,7 @@ public final class TerminalNotificationToast {
             vibrator.vibrate(VibrationEffect.createPredefined(effect));
             return true;
         } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to run predefined hard tick", e);
-            return false;
+            return logTickFailure("Failed to run predefined hard tick", e);
         }
     }
 
@@ -331,8 +331,7 @@ public final class TerminalNotificationToast {
             }
             return true;
         } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to run fallback pulse", e);
-            return false;
+            return logTickFailure("Failed to run fallback pulse", e);
         }
     }
 

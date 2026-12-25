@@ -8,12 +8,14 @@ import android.provider.OpenableColumns;
 import android.util.Patterns;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
 
 import com.termux.R;
 import com.termux.shared.android.PackageUtils;
 import com.termux.shared.data.DataUtils;
 import com.termux.shared.data.IntentUtils;
+import com.termux.shared.file.FileUtils;
 import com.termux.shared.net.uri.UriUtils;
 import com.termux.shared.interact.MessageDialogUtils;
 import com.termux.shared.net.uri.UriScheme;
@@ -199,17 +201,11 @@ public class FileReceiverActivity extends AppCompatActivity {
                     return;
                 }
 
-                final File editorProgramFile = new File(EDITOR_PROGRAM);
-                if (!editorProgramFile.isFile()) {
-                    showErrorDialogAndQuit(getString(R.string.file_receiver_error_no_editor));
+                final Uri scriptUri = requireExecutableProgramUri(
+                    EDITOR_PROGRAM, R.string.file_receiver_error_no_editor);
+                if (scriptUri == null) {
                     return;
                 }
-
-                // Do this for the user if necessary:
-                //noinspection ResultOfMethodCallIgnored
-                editorProgramFile.setExecutable(true);
-
-                final Uri scriptUri = UriUtils.getFileUri(EDITOR_PROGRAM);
 
                 startTermuxService(scriptUri, new String[]{outFile.getAbsolutePath()}, null);
                 finish();
@@ -245,11 +241,7 @@ public class FileReceiverActivity extends AppCompatActivity {
         try {
             final File outFile = new File(receiveDir, attachmentFileName);
             try (FileOutputStream f = new FileOutputStream(outFile)) {
-                byte[] buffer = new byte[4096];
-                int readBytes;
-                while ((readBytes = in.read(buffer)) > 0) {
-                    f.write(buffer, 0, readBytes);
-                }
+                FileUtils.copyStream(in, f);
             }
             return outFile;
         } catch (IOException e) {
@@ -260,20 +252,29 @@ public class FileReceiverActivity extends AppCompatActivity {
     }
 
     void handleUrlAndFinish(final String url) {
-        final File urlOpenerProgramFile = new File(URL_OPENER_PROGRAM);
-        if (!urlOpenerProgramFile.isFile()) {
-            showErrorDialogAndQuit(getString(R.string.file_receiver_error_no_url_opener));
+        final Uri urlOpenerProgramUri = requireExecutableProgramUri(
+            URL_OPENER_PROGRAM, R.string.file_receiver_error_no_url_opener);
+        if (urlOpenerProgramUri == null) {
             return;
+        }
+
+        startTermuxService(urlOpenerProgramUri, new String[]{url}, null);
+        finish();
+    }
+
+    @Nullable
+    private Uri requireExecutableProgramUri(@NonNull String programPath, int missingMessageRes) {
+        final File programFile = new File(programPath);
+        if (!programFile.isFile()) {
+            showErrorDialogAndQuit(getString(missingMessageRes));
+            return null;
         }
 
         // Do this for the user if necessary:
         //noinspection ResultOfMethodCallIgnored
-        urlOpenerProgramFile.setExecutable(true);
+        programFile.setExecutable(true);
 
-        final Uri urlOpenerProgramUri = UriUtils.getFileUri(URL_OPENER_PROGRAM);
-
-        startTermuxService(urlOpenerProgramUri, new String[]{url}, null);
-        finish();
+        return UriUtils.getFileUri(programPath);
     }
 
     /** Build and start the {@link TermuxService} execute intent (optionally with a script uri, args or workdir). */

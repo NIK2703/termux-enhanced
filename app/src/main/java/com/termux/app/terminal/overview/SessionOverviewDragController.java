@@ -88,8 +88,7 @@ public final class SessionOverviewDragController {
     /** Drop flight: children stay in their old order until the model reorder is committed. */
     @Nullable
     private ValueAnimator mDropAnimator;
-    private boolean mAutoScrollPosted;
-    private long mAutoScrollLastTimeMs;
+    private final EdgeAutoScrollState mAutoScroll = new EdgeAutoScrollState();
 
     /**
      * A drop has reordered the children but the grid has not laid them out yet. Non-null only
@@ -453,24 +452,15 @@ public final class SessionOverviewDragController {
         }
         // Idempotent: the running loop re-evaluates the finger position on every frame, exactly
         // like the post-opening hover auto-scroll.
-        if (mAutoScrollPosted) {
-            return;
-        }
-        mAutoScrollPosted = true;
-        mAutoScrollLastTimeMs = SystemClock.uptimeMillis();
-        mScroll.postOnAnimation(mAutoScrollRunnable);
+        mAutoScroll.request(mScroll, mAutoScrollRunnable);
     }
 
     private void stopAutoScroll() {
-        mAutoScrollPosted = false;
-        mAutoScrollLastTimeMs = 0L;
-        if (mScroll != null) {
-            mScroll.removeCallbacks(mAutoScrollRunnable);
-        }
+        mAutoScroll.stop(mScroll, mAutoScrollRunnable);
     }
 
     private void autoScrollFrame() {
-        mAutoScrollPosted = false;
+        mAutoScroll.onFrameStart();
         if (mState != TermuxAppConstants.Overview.STATE_DRAGGING || mScroll == null) {
             return;
         }
@@ -478,9 +468,7 @@ public final class SessionOverviewDragController {
         mScroll.getLocationOnScreen(mScrollLocation);
         final float pointerY = mLastRawY - mScrollLocation[1];
 
-        final long now = SystemClock.uptimeMillis();
-        final float frameRatio = FrameTiming.ratio(now, mAutoScrollLastTimeMs);
-        mAutoScrollLastTimeMs = now;
+        final float frameRatio = mAutoScroll.beginFrame(SystemClock.uptimeMillis());
 
         final int step = SessionOverviewReorderMath.autoScrollStep(
                 pointerY, mScroll.getHeight(), mAutoScrollBand, mAutoScrollMaxStep, frameRatio);
@@ -501,8 +489,7 @@ public final class SessionOverviewDragController {
         // refreshed even though the finger itself did not move.
         updateCardPosition();
         updatePreviewOrder();
-        mAutoScrollPosted = true;
-        mScroll.postOnAnimation(mAutoScrollRunnable);
+        mAutoScroll.repost(mScroll, mAutoScrollRunnable);
     }
 
     private void cancelChildAnimators() {
@@ -669,9 +656,7 @@ public final class SessionOverviewDragController {
         if (mDropAnimator == null) {
             return;
         }
-        mDropAnimator.removeAllUpdateListeners();
-        mDropAnimator.removeAllListeners();
-        mDropAnimator.cancel();
+        SessionOverviewMotion.cancel(mDropAnimator);
         mDropAnimator = null;
         if (!commit) {
             for (int i = 0; i < mGrid.getChildCount(); i++) {

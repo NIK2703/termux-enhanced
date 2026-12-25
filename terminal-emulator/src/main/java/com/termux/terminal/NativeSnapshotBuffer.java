@@ -1,5 +1,7 @@
 package com.termux.terminal;
 
+import androidx.annotation.NonNull;
+
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 
@@ -14,6 +16,11 @@ abstract class NativeSnapshotBuffer {
 
     protected ByteBuffer mBuffer;
     private ByteBuffer mCachedBuffer;
+
+    int mTopRow;
+    int mRows;
+    int mColumns;
+    int mRequiredBytes;
 
     protected NativeSnapshotBuffer(int capacityBytes) {
         if (capacityBytes <= 0) {
@@ -42,6 +49,69 @@ abstract class NativeSnapshotBuffer {
         int newCapacity = Math.max(minCapacity, mBuffer.capacity() * 2);
         mBuffer = ByteBuffer.allocateDirect(newCapacity).order(ByteOrder.nativeOrder());
         mCachedBuffer = null;
+    }
+
+    final void resetGridState() {
+        mTopRow = 0;
+        mRows = 0;
+        mColumns = 0;
+        mRequiredBytes = 0;
+    }
+
+    final void setGridState(int topRow, int rows, int columns) {
+        mTopRow = topRow;
+        mRows = rows;
+        mColumns = columns;
+        mRequiredBytes = 0;
+    }
+
+    final void setRequiredBytes(int requiredBytes) {
+        mRequiredBytes = requiredBytes;
+    }
+
+    public final int getTopRow() {
+        return mTopRow;
+    }
+
+    public final int getRows() {
+        return mRows;
+    }
+
+    public final int getColumns() {
+        return mColumns;
+    }
+
+    public final int getRequiredBytes() {
+        return mRequiredBytes;
+    }
+
+    void requireGridDimensions(int rows, int columns) {
+        if (rows < 0) {
+            throw new IllegalArgumentException("rows must be >= 0");
+        }
+        if (columns < 0) {
+            throw new IllegalArgumentException("columns must be >= 0");
+        }
+    }
+
+    void requireParsedGridDimensions(int rows, int columns) {
+        if (rows < 0) {
+            throw new IllegalStateException("rows must be >= 0");
+        }
+        if (columns < 0) {
+            throw new IllegalStateException("columns must be >= 0");
+        }
+    }
+
+    void requireNativeSnapshotSize(int requiredBytes, @NonNull String snapshotLabel) {
+        if (requiredBytes < 0) {
+            throw new IllegalArgumentException("requiredBytes must be >= 0");
+        }
+        if (requiredBytes > mBuffer.capacity()) {
+            throw new IllegalStateException(snapshotLabel
+                + " exceeds direct buffer capacity: required=" + requiredBytes
+                + ", capacity=" + mBuffer.capacity());
+        }
     }
 
     ByteBuffer getBuffer() {

@@ -301,13 +301,17 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         this.mClient = client;
     }
 
-    public TerminalSession(Integer transcriptRows, TerminalSessionClient client, TerminalSessionIO ioHandler) {
+    private TerminalSession(Integer transcriptRows, TerminalSessionClient client) {
         this.mShellPath = null;
         this.mCwd = null;
         this.mArgs = null;
         this.mEnv = null;
         this.mTranscriptRows = transcriptRows;
         this.mClient = client;
+    }
+
+    public TerminalSession(Integer transcriptRows, TerminalSessionClient client, TerminalSessionIO ioHandler) {
+        this(transcriptRows, client);
         this.mIoHandler = ioHandler;
         this.mIsCustomIO = true;
         // Until a remote end is recorded, no exit status exists. Reporting the field default 0 would read as success.
@@ -315,12 +319,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     }
 
     TerminalSession(TerminalSessionClient client, BackendResources backendResources) {
-        this.mShellPath = null;
-        this.mCwd = null;
-        this.mArgs = null;
-        this.mEnv = null;
-        this.mTranscriptRows = null;
-        this.mClient = client;
+        this(null, client);
         this.mBackendResources = backendResources;
         this.mShellPid = -1;
     }
@@ -754,54 +753,45 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         }
         final FileDescriptor terminalFileDescriptorWrapped = wrapFileDescriptor(mTerminalFileDescriptor, client);
 
-        new Thread("TermSessionInputReader[pid=" + mShellPid + "]") {
-            @Override
-            public void run() {
-                try (InputStream termIn = new FileInputStream(terminalFileDescriptorWrapped)) {
-                    final byte[] buffer = new byte[4096];
-                    while (true) {
-                        int read = termIn.read(buffer);
-                        if (read == -1) {
-                            return;
-                        }
-                        if (!mProcessToTerminalIOQueue.write(buffer, 0, read)) {
-                            return;
-                        }
-                        if (mGhosttySessionWorker != null) {
-                            mGhosttySessionWorker.onOutputAvailable();
-                        }
-                    }
-                } catch (Exception e) {
-                    // Ignore, just shutting down.
-                }
-            }
-        }.start();
-
-        new Thread("TermSessionOutputWriter[pid=" + mShellPid + "]") {
-            @Override
-            public void run() {
+        new Thread(() -> {
+            try (InputStream termIn = new FileInputStream(terminalFileDescriptorWrapped)) {
                 final byte[] buffer = new byte[4096];
-                try (FileOutputStream termOut = new FileOutputStream(terminalFileDescriptorWrapped)) {
-                    while (true) {
-                        int bytesToWrite = mTerminalToProcessIOQueue.read(buffer, true);
-                        if (bytesToWrite == -1) {
-                            return;
-                        }
-                        termOut.write(buffer, 0, bytesToWrite);
+                while (true) {
+                    int read = termIn.read(buffer);
+                    if (read == -1) {
+                        return;
                     }
-                } catch (IOException e) {
-                    // Ignore.
+                    if (!mProcessToTerminalIOQueue.write(buffer, 0, read)) {
+                        return;
+                    }
+                    if (mGhosttySessionWorker != null) {
+                        mGhosttySessionWorker.onOutputAvailable();
+                    }
                 }
+            } catch (Exception e) {
+                // Ignore, just shutting down.
             }
-        }.start();
+        }, "TermSessionInputReader[pid=" + mShellPid + "]").start();
 
-        new Thread("TermSessionWaiter[pid=" + mShellPid + "]") {
-            @Override
-            public void run() {
-                int processExitCode = JNI.waitFor(mShellPid);
-                mMainThreadHandler.sendMessage(mMainThreadHandler.obtainMessage(MSG_PROCESS_EXITED, processExitCode));
+        new Thread(() -> {
+            final byte[] buffer = new byte[4096];
+            try (FileOutputStream termOut = new FileOutputStream(terminalFileDescriptorWrapped)) {
+                while (true) {
+                    int bytesToWrite = mTerminalToProcessIOQueue.read(buffer, true);
+                    if (bytesToWrite == -1) {
+                        return;
+                    }
+                    termOut.write(buffer, 0, bytesToWrite);
+                }
+            } catch (IOException e) {
+                // Ignore.
             }
-        }.start();
+        }, "TermSessionOutputWriter[pid=" + mShellPid + "]").start();
+
+        new Thread(() -> {
+            int processExitCode = JNI.waitFor(mShellPid);
+            mMainThreadHandler.sendMessage(mMainThreadHandler.obtainMessage(MSG_PROCESS_EXITED, processExitCode));
+        }, "TermSessionWaiter[pid=" + mShellPid + "]").start();
     }
 
     public boolean hasActiveTerminalBackend() {
@@ -1758,16 +1748,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             }
             String line = end.describe();
             if (line != null) {
-                byte[] message = line.getBytes(StandardCharsets.UTF_8);
-                BackendResources backendResources = mBackendResources;
-                if (backendResources != null) {
-                    backendResources.appendDirect(message);
-                } else {
-                    GhosttySessionWorker worker = mGhosttySessionWorker;
-                    if (worker != null) {
-                        worker.appendDirect(message);
-                    }
-                }
+                appendDirectToTerminalLocked(line.getBytes(StandardCharsets.UTF_8));
             }
             if (mClient != null) {
                 mClient.onSessionFinished(this);
@@ -1801,21 +1782,22 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             if (mClosed) {
                 return;
             }
-            if (!mClosed) {
-                byte[] exitMessage = exitDescription.getBytes(StandardCharsets.UTF_8);
-                BackendResources backendResources = mBackendResources;
-                if (backendResources != null) {
-                    backendResources.appendDirect(exitMessage);
-                } else {
-                    GhosttySessionWorker worker = mGhosttySessionWorker;
-                    if (worker != null) {
-                        worker.appendDirect(exitMessage);
-                    }
-                }
-            }
-
+            appendDirectToTerminalLocked(exitDescription.getBytes(StandardCharsets.UTF_8));
             if (mClient != null) {
                 mClient.onSessionFinished(this);
+            }
+        }
+    }
+
+    /** Append raw bytes to the live backend; caller must hold the session lock. */
+    private void appendDirectToTerminalLocked(byte[] data) {
+        BackendResources backendResources = mBackendResources;
+        if (backendResources != null) {
+            backendResources.appendDirect(data);
+        } else {
+            GhosttySessionWorker worker = mGhosttySessionWorker;
+            if (worker != null) {
+                worker.appendDirect(data);
             }
         }
     }

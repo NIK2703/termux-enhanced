@@ -1,7 +1,5 @@
 package com.termux.view;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
@@ -14,6 +12,7 @@ import android.view.View;
 import androidx.annotation.Nullable;
 
 import com.termux.terminal.PromptMarksSnapshot;
+import com.termux.view.support.AnimatorUtils;
 
 /**
  * Non-interactive overlay that paints OSC 133 prompt starts as short ticks on
@@ -123,12 +122,9 @@ public final class ScrollbarMarksView extends View {
             mMarkerColor = markerColorFor(mMarkerBaseColor, Math.round(mMarkerAlpha));
             invalidate();
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mMarkerAlphaAnimator == animation) {
-                    mMarkerAlphaAnimator = null;
-                }
+        AnimatorUtils.onEnd(animator, animation -> {
+            if (mMarkerAlphaAnimator == animation) {
+                mMarkerAlphaAnimator = null;
             }
         });
         mMarkerAlphaAnimator = animator;
@@ -136,12 +132,7 @@ public final class ScrollbarMarksView extends View {
     }
 
     private void cancelMarkerAlphaAnimator() {
-        if (mMarkerAlphaAnimator == null) {
-            return;
-        }
-        mMarkerAlphaAnimator.removeAllUpdateListeners();
-        mMarkerAlphaAnimator.removeAllListeners();
-        mMarkerAlphaAnimator.cancel();
+        AnimatorUtils.cancel(mMarkerAlphaAnimator);
         mMarkerAlphaAnimator = null;
     }
 

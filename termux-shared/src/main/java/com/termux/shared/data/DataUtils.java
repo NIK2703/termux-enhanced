@@ -139,14 +139,7 @@ public class DataUtils {
      * @return the indented string, or {@code string} unchanged when null/empty.
      */
     public static String getSpaceIndentedString(String string, int count) {
-        if (string == null || string.isEmpty())
-        {
-            return string;
-        }
-        else
-        {
-            return getIndentedString(string, "    ", count);
-        }
+        return getIndentedString(string, "    ", count);
     }
 
     /**

@@ -78,6 +78,13 @@ public class ExtraKeysConstants {
      */
 
     public static class EXTRA_KEY_DISPLAY_MAPS {
+        private static void putCommonDisplaySymbols(ExtraKeyDisplayMap map) {
+            map.putAll(CLASSIC_ARROWS_DISPLAY);
+            map.putAll(WELL_KNOWN_CHARACTERS_DISPLAY);
+            map.putAll(LESS_KNOWN_CHARACTERS_DISPLAY);
+            map.putAll(NICER_LOOKING_DISPLAY);
+        }
+
         /**
          * Keys are displayed in a natural looking way, like "→" for "RIGHT"
          */
@@ -161,10 +168,7 @@ public class ExtraKeysConstants {
          * Full Iso
          */
         public static final ExtraKeyDisplayMap FULL_ISO_CHAR_DISPLAY = createMap(() -> new ExtraKeyDisplayMap(), map -> {
-            map.putAll(CLASSIC_ARROWS_DISPLAY);
-            map.putAll(WELL_KNOWN_CHARACTERS_DISPLAY);
-            map.putAll(LESS_KNOWN_CHARACTERS_DISPLAY);
-            map.putAll(NICER_LOOKING_DISPLAY);
+            putCommonDisplaySymbols(map);
             map.putAll(NOT_KNOWN_ISO_CHARACTERS);
         });
 
@@ -180,10 +184,7 @@ public class ExtraKeysConstants {
          * Classic symbols and less known symbols
          */
         public static final ExtraKeyDisplayMap LOTS_OF_ARROWS_CHAR_DISPLAY = createMap(() -> new ExtraKeyDisplayMap(), map -> {
-            map.putAll(CLASSIC_ARROWS_DISPLAY);
-            map.putAll(WELL_KNOWN_CHARACTERS_DISPLAY);
-            map.putAll(LESS_KNOWN_CHARACTERS_DISPLAY);
-            map.putAll(NICER_LOOKING_DISPLAY);
+            putCommonDisplaySymbols(map);
         });
 
         /**

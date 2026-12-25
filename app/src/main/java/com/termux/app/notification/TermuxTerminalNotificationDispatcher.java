@@ -158,7 +158,7 @@ public final class TermuxTerminalNotificationDispatcher {
         if (sChannelCreated) {
             return;
         }
-        NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
+        NotificationManager notificationManager = NotificationUtils.getNotificationManager(context);
         if (notificationManager == null) {
             return;
         }
@@ -587,29 +587,13 @@ public final class TermuxTerminalNotificationDispatcher {
         if (id == null) {
             return;
         }
-        NotificationManager manager = NotificationUtils.getNotificationManager(context);
-        if (manager == null) {
-            return;
-        }
-        try {
-            manager.cancel(id);
-        } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to dismiss notification " + id, e);
-        }
+        cancelNotification(context, id, "Failed to dismiss notification ", null);
     }
 
     /** Cancel one notification by its number, for callers carrying that rather than a protocol id. */
     static synchronized void cancel(@NonNull Context context, int notificationId) {
-        NotificationManager manager = NotificationUtils.getNotificationManager(context);
-        if (manager == null) {
-            return;
-        }
         LIVE_IDS.values().removeIf(id -> id == notificationId);
-        try {
-            manager.cancel(notificationId);
-        } catch (Exception e) {
-            Logger.logStackTraceWithMessage(LOG_TAG, "Failed to cancel notification " + notificationId, e);
-        }
+        cancelNotification(context, notificationId, "Failed to cancel notification ", null);
     }
 
     /** Take down what a finished session left on screen: it cannot notify again. */
@@ -628,17 +612,25 @@ public final class TermuxTerminalNotificationDispatcher {
         if (ids.isEmpty()) {
             return;
         }
+        for (Integer id : ids) {
+            cancelNotification(context, id, "Failed to cancel notification ", sessionHandle);
+        }
+    }
+
+    private static void cancelNotification(@NonNull Context context, int notificationId,
+                                           @NonNull String messagePrefix,
+                                           @Nullable String sessionHandle) {
         NotificationManager manager = NotificationUtils.getNotificationManager(context);
         if (manager == null) {
             return;
         }
-        for (Integer id : ids) {
-            try {
-                manager.cancel(id);
-            } catch (Exception e) {
-                Logger.logStackTraceWithMessage(LOG_TAG,
-                    "Failed to cancel notification " + id + " of finished session " + sessionHandle, e);
-            }
+        try {
+            manager.cancel(notificationId);
+        } catch (Exception e) {
+            final String message = sessionHandle == null
+                ? messagePrefix + notificationId
+                : messagePrefix + notificationId + " of finished session " + sessionHandle;
+            Logger.logStackTraceWithMessage(LOG_TAG, message, e);
         }
     }
 

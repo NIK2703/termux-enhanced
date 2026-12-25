@@ -78,6 +78,10 @@ public class MacroRunner {
             mHandler.removeCallbacks(mPendingStep);
             mPendingStep = null;
         }
+        resetExecutionState();
+    }
+
+    private void resetExecutionState() {
         mRunning = false;
         mTokens = null;
         mIndex = 0;
@@ -119,8 +123,6 @@ public class MacroRunner {
             mDispatcher.dispatchToken(token);
         }
 
-        mRunning = false;
-        mTokens = null;
-        mIndex = 0;
+        resetExecutionState();
     }
 }

@@ -199,8 +199,6 @@ public class TabPanelLayout extends LinearLayout {
                 }
                 resetOverviewGesture();
                 break;
-            default:
-                break;
         }
         return false;
     }

@@ -60,17 +60,17 @@ public final class ToastUtils {
         }
 
         if (Looper.myLooper() == Looper.getMainLooper()) {
-            Toast toast = makeStyledToast(context, text, longDuration);
-            if (toast != null) {
-                toast.show();
-            }
+            showStyledToast(context, text, longDuration);
         } else {
-            MAIN_HANDLER.post(() -> {
-                Toast toast = makeStyledToast(context, text, longDuration);
-                if (toast != null) {
-                    toast.show();
-                }
-            });
+            MAIN_HANDLER.post(() -> showStyledToast(context, text, longDuration));
+        }
+    }
+
+    private static void showStyledToast(@NonNull Context context, @NonNull CharSequence text,
+                                        boolean longDuration) {
+        Toast toast = makeStyledToast(context, text, longDuration);
+        if (toast != null) {
+            toast.show();
         }
     }
 
@@ -115,6 +115,20 @@ public final class ToastUtils {
         styleToastView(view.getContext(), view, findMessageTextView(view));
     }
 
+    /**
+     * Rounded toast background using the active terminal scheme colour. Shared with app-side
+     * notification toasts so both surfaces paint the same card.
+     */
+    @NonNull
+    public static GradientDrawable createToastBackground(@NonNull final Context context,
+                                                         final int backgroundColor,
+                                                         final int cornerRadiusDp) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(backgroundColor);
+        drawable.setCornerRadius(cornerRadiusDp * context.getResources().getDisplayMetrics().density);
+        return drawable;
+    }
+
     private static void styleToastView(@NonNull final Context context, @NonNull final View view,
                                        @Nullable final TextView message) {
         // Force the background opaque: a translucent scheme background over the system toast
@@ -125,10 +139,7 @@ public final class ToastUtils {
         // text can never match the background above.
         final int foreground = ColorSchemeUtils.getSchemeForeground();
 
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(background);
-        drawable.setCornerRadius(CORNER_RADIUS_DP * context.getResources().getDisplayMetrics().density);
-        view.setBackground(drawable);
+        view.setBackground(createToastBackground(context, background, CORNER_RADIUS_DP));
 
         if (message != null) {
             message.setTextColor(foreground);

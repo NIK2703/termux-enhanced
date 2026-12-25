@@ -464,11 +464,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             // A result callback removes the session itself; every other path (and a callback
             // skipped for an already-processed command) must drop it here so the service list
             // keeps no reference to a dead session.
-            if (mShellManager.mTermuxSessions.remove(termuxSession)) {
-                TerminalStateSnapshotStore.shared().removeForSession(terminalSession);
-                TermuxTerminalNotificationDispatcher.forgetSession(this, terminalSession.mHandle);
-            }
-            closeTerminalSession(terminalSession);
+            cleanupRemovedSession(termuxSession, terminalSession);
         }
 
         for (int i = 0; i < termuxTasks.size(); i++) {
@@ -912,13 +908,22 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         for (TermuxSession session : new ArrayList<>(mShellManager.mTermuxSessions)) {
             TerminalSession terminalSession = session.getTerminalSession();
             session.killIfExecuting(this, false);
-            if (mShellManager.mTermuxSessions.remove(session)) {
-                TerminalStateSnapshotStore.shared().removeForSession(terminalSession);
-                TermuxTerminalNotificationDispatcher.forgetSession(this, terminalSession.mHandle);
-            }
-            closeTerminalSession(terminalSession);
+            cleanupRemovedSession(session, terminalSession);
         }
         mNotifications.update();
+    }
+
+    /**
+     * Drop a session from the service list and release the resources owned by its terminal: the
+     * in-memory VT snapshot, notification cards and the terminal session itself.
+     */
+    private void cleanupRemovedSession(@NonNull TermuxSession session,
+                                       @NonNull TerminalSession terminalSession) {
+        if (mShellManager.mTermuxSessions.remove(session)) {
+            TerminalStateSnapshotStore.shared().removeForSession(terminalSession);
+            TermuxTerminalNotificationDispatcher.forgetSession(this, terminalSession.mHandle);
+        }
+        closeTerminalSession(terminalSession);
     }
 
     /** Callback received when a {@link TermuxSession} finishes. */
@@ -1138,20 +1143,15 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             // using power, otherwise use a low priority
             int priority = priority(wakeLockHeld);
 
-            Notification.Builder builder = NotificationUtils.geNotificationBuilder(
-                TermuxService.this, TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID, priority,
-                TermuxConstants.TERMUX_APP_NAME, notificationText, null,
-                contentIntent, null, NotificationUtils.NOTIFICATION_MODE_SILENT);
+            Notification.Builder builder = NotificationUtils.configureServiceNotification(
+                NotificationUtils.geNotificationBuilder(
+                    TermuxService.this, TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID, priority,
+                    TermuxConstants.TERMUX_APP_NAME, notificationText, null,
+                    contentIntent, null, NotificationUtils.NOTIFICATION_MODE_SILENT),
+                R.drawable.ic_service_notification, 0xFF607D8B);
             if (builder == null) {
                 return null;
             }
-
-            // No need to show a timestamp:
-            builder.setShowWhen(false);
-
-            builder.setSmallIcon(R.drawable.ic_service_notification);
-
-            builder.setColor(0xFF607D8B);
 
             // TermuxSessions are always ongoing
             builder.setOngoing(true);
@@ -1303,6 +1303,18 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         return indexOfTerminalSession(mShellManager.mTermuxSessions, terminalSession);
     }
 
+    /**
+     * Null-safe lookup of a session in a possibly unbound service.
+     *
+     * @return the session's index, or -1 when either argument is {@code null} or the session is
+     *         not in the live list.
+     */
+    public static int indexOfSession(@Nullable TermuxService service,
+                                     @Nullable TerminalSession terminalSession) {
+        return service != null && terminalSession != null
+            ? service.getIndexOfSession(terminalSession) : -1;
+    }
+
     public synchronized TerminalSession getTerminalSessionForHandle(String sessionHandle) {
         TerminalSession terminalSession;
         for (int i = 0, len = mShellManager.mTermuxSessions.size(); i < len; i++) {
@@ -1379,10 +1391,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         /** Run a callback on the primary delegate and every registered secondary surface. */
         private void fanOut(@NonNull String callback, @NonNull ClientAction action) {
-            TermuxTerminalSessionClientBase primary = mPrimary;
-            if (primary != null) {
-                guard(() -> action.run(primary), callback);
-            }
+            guardPrimary(callback, action);
             for (TerminalSessionClient client : mSecondaries) {
                 guard(() -> action.run(client), callback);
             }
@@ -1390,6 +1399,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         /** Run a callback only on the primary delegate. */
         private void primaryOnly(@NonNull String callback, @NonNull ClientAction action) {
+            guardPrimary(callback, action);
+        }
+
+        private void guardPrimary(@NonNull String callback, @NonNull ClientAction action) {
             TermuxTerminalSessionClientBase primary = mPrimary;
             if (primary != null) {
                 guard(() -> action.run(primary), callback);

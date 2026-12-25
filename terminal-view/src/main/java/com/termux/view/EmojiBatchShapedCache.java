@@ -63,29 +63,35 @@ abstract class EmojiBatchShapedCache {
     static final int FRAGMENT_TEXT_COLUMNS = 4;
 
     /**
-     * Reusable request passed to {@link #drawOrShape}. The renderer owns one instance and
-     * overwrites its fields per batch, so a hit allocates nothing.
+     * Reusable paint-shaping state shared by both emoji batch request types.
      */
-    static final class Batch {
+    static class BatchState {
         char[] text;
         int textStart;
         int textCount;
-        final int[] fragmentStarts = new int[MAX_FRAGMENTS];
-        final int[] fragmentCharCounts = new int[MAX_FRAGMENTS];
-        final int[] fragmentColumns = new int[MAX_FRAGMENTS];
-        final int[] fragmentSpanColumns = new int[MAX_FRAGMENTS];
-        final int[] fragmentTextColumns = new int[MAX_FRAGMENTS];
         int fragmentCount;
         float batchOriginX;
         float cellWidth;
         float baselineY;
         Paint paint;
-        int mode;
         boolean cellFitted;
         int skewBits;
         int scaleXBits;
         int textSizeBits;
         boolean fakeBold;
+    }
+
+    /**
+     * Reusable request passed to {@link #drawOrShape}. The renderer owns one instance and
+     * overwrites its fields per batch, so a hit allocates nothing.
+     */
+    static final class Batch extends BatchState {
+        final int[] fragmentStarts = new int[MAX_FRAGMENTS];
+        final int[] fragmentCharCounts = new int[MAX_FRAGMENTS];
+        final int[] fragmentColumns = new int[MAX_FRAGMENTS];
+        final int[] fragmentSpanColumns = new int[MAX_FRAGMENTS];
+        final int[] fragmentTextColumns = new int[MAX_FRAGMENTS];
+        int mode;
     }
 
 
@@ -94,11 +100,7 @@ abstract class EmojiBatchShapedCache {
      * were computed once when the row's visual plan was built. A frame hit only fills the scalar
      * draw state, never copies the fragment arrays or hashes the text again.
      */
-    static final class PreparedBatch {
-        char[] text;
-        int textStart;
-        int textCount;
-        int fragmentCount;
+    static final class PreparedBatch extends BatchState {
         int[] fragments;
         /** Hash per fragment, indexed by {@code fragmentOffset / FRAGMENT_STRIDE} plus fragment. */
         long[] fragmentHashes;
@@ -119,15 +121,6 @@ abstract class EmojiBatchShapedCache {
         int resolvedGlyphTotal = PREPARED_UNKNOWN;
         int resolvedSegmentTotal;
         int fragmentOffset;
-        float batchOriginX;
-        float cellWidth;
-        float baselineY;
-        Paint paint;
-        boolean cellFitted;
-        int skewBits;
-        int scaleXBits;
-        int textSizeBits;
-        boolean fakeBold;
     }
 
     /** Immutable shaping configuration shared by every draw of this renderer. */
@@ -200,13 +193,6 @@ abstract class EmojiBatchShapedCache {
         return batchOriginX + relativeColumn * cellWidth;
     }
 
-    private static final long FNV_OFFSET = 0xcbf29ce484222325L;
-    private static final long FNV_PRIME = 0x100000001b3L;
-
-    static long mix(long hash, long value) {
-        return (hash ^ value) * FNV_PRIME;
-    }
-
     /**
      * Position-independent hash of one shaped fragment: shaping configuration, mode, paint shape
      * and the fragment characters. Row, column, colour and batch grouping are excluded so
@@ -226,22 +212,12 @@ abstract class EmojiBatchShapedCache {
      */
     static long hashFragmentBase(long configHash, int mode, int skewBits, int scaleXBits,
                                  int textSizeBits, boolean fakeBold) {
-        long hash = FNV_OFFSET;
-        hash = mix(hash, configHash);
-        hash = mix(hash, mode);
-        hash = mix(hash, skewBits);
-        hash = mix(hash, scaleXBits);
-        hash = mix(hash, textSizeBits);
-        hash = mix(hash, fakeBold ? 1 : 0);
-        return hash;
+        return VisualShapedGlyphCache.startFragmentHash(configHash, mode, skewBits,
+            scaleXBits, textSizeBits, fakeBold);
     }
 
     /** Complete a fragment hash started by {@link #hashFragmentBase}. */
     static long hashFragmentFromBase(long baseHash, char[] text, int start, int count) {
-        long hash = mix(baseHash, count);
-        for (int i = start, end = start + count; i < end; i++) {
-            hash = mix(hash, text[i]);
-        }
-        return hash == 0 ? 1 : hash;
+        return VisualShapedGlyphCache.finishFragmentHash(baseHash, text, start, count);
     }
 }

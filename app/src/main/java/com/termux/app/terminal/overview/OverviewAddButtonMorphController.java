@@ -82,11 +82,7 @@ public final class OverviewAddButtonMorphController {
             return;
         }
 
-        final int[] location = new int[2];
-        toggle.getLocationInWindow(location);
-        mStartX = location[0];
-        mStartY = location[1];
-        mIcon = toggle.getDrawable();
+        captureToggleSource(toggle);
         mPending = true;
 
         // The morph, not the normal 50 ms fade, owns the pencil from here. Keep it at full
@@ -399,11 +395,7 @@ public final class OverviewAddButtonMorphController {
         // position and glyph rather than the pre-delay snapshot.
         final ImageButton toggle = mHost.getFloatingButton();
         if (toggle != null && toggle.getVisibility() == View.VISIBLE && toggle.isShown()) {
-            final int[] location = new int[2];
-            toggle.getLocationInWindow(location);
-            mStartX = location[0];
-            mStartY = location[1];
-            mIcon = toggle.getDrawable();
+            captureToggleSource(toggle);
         }
         final ViewParent rawParent = addButton.getParent();
         if (!(rawParent instanceof ViewGroup) || mIcon == null) {
@@ -424,6 +416,14 @@ public final class OverviewAddButtonMorphController {
         final float endTranslationY = addButton.getTranslationY();
         startFlight(addButton, toggle, false, null,
                 startTranslationX, startTranslationY, endTranslationX, endTranslationY);
+    }
+
+    private void captureToggleSource(@NonNull ImageButton toggle) {
+        final int[] location = new int[2];
+        toggle.getLocationInWindow(location);
+        mStartX = location[0];
+        mStartY = location[1];
+        mIcon = toggle.getDrawable();
     }
 
     /**
@@ -457,9 +457,7 @@ public final class OverviewAddButtonMorphController {
         final ImageView ghost = new ImageView(mHost.getContext());
         ghost.setImageDrawable(icon);
         ghost.setBackground(null);
-        ghost.setClickable(false);
-        ghost.setFocusable(false);
-        ghost.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        OverviewGhostStyle.configureNonInteractive(ghost);
         configureGhost(ghost, toggle);
         ghost.setAlpha(returning ? 0f : 1f);
         // The add button carries the floating-control elevation and would otherwise be drawn
@@ -491,16 +489,14 @@ public final class OverviewAddButtonMorphController {
             mHost.releaseOverviewOpeningLift();
         }
 
-        final ValueAnimator animator = SessionOverviewMotion.newProgressAnimator(
-                SessionOverviewTransitionMath.DURATION_MS);
-        mAnimator = animator;
-        SessionOverviewMotion.bindProgressAnimator(animator,
+        final ValueAnimator animator = SessionOverviewMotion.newBoundProgressAnimator(
+                SessionOverviewTransitionMath.DURATION_MS,
                 animation -> applyFlightProgress(addButton, ghost, returning,
                     toggle, returnTargetSession, startTranslationX, startTranslationY,
                     endTranslationX, endTranslationY, plusStartAlpha,
                     (float) animation.getAnimatedValue()),
-                () -> {
-                    if (mAnimator != animator) {
+                finishedAnimator -> {
+                    if (mAnimator != finishedAnimator) {
                         return;
                     }
                     final float finalEndTranslationX = resolveTargetTranslationX(addButton,
@@ -511,6 +507,7 @@ public final class OverviewAddButtonMorphController {
                             finalEndTranslationX, finalEndTranslationY, returning,
                             returnTargetSession);
                 });
+        mAnimator = animator;
         animator.start();
     }
 
@@ -598,16 +595,12 @@ public final class OverviewAddButtonMorphController {
                         boolean returning,
                         @Nullable TerminalSession returnTargetSession) {
         mAnimator = null;
-        mPending = false;
-        mReturning = false;
-        mIcon = null;
+        clearFlightState();
         addButton.setTranslationX(endTranslationX);
         addButton.setTranslationY(endTranslationY);
         addButton.setImageAlpha(255);
         addButton.setAlpha(1f);
-        addButton.setEnabled(true);
-        addButton.setPressed(false);
-        addButton.setSelected(false);
+        restoreAddButtonInteraction(addButton);
         if (ghost.getParent() instanceof ViewGroup) {
             ((ViewGroup) ghost.getParent()).removeView(ghost);
         }
@@ -643,9 +636,7 @@ public final class OverviewAddButtonMorphController {
     public void cancel() {
         final boolean wasMorph = mPending || mAnimator != null;
         final boolean wasReturning = mReturning && (mPending || mAnimator != null);
-        mPending = false;
-        mReturning = false;
-        mIcon = null;
+        clearFlightState();
 
         releaseAnimator();
         releaseGhost();
@@ -663,6 +654,12 @@ public final class OverviewAddButtonMorphController {
         if (wasMorph && mHost.isSessionOverviewShowing()) {
             mHost.updateToggleTextInputButtonIcon();
         }
+    }
+
+    private void clearFlightState() {
+        mPending = false;
+        mReturning = false;
+        mIcon = null;
     }
 
     private void releaseAnimator() {
@@ -686,9 +683,17 @@ public final class OverviewAddButtonMorphController {
         addButton.animate().cancel();
         OverviewAppearanceAnimation.reset(addButton);
         addButton.setImageAlpha(255);
+        restoreAddButtonInteraction(addButton);
+        resetAddButtonPosition(addButton);
+    }
+
+    private static void restoreAddButtonInteraction(@NonNull ImageButton addButton) {
         addButton.setEnabled(true);
         addButton.setPressed(false);
         addButton.setSelected(false);
+    }
+
+    private void resetAddButtonPosition(@NonNull ImageButton addButton) {
         addButton.setTranslationX(getAddButtonRestTranslationX());
         addButton.setTranslationY(0f);
         syncIconFromToggle();
@@ -717,9 +722,7 @@ public final class OverviewAddButtonMorphController {
         if (addButton == null) {
             return;
         }
-        addButton.setTranslationX(getAddButtonRestTranslationX());
-        addButton.setTranslationY(0f);
-        syncIconFromToggle();
+        resetAddButtonPosition(addButton);
     }
 
     /**

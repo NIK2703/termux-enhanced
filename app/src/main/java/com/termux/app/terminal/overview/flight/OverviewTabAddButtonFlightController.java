@@ -179,10 +179,7 @@ public final class OverviewTabAddButtonFlightController {
         // That includes the elevation shadow, which some platforms do not multiply by alpha.
         addButton.setVisibility(View.INVISIBLE);
         addButton.setEnabled(false);
-        addButton.setSelected(false);
-        addButton.setPressed(false);
-        OverviewAppearanceAnimation.reset(addButton);
-        mHost.resetAddButtonHover();
+        resetButtonInteraction(addButton);
         addButton.setAlpha(0f);
         addButton.setImageAlpha(0);
     }
@@ -530,24 +527,17 @@ public final class OverviewTabAddButtonFlightController {
                 || opening == mReturning) {
             return;
         }
-        final ImageButton addButton = mHost.addButton();
-        if (addButton == null) {
-            cancel();
-            return;
-        }
-
         final int generation = mGeneration;
-        mStartPosted = true;
         final Runnable attempt = () -> attemptStart(
                 opening, attemptsLeft, generation);
-        if (opening && waitForPanelFade) {
-            // The opening tab ghost waits for the pencil morph's fade plus one frame so both
-            // leave together.
-            addButton.postDelayed(attempt,
-                    TermuxAppConstants.Overview.FLOATING_CONTROLS_FADE_MS + 16L);
-        } else {
-            addButton.postOnAnimation(attempt);
+        // The opening tab ghost waits for the pencil morph's fade plus one frame so both
+        // leave together.
+        final long delayMs = opening && waitForPanelFade
+                ? TermuxAppConstants.Overview.FLOATING_CONTROLS_FADE_MS + 16L : 0L;
+        if (!postToAddButton(attempt, delayMs)) {
+            return;
         }
+        mStartPosted = true;
     }
 
     private void attemptStart(boolean opening, int attemptsLeft,
@@ -603,14 +593,34 @@ public final class OverviewTabAddButtonFlightController {
             cancel();
             return;
         }
-        final ImageButton addButton = mHost.addButton();
-        if (addButton == null) {
-            cancel();
+        if (!postToAddButton(() -> attemptStart(
+                opening, attemptsLeft - 1, generation), 0L)) {
             return;
         }
         mStartPosted = true;
-        addButton.postOnAnimation(() -> attemptStart(
-                opening, attemptsLeft - 1, generation));
+    }
+
+    /** Post {@code action} on the add button, cancelling the flight when the button is gone. */
+    private boolean postToAddButton(@NonNull Runnable action, long delayMs) {
+        final ImageButton addButton = addButtonOrCancel();
+        if (addButton == null) {
+            return false;
+        }
+        if (delayMs > 0L) {
+            addButton.postDelayed(action, delayMs);
+        } else {
+            addButton.postOnAnimation(action);
+        }
+        return true;
+    }
+
+    @Nullable
+    private ImageButton addButtonOrCancel() {
+        final ImageButton addButton = mHost.addButton();
+        if (addButton == null) {
+            cancel();
+        }
+        return addButton;
     }
 
     private void startNow() {
@@ -623,13 +633,11 @@ public final class OverviewTabAddButtonFlightController {
         if (mMorphsIntoAddButton) {
             armAddButton();
         }
-        final ValueAnimator animator = SessionOverviewMotion.newProgressAnimator(
-                SessionOverviewTransitionMath.DURATION_MS);
-        mAnimator = animator;
-        SessionOverviewMotion.bindProgressAnimator(animator,
+        final ValueAnimator animator = SessionOverviewMotion.newBoundProgressAnimator(
+                SessionOverviewTransitionMath.DURATION_MS,
                 animation -> applyProgress((float) animation.getAnimatedValue()),
-                () -> {
-                    if (mAnimator != animator) {
+                finishedAnimator -> {
+                    if (mAnimator != finishedAnimator) {
                         return;
                     }
                     // Land on the exact final paint before the real add button takes over. This
@@ -637,6 +645,7 @@ public final class OverviewTabAddButtonFlightController {
                     applyProgress(1f);
                     finish();
                 });
+        mAnimator = animator;
         applyProgress(0f);
         animator.start();
     }
@@ -853,11 +862,16 @@ public final class OverviewTabAddButtonFlightController {
     private void restoreAddButton(@NonNull ImageButton addButton) {
         addButton.setVisibility(View.VISIBLE);
         addButton.setEnabled(true);
+        resetButtonInteraction(addButton);
+        addButton.setImageAlpha(255);
+    }
+
+    /** Clear press, selection, appearance and hover transforms from the real button. */
+    private void resetButtonInteraction(@NonNull ImageButton addButton) {
         addButton.setSelected(false);
         addButton.setPressed(false);
         OverviewAppearanceAnimation.reset(addButton);
         mHost.resetAddButtonHover();
-        addButton.setImageAlpha(255);
     }
 
     /** Drop the flight and put the real tab button back at its normal visibility. */

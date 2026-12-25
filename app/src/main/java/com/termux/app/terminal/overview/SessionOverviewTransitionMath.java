@@ -1,6 +1,7 @@
 package com.termux.app.terminal.overview;
 
 import com.termux.app.terminal.ui.TermuxColorSchemeManager;
+import com.termux.view.FiniteMath;
 
 /**
  * Pure timing and interpolation math for the overview opening and closing transitions.
@@ -101,16 +102,7 @@ public final class SessionOverviewTransitionMath {
      * matching the behaviour the structural-transition code relied on.
      */
     public static int clamp(int value, int min, int max) {
-        if (max < min) {
-            return min;
-        }
-        if (value < min) {
-            return min;
-        }
-        if (value > max) {
-            return max;
-        }
-        return value;
+        return FiniteMath.clamp(value, min, max);
     }
 
     /**

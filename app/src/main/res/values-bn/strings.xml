@@ -604,19 +604,6 @@
     <string name="termux_osc133_filter_add">যোগ করুন</string>
     <string name="termux_osc133_filter_save">সংরক্ষণ করুন</string>
 
-    <!-- Scroll caching and prefixes that exclude it. -->
-    <string name="termux_scroll_cache_enabled_title">আউটপুট স্ক্রল ক্যাশিং</string>
-    <string name="termux_scroll_cache_prefix_filters_title">প্রিফিক্সযুক্ত ট্যাবের জন্য স্ক্রল ক্যাশিং বাদ দিন</string>
-    <string name="termux_scroll_cache_summary">উল্লম্ব জেসচারে টার্মিনাল স্ক্রল করার সময় স্ক্রল ক্যাশিং পারফরম্যান্স উন্নত করে, কিন্তু টার্মিনালের আপডেটগুলো সারিগুলোর উল্লম্ব স্থানান্তরের সাথে সম্পর্কিত না হলে এটি অপ্রয়োজনীয় লোড যোগ করে।</string>
-    <string name="termux_scroll_cache_filters_dialog_title">স্ক্রল ক্যাশিং থেকে বাদ দেওয়া ট্যাবের প্রিফিক্স</string>
-    <string name="termux_scroll_cache_filters_close">বন্ধ করুন</string>
-    <string name="termux_scroll_cache_filters_empty">কোনো ফিল্টার নেই</string>
-    <string name="termux_scroll_cache_filter_dialog_title">ফিল্টার</string>
-    <string name="termux_scroll_cache_filter_prefix">প্রিফিক্স</string>
-    <string name="termux_scroll_cache_filter_prefix_required">একটি প্রিফিক্স লিখুন</string>
-    <string name="termux_scroll_cache_filter_duplicate">এই ফিল্টার ইতিমধ্যে বিদ্যমান</string>
-    <string name="termux_scroll_cache_filter_add">যোগ করুন</string>
-    <string name="termux_scroll_cache_filter_save">সংরক্ষণ করুন</string>
     <string name="command_notification_success">সফল</string>
     <string name="command_notification_error">ত্রুটি</string>
 

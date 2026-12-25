@@ -385,18 +385,13 @@ final class KittyImageLayer {
         if (width <= 0f || height <= 0f) {
             return false;
         }
-        final float left = geometry.gridLeft + placement.viewportCol * cellWidth
-            + placement.offsetX * geometry.pixelScaleX;
-        final int screenRow = snapshotTopRow + placement.viewportRow - renderTopRow;
-        final float top = geometry.gridTop + screenRow * cellHeight
-            + placement.offsetY * geometry.pixelScaleY;
+        final float left = placementLeft(geometry, placement, cellWidth);
+        final float top = placementTop(geometry, placement, snapshotTopRow, renderTopRow, cellHeight);
         final int dstLeft = Math.round(left);
         final int dstTop = Math.round(top);
         final int dstRight = Math.round(left + width);
         final int dstBottom = Math.round(top + height);
-        if (dstRight <= dstLeft || dstBottom <= dstTop
-                || dstRight <= geometry.gridLeft || dstLeft >= geometry.gridRight
-                || dstBottom <= geometry.gridTop || dstTop >= geometry.gridBottom) {
+        if (isOutsideGrid(dstLeft, dstTop, dstRight, dstBottom, geometry)) {
             return false;
         }
         mPreparedLeft = dstLeft;
@@ -405,6 +400,27 @@ final class KittyImageLayer {
         mPreparedBottom = dstBottom;
         mDestinationPrepared = true;
         return true;
+    }
+
+    private static boolean isOutsideGrid(int dstLeft, int dstTop, int dstRight, int dstBottom,
+                                         KittyImageGeometry geometry) {
+        return dstRight <= dstLeft || dstBottom <= dstTop
+            || dstRight <= geometry.gridLeft || dstLeft >= geometry.gridRight
+            || dstBottom <= geometry.gridTop || dstTop >= geometry.gridBottom;
+    }
+
+    private static float placementLeft(KittyImageGeometry geometry,
+                                       ScreenSnapshot.ImagePlacement placement, float cellWidth) {
+        return geometry.gridLeft + placement.viewportCol * cellWidth
+            + placement.offsetX * geometry.pixelScaleX;
+    }
+
+    private static float placementTop(KittyImageGeometry geometry,
+                                      ScreenSnapshot.ImagePlacement placement,
+                                      int snapshotTopRow, int renderTopRow, float cellHeight) {
+        final int screenRow = snapshotTopRow + placement.viewportRow - renderTopRow;
+        return geometry.gridTop + screenRow * cellHeight
+            + placement.offsetY * geometry.pixelScaleY;
     }
 
     private void drawPlacement(Canvas canvas, KittyImageGeometry geometry, int snapshotTopRow,
@@ -456,11 +472,8 @@ final class KittyImageLayer {
                 return;
             }
 
-            final float left = geometry.gridLeft + placement.viewportCol * cellWidth
-                + placement.offsetX * geometry.pixelScaleX;
-            final int screenRow = snapshotTopRow + placement.viewportRow - renderTopRow;
-            final float top = geometry.gridTop + screenRow * cellHeight
-                + placement.offsetY * geometry.pixelScaleY;
+            final float left = placementLeft(geometry, placement, cellWidth);
+            final float top = placementTop(geometry, placement, snapshotTopRow, renderTopRow, cellHeight);
 
             dstLeft = Math.round(left);
             dstTop = Math.round(top);
@@ -468,9 +481,7 @@ final class KittyImageLayer {
             dstBottom = Math.round(top + height);
             // Skip placements entirely outside the cell grid instead of recording a clipped
             // drawBitmap command for every image in the published history range.
-            if (dstRight <= dstLeft || dstBottom <= dstTop
-                    || dstRight <= geometry.gridLeft || dstLeft >= geometry.gridRight
-                    || dstBottom <= geometry.gridTop || dstTop >= geometry.gridBottom) {
+            if (isOutsideGrid(dstLeft, dstTop, dstRight, dstBottom, geometry)) {
                 return;
             }
         }

@@ -292,6 +292,12 @@ public class BootstrapDownloadService extends Service {
         stopSelf();
     }
 
+    private void setInstallingState(String progressMessage, int percent) {
+        setState(Status.INSTALLING,
+            getString(com.termux.R.string.bootstrap_download_status_installing),
+            progressMessage, percent, false, false, false);
+    }
+
     private void startDownloadTask(BootstrapSource source) {
         clearSavedState();
         acquireWakeLock();
@@ -301,33 +307,22 @@ public class BootstrapDownloadService extends Service {
             getString(com.termux.R.string.bootstrap_download_progress_preparing),
             0, true, false, false);
 
-        mExecutor.execute(() -> {
-            try {
-                BootstrapDownloader downloader = new BootstrapDownloader(this);
-                downloader.checkStorageSpace(getFilesDir());
+        runInstallTask(() -> {
+            BootstrapDownloader downloader = createDownloader();
 
-                File downloaded = downloader.downloadAndVerify(source);
-                Logger.i(LOG_TAG, "downloadAndVerify returned: " + downloaded.getAbsolutePath() + " size=" + downloaded.length());
+            File downloaded = downloader.downloadAndVerify(source);
+            Logger.i(LOG_TAG, "downloadAndVerify returned: " + downloaded.getAbsolutePath() + " size=" + downloaded.length());
 
-                setState(Status.INSTALLING,
-                    getString(com.termux.R.string.bootstrap_download_status_installing),
-                    getString(com.termux.R.string.bootstrap_download_progress_extracting),
-                    0, false, false, false);
+            setInstallingState(
+                getString(com.termux.R.string.bootstrap_download_progress_extracting), 0);
 
-                TermuxInstaller.installBootstrapFromZipFile(BootstrapDownloadService.this, downloaded,
-                    (stage, percent) -> mMainHandler.post(() ->
-                        setState(Status.INSTALLING,
-                            getString(com.termux.R.string.bootstrap_download_status_installing),
-                            stage, percent, false, false, false))
-                );
+            TermuxInstaller.installBootstrapFromZipFile(BootstrapDownloadService.this, downloaded,
+                (stage, percent) -> mMainHandler.post(() ->
+                    setInstallingState(stage, percent))
+            );
 
-                downloaded.delete();
-                finishSuccess();
-            } catch (Exception e) {
-                finishFailed(e);
-            } finally {
-                releaseWakeLock();
-            }
+            downloaded.delete();
+            finishSuccess();
         });
     }
 
@@ -335,40 +330,41 @@ public class BootstrapDownloadService extends Service {
         clearSavedState();
         acquireWakeLock();
         Logger.i(LOG_TAG, "startLocalInstallTask: uri=" + uri);
-        setState(Status.INSTALLING,
-            getString(com.termux.R.string.bootstrap_download_status_installing),
-            getString(com.termux.R.string.bootstrap_download_progress_copying_local),
-            5, false, false, false);
+        setInstallingState(
+            getString(com.termux.R.string.bootstrap_download_progress_copying_local), 5);
 
+        runInstallTask(() -> {
+            BootstrapDownloader downloader = createDownloader();
+
+            File tempFile = downloader.newLocalCacheFile();
+
+            setInstallingState(
+                getString(com.termux.R.string.bootstrap_download_progress_copying_internal), 10);
+
+            downloader.copyUriToFile(uri, tempFile);
+
+            setInstallingState(
+                getString(com.termux.R.string.bootstrap_download_progress_extracting), 20);
+
+            TermuxInstaller.installBootstrapFromZipFile(BootstrapDownloadService.this, tempFile,
+                (stage, percent) -> mMainHandler.post(() ->
+                    setInstallingState(stage, 20 + (int)(percent * 0.8)))
+            );
+
+            tempFile.delete();
+            finishSuccess();
+        });
+    }
+
+    @FunctionalInterface
+    private interface InstallTask {
+        void run() throws Exception;
+    }
+
+    private void runInstallTask(@NonNull InstallTask task) {
         mExecutor.execute(() -> {
             try {
-                BootstrapDownloader downloader = new BootstrapDownloader(this);
-                downloader.checkStorageSpace(getFilesDir());
-
-                File tempFile = downloader.newLocalCacheFile();
-
-                setState(Status.INSTALLING,
-                    getString(com.termux.R.string.bootstrap_download_status_installing),
-                    getString(com.termux.R.string.bootstrap_download_progress_copying_internal),
-                    10, false, false, false);
-
-                downloader.copyUriToFile(uri, tempFile);
-
-                setState(Status.INSTALLING,
-                    getString(com.termux.R.string.bootstrap_download_status_installing),
-                    getString(com.termux.R.string.bootstrap_download_progress_extracting),
-                    20, false, false, false);
-
-                TermuxInstaller.installBootstrapFromZipFile(BootstrapDownloadService.this, tempFile,
-                    (stage, percent) -> mMainHandler.post(() ->
-                        setState(Status.INSTALLING,
-                            getString(com.termux.R.string.bootstrap_download_status_installing),
-                            stage, 20 + (int)(percent * 0.8),
-                            false, false, false))
-                );
-
-                tempFile.delete();
-                finishSuccess();
+                task.run();
             } catch (Exception e) {
                 finishFailed(e);
             } finally {
@@ -391,9 +387,7 @@ public class BootstrapDownloadService extends Service {
             return;
         }
         Intent intent = new Intent(this, com.termux.installer.BootstrapSelectorActivity.class);
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        PendingIntent pi = PendingIntent.getActivity(this, 0, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent pi = createActivityPendingIntent(intent);
         Notification n = new Notification.Builder(this, CHANNEL_ID)
             .setContentTitle(getString(com.termux.R.string.bootstrap_download_notification_title_failed))
             .setContentText(msg)
@@ -464,14 +458,24 @@ public class BootstrapDownloadService extends Service {
         }
 
         Intent intent = new Intent(this, com.termux.app.TermuxActivity.class);
-        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-        PendingIntent pi = PendingIntent.getActivity(this, 0, intent,
-            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        PendingIntent pi = createActivityPendingIntent(intent);
 
         return b.setContentTitle(title).setContentText(text)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true).setProgress(100, percent, indeterminate)
             .setContentIntent(pi).build();
+    }
+
+    private BootstrapDownloader createDownloader() throws java.io.IOException {
+        BootstrapDownloader downloader = new BootstrapDownloader(this);
+        downloader.checkStorageSpace(getFilesDir());
+        return downloader;
+    }
+
+    private PendingIntent createActivityPendingIntent(Intent intent) {
+        intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        return PendingIntent.getActivity(this, 0, intent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
     private void acquireWakeLock() {

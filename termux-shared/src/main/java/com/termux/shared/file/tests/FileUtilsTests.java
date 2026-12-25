@@ -116,19 +116,13 @@ public class FileUtilsTests {
         assertTrue(FileUtils.directoryFileExists(testRootDirectoryPath, false), "The " + label + " directory file does not exist as expected after creation");
 
         // Create dir1 directory file
-        error = FileUtils.createDirectoryFile(dir1Label, dir1Path);
-        assertEqual("Failed to create " + dir1Label + " directory file", null, error);
+        createDirectoryFile(dir1Label, dir1Path);
 
         // Create dir2 directory file
-        error = FileUtils.createDirectoryFile(dir2Label, dir2Path);
-        assertEqual("Failed to create " + dir2Label + " directory file", null, error);
+        createDirectoryFile(dir2Label, dir2Path);
 
         // Create dir1/sub_dir1 directory file
-        label = dir1SubDir1Label;
-        path = dir1SubDir1Path;
-        error = FileUtils.createDirectoryFile(label, path);
-        assertEqual("Failed to create " + label + " directory file", null, error);
-        assertTrue(FileUtils.directoryFileExists(path, false), "The " + label + " directory file does not exist as expected after creation");
+        createDirectoryFile(dir1SubDir1Label, dir1SubDir1Path);
 
         // Create dir1/sub_reg1 regular file
         label = dir1SubReg1Label;
@@ -227,11 +221,8 @@ public class FileUtilsTests {
         assertTrue(FileUtils.directoryFileExists(path, false), "The " + label + " directory file has unexpectedly been deleted after deletion of " + dir1SubSym2Label);
 
         // Delete dir1 directory file
-        label = dir1Label;
-        path = dir1Path;
-        error = FileUtils.deleteDirectoryFile(label, path, false);
-        assertEqual("Failed to delete " + label + " directory file", null, error);
-        assertTrue(!FileUtils.fileExists(path, false), "The " + label + " directory file still exist after deletion");
+        deleteDirectoryFile(dir1Label, dir1Path);
+        assertTrue(!FileUtils.fileExists(dir1Path, false), "The " + dir1Label + " directory file still exist after deletion");
 
         // Check if dir2 directory file and dir2/sub_reg1 regular file still exist after deletion of
         // dir1 since there was a dir1/sub_sym1 symlink to dir2 in it
@@ -254,19 +245,14 @@ public class FileUtilsTests {
         List<String> ignoredSubFilePaths = Arrays.asList(dir1SubDir2Path, dir1SubDir3SubReg1Path);
 
         // Create dir1 directory file
-        error = FileUtils.createDirectoryFile(dir1Label, dir1Path);
-        assertEqual("Failed to create " + dir1Label + " directory file", null, error);
+        createDirectoryFile(dir1Label, dir1Path);
 
         // Test empty dir
         error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1Label, dir1Path, ignoredSubFilePaths, false);
         assertEqual("Failed to validate if " + dir1Label + " directory file is empty", null, error);
 
         // Create dir1/sub_dir3 directory file
-        label = dir1SubDir3Label;
-        path = dir1SubDir3Path;
-        error = FileUtils.createDirectoryFile(label, path);
-        assertEqual("Failed to create " + label + " directory file", null, error);
-        assertTrue(FileUtils.directoryFileExists(path, false), "The " + label + " directory file does not exist as expected after creation");
+        createDirectoryFile(dir1SubDir3Label, dir1SubDir3Path);
 
         // Test parent dir existing of non existing ignored regular file
         error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1Label, dir1Path, ignoredSubFilePaths, false);
@@ -284,35 +270,38 @@ public class FileUtilsTests {
         assertEqual("Failed to validate if " + dir1Label + " directory file is empty with ignored regular file existing", null, error);
 
         // Create dir1/sub_dir2 directory file
-        label = dir1SubDir2Label;
-        path = dir1SubDir2Path;
-        error = FileUtils.createDirectoryFile(label, path);
-        assertEqual("Failed to create " + label + " directory file", null, error);
-        assertTrue(FileUtils.directoryFileExists(path, false), "The " + label + " directory file does not exist as expected after creation");
+        createDirectoryFile(dir1SubDir2Label, dir1SubDir2Path);
 
         // Test ignored dir file existing
         error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1Label, dir1Path, ignoredSubFilePaths, false);
         assertEqual("Failed to validate if " + dir1Label + " directory file is empty with ignored dir file existing", null, error);
 
         // Create dir1/sub_dir1 directory file
-        label = dir1SubDir1Label;
-        path = dir1SubDir1Path;
-        error = FileUtils.createDirectoryFile(label, path);
-        assertEqual("Failed to create " + label + " directory file", null, error);
-        assertTrue(FileUtils.directoryFileExists(path, false), "The " + label + " directory file does not exist as expected after creation");
+        createDirectoryFile(dir1SubDir1Label, dir1SubDir1Path);
 
         // Test non ignored dir file existing
         error = FileUtils.validateDirectoryFileEmptyOrOnlyContainsSpecificFiles(dir1Label, dir1Path, ignoredSubFilePaths, false);
         assertErrnoEqual("Failed to validate if " + dir1Label + " directory file is empty with non ignored dir file existing", FileUtilsErrno.ERRNO_NON_EMPTY_DIRECTORY_FILE, error);
 
         // Delete dir1 directory file
-        label = dir1Label;
-        path = dir1Path;
-        error = FileUtils.deleteDirectoryFile(label, path, false);
-        assertEqual("Failed to delete " + label + " directory file", null, error);
+        deleteDirectoryFile(dir1Label, dir1Path);
 
         FileUtils.getFileType("/dev/ptmx", false);
         FileUtils.getFileType("/dev/null", false);
+    }
+
+    private static void createDirectoryFile(@NonNull String label, @NonNull String path)
+            throws Exception {
+        Error error = FileUtils.createDirectoryFile(label, path);
+        assertEqual("Failed to create " + label + " directory file", null, error);
+        assertTrue(FileUtils.directoryFileExists(path, false),
+            "The " + label + " directory file does not exist as expected after creation");
+    }
+
+    private static void deleteDirectoryFile(@NonNull String label, @NonNull String path)
+            throws Exception {
+        Error error = FileUtils.deleteDirectoryFile(label, path, false);
+        assertEqual("Failed to delete " + label + " directory file", null, error);
     }
 
     /** Throw with {@code message} when {@code condition} is false. */

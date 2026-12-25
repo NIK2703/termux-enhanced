@@ -108,8 +108,8 @@ public final class TabStripScroller {
         }
         // A CHANGING transition has measured widths ahead of laid-out child bounds. Scrolling
         // from that mix moves the strip to a position that is about to change again.
-        final HorizontalScrollView scroll = mHost.tabsScroll();
-        if (!isElasticLayoutLive(scroll)) {
+        final HorizontalScrollView scroll = scrollWithViewport();
+        if (scroll == null || !isElasticLayoutLive(scroll)) {
             return;
         }
         if (scroll instanceof ElasticHorizontalScrollView) {
@@ -120,19 +120,11 @@ public final class TabStripScroller {
                 return;
             }
         }
-        final int idx = mHost.currentSessionIndex();
-        final ViewGroup container = mHost.tabsContainer();
-        if (isInvalidTabIndex(idx, container)) {
-            return;
-        }
-        final View tabView = container.getChildAt(idx);
+        final View tabView = validTabView(mHost.tabsContainer(), mHost.currentSessionIndex());
         if (tabView == null) {
             return;
         }
         final int viewport = scroll.getWidth();
-        if (viewport <= 0) {
-            return;
-        }
         final int maxScroll = maxScrollFor(viewport);
         final int target;
         if (scroll instanceof ElasticHorizontalScrollView
@@ -169,8 +161,12 @@ public final class TabStripScroller {
         return elastic.isLayoutLive() && !elastic.isContentFitted();
     }
 
-    private static boolean isInvalidTabIndex(int idx, @Nullable ViewGroup container) {
-        return idx < 0 || container == null || idx >= container.getChildCount() - 1;
+    @Nullable
+    static View validTabView(@Nullable ViewGroup container, int idx) {
+        if (container == null || idx < 0 || idx >= container.getChildCount() - 1) {
+            return null;
+        }
+        return container.getChildAt(idx);
     }
 
     private static int resolveTarget(int scrollX, int viewport, @NonNull View tabView) {
@@ -249,19 +245,22 @@ public final class TabStripScroller {
         }
     }
 
+    @Nullable
+    private HorizontalScrollView scrollWithViewport() {
+        final HorizontalScrollView scroll = mHost.tabsScroll();
+        return scroll != null && scroll.getWidth() > 0 ? scroll : null;
+    }
+
     /** Scroll the strip to its right edge while the add pin owns it. */
     public void pinToEnd() {
         if (!mHost.ready() || !mHost.pinActive()) {
             return;
         }
-        final HorizontalScrollView scroll = mHost.tabsScroll();
+        final HorizontalScrollView scroll = scrollWithViewport();
         if (scroll == null) {
             return;
         }
         final int viewport = scroll.getWidth();
-        if (viewport <= 0) {
-            return;
-        }
         if (scroll instanceof ElasticHorizontalScrollView
                 && ((ElasticHorizontalScrollView) scroll).isTabStripCoupled()) {
             // Coupled pins interpolate from the insertion scroll to the final end while the
@@ -302,10 +301,6 @@ public final class TabStripScroller {
         return container != null && scroll != null;
     }
 
-    private static boolean indexInRange(int index, int childCount) {
-        return index >= 0 && index < childCount - 1;
-    }
-
     public void applyImmediateCentreScroll(int index) {
         applyImmediateCentreScroll(index, false);
     }
@@ -319,10 +314,7 @@ public final class TabStripScroller {
         if (!hasScrollViews(container, scroll)) {
             return;
         }
-        if (!indexInRange(index, container.getChildCount())) {
-            return;
-        }
-        final View tabView = container.getChildAt(index);
+        final View tabView = validTabView(container, index);
         if (tabView == null) {
             return;
         }
@@ -371,15 +363,11 @@ public final class TabStripScroller {
                 if (seq < mScrollSeq) {
                     return;
                 }
-                final ViewGroup container = mHost.tabsContainer();
                 final HorizontalScrollView scroll = mHost.tabsScroll();
-                if (container == null || scroll == null) {
+                if (scroll == null) {
                     return;
                 }
-                if (idx >= container.getChildCount() - 1) {
-                    return;
-                }
-                final View tabView = container.getChildAt(idx);
+                final View tabView = validTabView(mHost.tabsContainer(), idx);
                 if (tabView == null) {
                     return;
                 }

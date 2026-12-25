@@ -4,8 +4,6 @@ import com.termux.app.TermuxAppConstants;
 
 import android.content.Context;
 import android.graphics.Color;
-import android.graphics.Outline;
-import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.text.Layout;
 import android.view.Gravity;
@@ -341,14 +339,7 @@ final class AutoCompletePopupManager {
     }
 
     private void createHistoryPopup(@NonNull EditText inputField, @NonNull String input) {
-        if (mHistoryPopup != null) {
-            try {
-                mHistoryPopup.dismiss();
-            } catch (Exception ignored) {
-                /* Ignored. */
-            }
-            mHistoryPopup = null;
-        }
+        dismissHistoryPopup();
         mHistoryContent = new LinearLayout(mContext);
         mHistoryContent.setOrientation(LinearLayout.VERTICAL);
         mHistoryContent.setBackgroundColor(Color.TRANSPARENT);
@@ -430,34 +421,22 @@ final class AutoCompletePopupManager {
             popup.setExitTransition(null);
         }
         popup.setElevation(mPopupElevationPx);
-        GradientDrawable popupBgDrawable = new GradientDrawable() {
-            @Override
-            public void getOutline(@NonNull Outline outline) {
-                super.getOutline(outline);
-                if (!outline.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    outline.setAlpha(mPopupShadowAlpha);
-                }
-            }
-        };
-        popupBgDrawable.setShape(GradientDrawable.RECTANGLE);
-        popupBgDrawable.setCornerRadius(mPopupCornerRadiusPx);
         // The alpha goes on the background, not the content ScrollView: the background is drawn on
         // the decor view, so content alpha never makes the panel translucent. A translucent fill
         // still yields a valid outline, so the elevation shadow is unaffected.
         final int bg = mColorSchemeManager.getHistoryPopupBg();
-        popupBgDrawable.setColor(Color.argb(Math.round(mPopupContentAlpha * 255),
-                Color.red(bg), Color.green(bg), Color.blue(bg)));
-        popup.setBackgroundDrawable(popupBgDrawable);
+        final int backgroundColor = Color.argb(Math.round(mPopupContentAlpha * 255),
+                Color.red(bg), Color.green(bg), Color.blue(bg));
+        popup.setBackgroundDrawable(TermuxActivityUtils.createPopupBackground(
+                mContext, mPopupCornerRadiusPx, backgroundColor, mPopupShadowAlpha));
         popup.setClippingEnabled(true);
         popup.setTouchable(true);
         popup.setFocusable(false);
         popup.setOnDismissListener(() -> {
             if (popup == mHistoryPopup) {
-                mHistoryPopup = null;
-                mHistoryContent = null;
                 // Drop the cached geometry even when the system dismisses the window without
                 // going through dismissAutoCompleteSuggestions().
-                resetPopupGeometry();
+                clearHistoryPopupState();
             }
         });
         return popup;
@@ -558,6 +537,12 @@ final class AutoCompletePopupManager {
         mHistoryPopup.update(x, y, w, h);
         mLastPopupX = x;
         mLastPopupY = y;
+    }
+
+    private void clearHistoryPopupState() {
+        mHistoryPopup = null;
+        mHistoryContent = null;
+        resetPopupGeometry();
     }
 
     private void resetPopupGeometry() {
@@ -687,9 +672,7 @@ final class AutoCompletePopupManager {
             return;
         }
         try { mHistoryPopup.dismiss(); } catch (Exception ignored) { /* Ignored. */ }
-        mHistoryPopup = null;
-        mHistoryContent = null;
-        resetPopupGeometry();
+        clearHistoryPopupState();
         if (mSuggestionsLayoutListener != null) {
             if (mLayoutListenerTarget != null) {
                 mLayoutListenerTarget.removeOnLayoutChangeListener(mSuggestionsLayoutListener);

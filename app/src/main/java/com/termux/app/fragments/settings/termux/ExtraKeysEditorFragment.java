@@ -1,5 +1,6 @@
 package com.termux.app.fragments.settings.termux;
 
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import android.util.Log;
@@ -89,10 +90,11 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
     private int visibleColStart() { return MAX_COLS - mCols; }
 
     @Override
-    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
+    protected void onCreatePreferencesWithContext(Bundle savedInstanceState, String rootKey,
+                                                  Context context) {
         setPreferencesFromResource(R.xml.extra_keys_editor_preferences, rootKey);
 
-        mPrefs = TermuxAppSharedPreferences.build(requireContext());
+        mPrefs = TermuxAppSharedPreferences.build(context);
         loadCurrentExtraKeys();
 
         wireColumnsPreference();
@@ -157,9 +159,9 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
 
         heightPref.setOnPreferenceChangeListener((preference, newValue) -> {
             mPrefs.setTerminalToolbarHeightScaleFactor(((Integer) newValue) / 100f);
-            rebuildPreview();
-            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-            return true; // true = accept the change in SeekBarPreference (persistent=false prevents disk save, mPrefs call above writes the actual value)
+            // true = accept the change in SeekBarPreference (persistent=false prevents disk
+            // save, mPrefs call above writes the actual value).
+            return updatePreviewAndStyling(true);
         });
     }
 
@@ -172,9 +174,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         cornerPref.setValue(mPrefs.getExtraKeysCornerRadius());
         cornerPref.setOnPreferenceChangeListener((preference, newValue) -> {
             mPrefs.setExtraKeysCornerRadius((Integer) newValue);
-            rebuildPreview();
-            TermuxActivity.updateTermuxActivityStyling(requireContext(), false);
-            return true;
+            return updatePreviewAndStyling(false);
         });
     }
 
@@ -191,9 +191,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             if (mPreviewView != null) {
                 mPreviewView.setButtonMargins(margin);
             }
-            rebuildPreview();
-            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-            return true;
+            return updatePreviewAndStyling(true);
         });
     }
 
@@ -204,9 +202,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         }
         stylePref.setOnPreferenceChangeListener((preference, newValue) -> {
             mPrefs.setExtraKeysStyle((String) newValue);
-            rebuildPreview();
-            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-            return true;
+            return updatePreviewAndStyling(true);
         });
     }
 
@@ -218,9 +214,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         }
         capsPref.setOnPreferenceChangeListener((preference, newValue) -> {
             mPrefs.setExtraKeysTextAllCaps((Boolean) newValue);
-            rebuildPreview();
-            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-            return true;
+            return updatePreviewAndStyling(true);
         });
     }
 
@@ -236,8 +230,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             if (mPreviewView != null) {
                 mPreviewView.setDynamicFontSize(enabled);
             }
-            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-            return true;
+            return updatePreviewAndStyling(true);
         });
     }
 
@@ -269,8 +262,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             if (mPreviewView != null) {
                 mPreviewView.setRuntimeEdgeIndicatorsEnabled(enabled);
             }
-            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
-            return true;
+            return updatePreviewAndStyling(true);
         });
     }
 
@@ -355,18 +347,14 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
                     return;
                 }
                 mCurrentMode = ExtraKeysView.EditorMode.ASSIGN;
-                applyEditorMode();
-                updateModeButtons();
-                updateHintText();
+                refreshModeUi();
             });
             moveBtn.setOnClickListener(v -> {
                 if (mCurrentMode == ExtraKeysView.EditorMode.MOVE) {
                     return;
                 }
                 mCurrentMode = ExtraKeysView.EditorMode.MOVE;
-                applyEditorMode();
-                updateModeButtons();
-                updateHintText();
+                refreshModeUi();
             });
             updateModeButtons();
         }
@@ -425,6 +413,20 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         if (mPreviewView != null) {
             mPreviewView.setEditorMode(mCurrentMode);
         }
+    }
+
+    /** Rebuild the preview and reload the live extra-keys panel styling. */
+    private boolean updatePreviewAndStyling(boolean recreateActivity) {
+        rebuildPreview();
+        TermuxActivity.updateTermuxActivityStyling(requireContext(), recreateActivity);
+        return true;
+    }
+
+    /** Push the current editor mode to the preview, mode buttons and hint text. */
+    private void refreshModeUi() {
+        applyEditorMode();
+        updateModeButtons();
+        updateHintText();
     }
 
     private void updateModeButtons() {
@@ -848,12 +850,11 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         if (value == null || value.isEmpty()) {
             return;
         }
-        if (signals != null && signals.size() > 1) {
-            obj.put(ExtraKeyButton.KEY_MACRO, value);
+        if (isMacro(signals)) {
             // Auto-composition with "+" between macro elements. The label stays
             // separate and empty — on load this display is recognized as auto
             // (see loadLayoutIntoGrid) and does not fill in the label field.
-            obj.put(ExtraKeyButton.KEY_DISPLAY_NAME, SignalPickerDialogFragment.computeDisplay(signals, mDisplayMap));
+            putMacroFields(obj, value, signals);
         } else {
             // Single literal key — may contain spaces, which are preserved verbatim
             // (e.g. custom text "ls -la" is sent as the literal text "ls -la").
@@ -871,14 +872,23 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         if (value == null || value.isEmpty()) {
             return;
         }
-        if (signals != null && signals.size() > 1) {
+        if (isMacro(signals)) {
             JSONObject swipeObj = new JSONObject();
-            swipeObj.put(ExtraKeyButton.KEY_MACRO, value);
-            swipeObj.put(ExtraKeyButton.KEY_DISPLAY_NAME, SignalPickerDialogFragment.computeDisplay(signals, mDisplayMap));
+            putMacroFields(swipeObj, value, signals);
             obj.put(jsonKey, swipeObj);
         } else {
             obj.put(jsonKey, value);
         }
+    }
+
+    private static boolean isMacro(List<String> signals) {
+        return signals != null && signals.size() > 1;
+    }
+
+    private void putMacroFields(JSONObject target, String value, List<String> signals) throws JSONException {
+        target.put(ExtraKeyButton.KEY_MACRO, value);
+        target.put(ExtraKeyButton.KEY_DISPLAY_NAME,
+            SignalPickerDialogFragment.computeDisplay(signals, mDisplayMap));
     }
 
     private void openSignalPicker(int row, int col, int direction) {

@@ -60,39 +60,69 @@ public class TermuxPluginUtils {
 
         logTag = DataUtils.getDefaultIfNull(logTag, LOG_TAG);
         Error error = null;
-        ResultData resultData = executionCommand.resultData;
 
         if (!executionCommand.hasExecuted()) {
             Logger.logWarn(logTag, executionCommand.getCommandIdAndLabelLogString() + ": Ignoring call to processPluginExecutionCommandResult() since the execution command state is not higher than the ExecutionState.EXECUTED");
             return;
         }
 
-        boolean isPluginExecutionCommandWithPendingResult = executionCommand.isPluginExecutionCommandWithPendingResult();
         boolean isExecutionCommandLoggingEnabled = Logger.shouldEnableLoggingForCustomLogLevel(executionCommand.backgroundCustomLogLevel);
 
         // Log the output. ResultData should not be logged if pending result since ResultSender will do it
         // or if logging is disabled
         Logger.logDebugExtended(logTag, ExecutionCommand.getExecutionOutputLogString(executionCommand, true,
-            !isPluginExecutionCommandWithPendingResult, isExecutionCommandLoggingEnabled));
+            !executionCommand.isPluginExecutionCommandWithPendingResult(), isExecutionCommandLoggingEnabled));
 
-        if (isPluginExecutionCommandWithPendingResult) {
-            error = prepareAndSendPluginResult(context, logTag, executionCommand, isExecutionCommandLoggingEnabled);
-            if (error != null) {
-                Logger.logDebugExtended(logTag, ExecutionCommand.getExecutionOutputLogString(executionCommand, true, true, isExecutionCommandLoggingEnabled));
-
-                sendPluginCommandErrorNotification(context, logTag, null,
-                    ResultData.getErrorsListMinimalString(resultData),
-                    ExecutionCommand.getExecutionCommandMarkdownString(executionCommand),
-                    false, true, TermuxUtils.AppInfoMode.TERMUX_AND_CALLING_PACKAGE,true,
-                    executionCommand.resultConfig.resultPendingIntent != null ? executionCommand.resultConfig.resultPendingIntent.getCreatorPackage(): null);
-            }
-
+        error = prepareAndSendPluginResultIfPending(context, logTag, executionCommand,
+            isExecutionCommandLoggingEnabled, false);
+        if (error != null) {
+            sendPluginCommandErrorNotification(context, logTag, executionCommand, false);
         }
 
         if (!executionCommand.isStateFailed() && error == null)
         {
             executionCommand.setState(ExecutionCommand.ExecutionState.SUCCESS);
         }
+    }
+
+    /**
+     * Send the pending result if there is one and return its send error, or {@code null}. When
+     * sending fails, log the full command output with the failing result data; the caller picks
+     * whether that output belongs on the normal debug channel or the private error channel.
+     */
+    @Nullable
+    private static Error prepareAndSendPluginResultIfPending(final Context context, String logTag,
+                                                             final ExecutionCommand executionCommand,
+                                                             boolean isExecutionCommandLoggingEnabled,
+                                                             boolean logErrorAsPrivate) {
+        if (!executionCommand.isPluginExecutionCommandWithPendingResult()) {
+            return null;
+        }
+        Error error = prepareAndSendPluginResult(context, logTag, executionCommand,
+            isExecutionCommandLoggingEnabled);
+        if (error != null) {
+            String output = ExecutionCommand.getExecutionOutputLogString(executionCommand, true,
+                true, isExecutionCommandLoggingEnabled);
+            if (logErrorAsPrivate) {
+                Logger.logErrorPrivateExtended(logTag, output);
+            } else {
+                Logger.logDebugExtended(logTag, output);
+            }
+        }
+        return error;
+    }
+
+    private static void sendPluginCommandErrorNotification(@NonNull final Context context,
+                                                           String logTag,
+                                                           final ExecutionCommand executionCommand,
+                                                           boolean forceNotification) {
+        final ResultData resultData = executionCommand.resultData;
+        sendPluginCommandErrorNotification(context, logTag, null,
+            ResultData.getErrorsListMinimalString(resultData),
+            ExecutionCommand.getExecutionCommandMarkdownString(executionCommand),
+            forceNotification, true, TermuxUtils.AppInfoMode.TERMUX_AND_CALLING_PACKAGE, true,
+            executionCommand.resultConfig.resultPendingIntent != null
+                ? executionCommand.resultConfig.resultPendingIntent.getCreatorPackage() : null);
     }
 
     /** Set pending-result variables and send the result; returns the send error or {@code null}. */
@@ -174,7 +204,6 @@ public class TermuxPluginUtils {
 
         logTag = DataUtils.getDefaultIfNull(logTag, LOG_TAG);
         Error error;
-        ResultData resultData = executionCommand.resultData;
 
         if (!executionCommand.isStateFailed()) {
             Logger.logWarn(logTag, executionCommand.getCommandIdAndLabelLogString() + ": Ignoring call to processPluginExecutionCommandError() since the execution command is not in ExecutionState.FAILED");
@@ -190,24 +219,18 @@ public class TermuxPluginUtils {
         Logger.logErrorPrivateExtended(logTag, ExecutionCommand.getExecutionOutputLogString(executionCommand, true,
             !isPluginExecutionCommandWithPendingResult, isExecutionCommandLoggingEnabled));
 
-        if (isPluginExecutionCommandWithPendingResult) {
-            error = prepareAndSendPluginResult(context, logTag, executionCommand, isExecutionCommandLoggingEnabled);
-            if (error != null) {
-                Logger.logErrorPrivateExtended(logTag, ExecutionCommand.getExecutionOutputLogString(executionCommand, true, true, isExecutionCommandLoggingEnabled));
-                forceNotification = true;
-            }
-
-            // No need to show notifications if a pending intent was sent, let the caller handle the result himself
-            if (!forceNotification) {
-                return;
-            }
+        error = prepareAndSendPluginResultIfPending(context, logTag, executionCommand,
+            isExecutionCommandLoggingEnabled, true);
+        if (error != null) {
+            forceNotification = true;
         }
 
-        sendPluginCommandErrorNotification(context, logTag, null,
-            ResultData.getErrorsListMinimalString(resultData),
-            ExecutionCommand.getExecutionCommandMarkdownString(executionCommand),
-            forceNotification, true, TermuxUtils.AppInfoMode.TERMUX_AND_CALLING_PACKAGE, true,
-            executionCommand.resultConfig.resultPendingIntent != null ? executionCommand.resultConfig.resultPendingIntent.getCreatorPackage(): null);
+        // No need to show notifications if a pending intent was sent, let the caller handle the result himself
+        if (isPluginExecutionCommandWithPendingResult && !forceNotification) {
+            return;
+        }
+
+        sendPluginCommandErrorNotification(context, logTag, executionCommand, forceNotification);
     }
 
     /** Set variables which will be used by {@link ResultSender#sendCommandResultData(Context, String, String, ResultConfig, ResultData, boolean)}

@@ -801,18 +801,6 @@
     <string name="termux_osc133_filter_save">Simpan</string>
 
     <!-- Cache gulir dan awalan yang mengecualikannya. -->
-    <string name="termux_scroll_cache_enabled_title">Cache gulir keluaran</string>
-    <string name="termux_scroll_cache_prefix_filters_title">Kecualikan cache gulir untuk tab dengan awalan</string>
-    <string name="termux_scroll_cache_summary">Cache gulir meningkatkan performa ketika menggulir terminal dengan gestur vertikal, tetapi ketika pembaruan terminal tidak terkait dengan pergeseran baris vertikal, hal ini menambah beban yang tidak perlu.</string>
-    <string name="termux_scroll_cache_filters_dialog_title">Awalan tab yang dikecualikan dari cache gulir</string>
-    <string name="termux_scroll_cache_filters_close">Tutup</string>
-    <string name="termux_scroll_cache_filters_empty">Tidak ada filter</string>
-    <string name="termux_scroll_cache_filter_dialog_title">Filter</string>
-    <string name="termux_scroll_cache_filter_prefix">Awalan</string>
-    <string name="termux_scroll_cache_filter_prefix_required">Masukkan awalan</string>
-    <string name="termux_scroll_cache_filter_duplicate">Filter ini sudah ada</string>
-    <string name="termux_scroll_cache_filter_add">Tambah</string>
-    <string name="termux_scroll_cache_filter_save">Simpan</string>
     <string name="command_notification_success">Berhasil</string>
     <string name="command_notification_error">Kesalahan</string>
 </resources>

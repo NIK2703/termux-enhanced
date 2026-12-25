@@ -12,10 +12,16 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.View;
+import android.view.Window;
+import android.view.WindowManager;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
+
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
@@ -35,6 +41,27 @@ public final class TermuxActivityUtils {
     public static final String EXTRA_IN_BUBBLE_WINDOW = "com.termux.app.EXTRA_IN_BUBBLE_WINDOW";
 
     private TermuxActivityUtils() {}
+
+    /** Single daemon worker for activity-scoped background work. */
+    public static ExecutorService newDaemonSingleThreadExecutor(@NonNull String threadName) {
+        return Executors.newSingleThreadExecutor(r -> newDaemonThread(r, threadName));
+    }
+
+    /** Single daemon worker whose thread runs at the given priority. */
+    public static ExecutorService newDaemonSingleThreadExecutor(@NonNull String threadName,
+                                                                int priority) {
+        return Executors.newSingleThreadExecutor(r -> {
+            Thread thread = newDaemonThread(r, threadName);
+            thread.setPriority(priority);
+            return thread;
+        });
+    }
+
+    private static Thread newDaemonThread(@NonNull Runnable runnable, @NonNull String threadName) {
+        Thread thread = new Thread(runnable, threadName);
+        thread.setDaemon(true);
+        return thread;
+    }
 
     /**
      * Apply the rotation mode of the window the given activity is drawn in.
@@ -215,18 +242,22 @@ public final class TermuxActivityUtils {
         return intent;
     }
 
+    /** Add a plain Cancel button and show the dialog. */
+    public static void showCancelableDialog(@NonNull MaterialAlertDialogBuilder builder) {
+        builder.setNegativeButton(android.R.string.cancel, null).show();
+    }
+
     /**
      * Show the backup/restore confirmation warning dialog used before destructive settings actions.
      */
     public static void showBackupRestoreConfirmDialog(@NonNull Activity activity,
                                                       @StringRes int messageRes,
                                                       @NonNull Runnable onConfirm) {
-        new MaterialAlertDialogBuilder(activity, R.style.ThemeOverlay_TermuxActivity_Dialog)
+        showCancelableDialog(new MaterialAlertDialogBuilder(activity,
+            R.style.ThemeOverlay_TermuxActivity_Dialog)
             .setTitle(R.string.backup_restore_dialog_title)
             .setMessage(messageRes)
-            .setPositiveButton(android.R.string.ok, (d, which) -> onConfirm.run())
-            .setNegativeButton(android.R.string.cancel, null)
-            .show();
+            .setPositiveButton(android.R.string.ok, (d, which) -> onConfirm.run()));
     }
 
     /**
@@ -284,23 +315,67 @@ public final class TermuxActivityUtils {
     @NonNull
     public static GradientDrawable createHistoryPopupBackground(@NonNull Context context,
                                                                 int backgroundColor) {
+        return createPopupBackground(context,
+                context.getResources().getDimensionPixelSize(
+                        R.dimen.history_popup_corner_radius),
+                backgroundColor, TermuxAppConstants.HistoryPopup.SHADOW_ALPHA);
+    }
+
+    /** Rounded popup background whose elevation shadow opacity is applied through the outline. */
+    @NonNull
+    public static GradientDrawable createPopupBackground(@NonNull Context context,
+                                                         int cornerRadiusPx,
+                                                         int backgroundColor,
+                                                         float shadowAlpha) {
         GradientDrawable popupBgDrawable = new GradientDrawable() {
             @Override
             public void getOutline(@NonNull Outline outline) {
                 super.getOutline(outline);
-                if (!outline.isEmpty()) {
-                    // setAlpha requires API 31+.
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        outline.setAlpha(TermuxAppConstants.HistoryPopup.SHADOW_ALPHA);
-                    }
+                if (!outline.isEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    outline.setAlpha(shadowAlpha);
                 }
             }
         };
         popupBgDrawable.setShape(GradientDrawable.RECTANGLE);
-        popupBgDrawable.setCornerRadius(context.getResources().getDimensionPixelSize(
-                R.dimen.history_popup_corner_radius));
+        popupBgDrawable.setCornerRadius(cornerRadiusPx);
         popupBgDrawable.setColor(backgroundColor);
         return popupBgDrawable;
+    }
+
+    /**
+     * Measure popup content at a fixed width with unbounded height, returning its measured
+     * height. Used before showing a popup so it can be placed in one window transaction.
+     */
+    /** Add or clear the full-screen flag on the given window. */
+    public static void setFullScreenFlag(@NonNull Window window, boolean fullScreen) {
+        if (fullScreen) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        }
+    }
+
+    /**
+     * Return whether a scrolled row's cached layout bounds contain the given raw screen point.
+     * {@code scrollTop}/{@code scrollLeft} are the scroll container's screen origin minus its
+     * scroll offsets, so the hit test avoids a per-row {@code getLocationOnScreen} traversal.
+     */
+    public static boolean isPointInsideScrolledChild(@NonNull View view,
+                                                     float rawX, float rawY,
+                                                     int scrollTop, int scrollLeft) {
+        final int viewTop = scrollTop + view.getTop();
+        final int viewBottom = viewTop + view.getHeight();
+        final int viewLeft = scrollLeft + view.getLeft();
+        final int viewRight = viewLeft + view.getWidth();
+        return rawX >= viewLeft && rawX <= viewRight
+                && rawY >= viewTop && rawY <= viewBottom;
+    }
+
+    public static int measurePopupContent(@NonNull View content, int widthPx) {
+        content.measure(
+                View.MeasureSpec.makeMeasureSpec(widthPx, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        return content.getMeasuredHeight();
     }
 
     public static int dpToPx(@NonNull Context context, int dp) {

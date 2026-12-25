@@ -1,13 +1,14 @@
 package com.termux.app.terminal.overview;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.view.animation.DecelerateInterpolator;
 import android.view.animation.PathInterpolator;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import com.termux.view.support.AnimatorUtils;
+
+import java.util.function.Consumer;
 
 /**
  * Stateless easing curves shared by the overview's animations.
@@ -43,27 +44,33 @@ public final class SessionOverviewMotion {
         return animator;
     }
 
+    /** Attach only an end callback, leaving any other listeners on the animator in place. */
+    public static void onEnd(@NonNull ValueAnimator animator, @NonNull Runnable onEnd) {
+        AnimatorUtils.onEnd(animator, onEnd);
+    }
+
     /** Attach the progress update listener and end callback to a progress animator. */
     public static void bindProgressAnimator(@NonNull ValueAnimator animator,
                                             @NonNull ValueAnimator.AnimatorUpdateListener updateListener,
                                             @NonNull Runnable onEnd) {
         animator.addUpdateListener(updateListener);
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                onEnd.run();
-            }
-        });
+        onEnd(animator, onEnd);
+    }
+
+    /** Build a standard progress animator with its update and end callbacks already attached. */
+    @NonNull
+    public static ValueAnimator newBoundProgressAnimator(long durationMs,
+                                                         @NonNull ValueAnimator.AnimatorUpdateListener updateListener,
+                                                         @NonNull Consumer<ValueAnimator> onEnd) {
+        final ValueAnimator animator = newProgressAnimator(durationMs);
+        animator.addUpdateListener(updateListener);
+        onEnd(animator, () -> onEnd.accept(animator));
+        return animator;
     }
 
     /** Detach and cancel an animator so its listeners cannot fire while a new motion takes over. */
     public static void cancel(@Nullable ValueAnimator animator) {
-        if (animator == null) {
-            return;
-        }
-        animator.removeAllUpdateListeners();
-        animator.removeAllListeners();
-        animator.cancel();
+        AnimatorUtils.cancel(animator);
     }
 
     private SessionOverviewMotion() {}

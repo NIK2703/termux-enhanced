@@ -389,68 +389,6 @@ public final class TermuxPropertyConstants {
     public static final String IVALUE_VOLUME_KEY_BEHAVIOUR_VOLUME = "volume";
     public static final String DEFAULT_IVALUE_VOLUME_KEYS_BEHAVIOUR = IVALUE_VOLUME_KEY_BEHAVIOUR_VIRTUAL;
 
-    /** Defines the set for keys loaded by termux
-     * Setting this to {@code null} will make {@link SharedProperties} throw an exception.
-     * */
-    public static final Set<String> TERMUX_APP_PROPERTIES_LIST = new HashSet<>(Arrays.asList(
-        /* boolean */
-        KEY_DISABLE_FILE_SHARE_RECEIVER,
-        KEY_DISABLE_FILE_VIEW_RECEIVER,
-        KEY_DISABLE_HARDWARE_KEYBOARD_SHORTCUTS,
-        KEY_DISABLE_TERMINAL_SESSION_CHANGE_TOAST,
-        KEY_ENFORCE_CHAR_BASED_INPUT,
-        KEY_EXTRA_KEYS_TEXT_ALL_CAPS,
-        KEY_HIDE_SOFT_KEYBOARD_ON_STARTUP,
-        KEY_RUN_TERMUX_AM_SOCKET_SERVER,
-        KEY_TERMINAL_ONCLICK_URL_OPEN,
-        KEY_USE_CTRL_SPACE_WORKAROUND,
-        KEY_USE_FULLSCREEN,
-        TermuxConstants.PROP_ALLOW_EXTERNAL_APPS,
-
-        /* int */
-        KEY_BELL_BEHAVIOUR,
-        KEY_DELETE_TMPDIR_FILES_OLDER_THAN_X_DAYS_ON_EXIT,
-        KEY_TERMINAL_CURSOR_BLINK_RATE,
-        KEY_TERMINAL_CURSOR_STYLE,
-        KEY_TERMINAL_MARGIN_LEFT,
-        KEY_TERMINAL_MARGIN_TOP,
-        KEY_TERMINAL_MARGIN_RIGHT,
-        KEY_TERMINAL_MARGIN_BOTTOM,
-        KEY_TERMINAL_TRANSCRIPT_ROWS,
-
-        /* float */
-        KEY_TERMINAL_TOOLBAR_HEIGHT_SCALE_FACTOR,
-
-        /* Integer (session shortcuts are stored as raw "Ctrl+KEY" strings, see String section) */
-
-        /* String */
-        KEY_BACK_KEY_BEHAVIOUR,
-        KEY_SHORTCUT_CREATE_SESSION,
-        KEY_SHORTCUT_NEXT_SESSION,
-        KEY_SHORTCUT_PREVIOUS_SESSION,
-        KEY_SHORTCUT_RENAME_SESSION,
-        KEY_SHORTCUT_PREVIOUS_PROMPT,
-        KEY_SHORTCUT_NEXT_PROMPT,
-        KEY_COLOR_SCHEME_DARK,
-        KEY_COLOR_SCHEME_LIGHT,
-        KEY_FULLSCREEN_MODE,
-        KEY_MONET_VARIANT,
-        KEY_MONET_BACKGROUND,
-        KEY_MONET_ACCENT_SOURCE,
-        KEY_MONET_ACCENT_CONTRAST,
-        KEY_MONET_CHROMA,
-        KEY_MONET_TONE,
-        KEY_MONET_COLOR0,
-        KEY_DEFAULT_WORKING_DIRECTORY,
-        KEY_EXTRA_KEYS,
-        KEY_EXTRA_KEYS_STYLE,
-        KEY_EXTRA_KEYS_SPECIAL_BUTTON_MODE,
-        KEY_EXTRA_KEYS_SESSION,
-        KEY_NIGHT_MODE,
-        KEY_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR,
-        KEY_VOLUME_KEYS_BEHAVIOUR
-    ));
-
     /** Defines the set for keys loaded by termux that have default boolean behaviour with false as default.
      * "true" -> true
      * "false" -> false
@@ -507,6 +445,51 @@ public final class TermuxPropertyConstants {
     public static final Set<String> TERMUX_APP_PROPERTIES_FLOAT_KEYS = new HashSet<>(Arrays.asList(
         KEY_TERMINAL_TOOLBAR_HEIGHT_SCALE_FACTOR
     ));
+
+    /** The String keys (session shortcuts are stored as raw "Ctrl+KEY" strings). */
+    private static final Set<String> TERMUX_APP_PROPERTIES_STRING_KEYS = new HashSet<>(Arrays.asList(
+        KEY_BACK_KEY_BEHAVIOUR,
+        KEY_SHORTCUT_CREATE_SESSION,
+        KEY_SHORTCUT_NEXT_SESSION,
+        KEY_SHORTCUT_PREVIOUS_SESSION,
+        KEY_SHORTCUT_RENAME_SESSION,
+        KEY_SHORTCUT_PREVIOUS_PROMPT,
+        KEY_SHORTCUT_NEXT_PROMPT,
+        KEY_COLOR_SCHEME_DARK,
+        KEY_COLOR_SCHEME_LIGHT,
+        KEY_FULLSCREEN_MODE,
+        KEY_MONET_VARIANT,
+        KEY_MONET_BACKGROUND,
+        KEY_MONET_ACCENT_SOURCE,
+        KEY_MONET_ACCENT_CONTRAST,
+        KEY_MONET_CHROMA,
+        KEY_MONET_TONE,
+        KEY_MONET_COLOR0,
+        KEY_DEFAULT_WORKING_DIRECTORY,
+        KEY_EXTRA_KEYS,
+        KEY_EXTRA_KEYS_STYLE,
+        KEY_EXTRA_KEYS_SPECIAL_BUTTON_MODE,
+        KEY_EXTRA_KEYS_SESSION,
+        KEY_NIGHT_MODE,
+        KEY_SOFT_KEYBOARD_TOGGLE_BEHAVIOUR,
+        KEY_VOLUME_KEYS_BEHAVIOUR
+    ));
+
+    /** Defines the set for keys loaded by termux
+     * Setting this to {@code null} will make {@link SharedProperties} throw an exception.
+     * */
+    public static final Set<String> TERMUX_APP_PROPERTIES_LIST = buildAppPropertiesList();
+
+    private static Set<String> buildAppPropertiesList() {
+        Set<String> keys = new HashSet<>();
+        keys.addAll(TERMUX_DEFAULT_FALSE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST);
+        keys.addAll(TERMUX_DEFAULT_TRUE_BOOLEAN_BEHAVIOUR_PROPERTIES_LIST);
+        keys.addAll(TERMUX_APP_PROPERTIES_INT_KEYS);
+        keys.remove(KEY_EXTRA_KEYS_HAPTIC);
+        keys.addAll(TERMUX_APP_PROPERTIES_FLOAT_KEYS);
+        keys.addAll(TERMUX_APP_PROPERTIES_STRING_KEYS);
+        return keys;
+    }
 
     public static boolean isBooleanKey(String key) {
         return TERMUX_APP_PROPERTIES_BOOLEAN_KEYS.contains(key);

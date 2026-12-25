@@ -6,9 +6,7 @@ import android.text.Layout;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.StaticLayout;
-import android.text.TextPaint;
 import android.text.TextUtils;
-import android.text.style.CharacterStyle;
 import android.widget.TextView;
 
 import androidx.annotation.Nullable;
@@ -245,14 +243,22 @@ public final class TabTitleRenderer {
         return LINE_CONTINUE;
     }
 
-    private static int finishEmptyLine(String source, StringBuilder visible, LineCursor cursor,
-                                       int lineLimit, boolean hardBreak, int maxLines) {
+    private static int checkLineEnd(LineCursor cursor, boolean hardBreak, int maxLines) {
         if (!hardBreak) {
-            // A trailing line break does not create a visible extra line.
             return LINE_DONE;
         }
         if (cursor.index >= maxLines - 1) {
             return LINE_FADED;
+        }
+        return LINE_CONTINUE;
+    }
+
+    private static int finishEmptyLine(String source, StringBuilder visible, LineCursor cursor,
+                                       int lineLimit, boolean hardBreak, int maxLines) {
+        final int step = checkLineEnd(cursor, hardBreak, maxLines);
+        if (step != LINE_CONTINUE) {
+            // A trailing line break does not create a visible extra line.
+            return step;
         }
         appendLine(visible, source, cursor.start, cursor.start, cursor.index);
         cursor.start = skipLineBreak(source, lineLimit);
@@ -262,11 +268,9 @@ public final class TabTitleRenderer {
 
     private static int finishWholeLine(String source, LineCursor cursor, int lineLimit,
                                        boolean hardBreak, int maxLines) {
-        if (!hardBreak) {
-            return LINE_DONE;
-        }
-        if (cursor.index >= maxLines - 1) {
-            return LINE_FADED;
+        final int step = checkLineEnd(cursor, hardBreak, maxLines);
+        if (step != LINE_CONTINUE) {
+            return step;
         }
         cursor.start = skipLineBreak(source, lineLimit);
         cursor.index++;
@@ -561,7 +565,7 @@ public final class TabTitleRenderer {
         private final int mWideWidth;
         private final int mNarrowWidth;
         @Nullable private final SpannableString mText;
-        @Nullable private final TransitionSpan[] mSpans;
+        @Nullable private final com.termux.view.TextFade.AlphaSpan[] mSpans;
         @Nullable private final int[] mRanks;
         private final float mWideRank;
         private final float mNarrowRank;
@@ -573,7 +577,7 @@ public final class TabTitleRenderer {
 
         private TitleTransition(String source, int wideWidth, int narrowWidth,
                                 @Nullable SpannableString text,
-                                @Nullable TransitionSpan[] spans, @Nullable int[] ranks,
+                                @Nullable com.termux.view.TextFade.AlphaSpan[] spans, @Nullable int[] ranks,
                                 float wideRank, float narrowRank, CharSequence wideEndpoint,
                                 CharSequence narrowEndpoint, boolean holdWide) {
             mSource = source;
@@ -618,7 +622,8 @@ public final class TabTitleRenderer {
                 index += Character.charCount(codePoint);
             }
             final int wideRank = visibleRank;
-            final TransitionSpan[] spans = new TransitionSpan[spanCount];
+            final com.termux.view.TextFade.AlphaSpan[] spans =
+                new com.termux.view.TextFade.AlphaSpan[spanCount];
             final int[] ranks = new int[spanCount];
             final SpannableString text = new SpannableString(widePlain);
             visibleRank = 0;
@@ -629,7 +634,8 @@ public final class TabTitleRenderer {
                 if (isVisibleFadeCodePoint(codePoint)) {
                     visibleRank++;
                     if (visibleRank > threshold) {
-                        final TransitionSpan span = new TransitionSpan(255);
+                        final com.termux.view.TextFade.AlphaSpan span =
+                            new com.termux.view.TextFade.AlphaSpan(255);
                         text.setSpan(span, index, next, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         spans[spanIndex] = span;
                         ranks[spanIndex] = visibleRank;
@@ -652,7 +658,7 @@ public final class TabTitleRenderer {
 
         /** Changes per-letter alphas for this frame; does nothing in the snap fallbacks. */
         public void applyFraction(float fraction) {
-            final TransitionSpan[] spans = mSpans;
+            final com.termux.view.TextFade.AlphaSpan[] spans = mSpans;
             final int[] ranks = mRanks;
             if (spans == null || ranks == null) {
                 return;
@@ -661,10 +667,7 @@ public final class TabTitleRenderer {
             // The cut moves linearly between the two endpoint ranks, so no title is re-scanned.
             final float cutRank = mWideRank + (mNarrowRank - mWideRank) * amount;
             for (int i = 0; i < spans.length; i++) {
-                final int alpha = transitionAlpha(cutRank - ranks[i]);
-                if (spans[i].mAlpha != alpha) {
-                    spans[i].mAlpha = alpha;
-                }
+                spans[i].setAlpha(transitionAlpha(cutRank - ranks[i]));
             }
         }
 
@@ -693,20 +696,6 @@ public final class TabTitleRenderer {
                 return mWideEndpoint;
             }
             return fraction < 0.5f ? mWideEndpoint : mNarrowEndpoint;
-        }
-    }
-
-    /** Mutable alpha-only span: the end-state spans are reused and only their alpha changes. */
-    private static final class TransitionSpan extends CharacterStyle {
-        int mAlpha;
-
-        TransitionSpan(int alpha) {
-            mAlpha = alpha;
-        }
-
-        @Override
-        public void updateDrawState(TextPaint tp) {
-            tp.setAlpha(tp.getAlpha() * mAlpha / 255);
         }
     }
 

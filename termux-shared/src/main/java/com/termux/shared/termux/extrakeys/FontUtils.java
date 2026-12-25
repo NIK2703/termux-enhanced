@@ -15,6 +15,7 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.termux.shared.file.FileUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxConstants;
 
@@ -133,13 +134,10 @@ public final class FontUtils {
         }
 
         List<String> imported = new ArrayList<>();
-        File[] importedFiles = importedFontsDir().listFiles();
-        if (importedFiles != null) {
-            for (File file : importedFiles) {
-                if (file.isFile() && file.length() > 0
-                        && isSupportedFontFileName(file.getName())) {
-                    imported.add(IMPORTED_FONT_PREFIX + file.getName());
-                }
+        for (File file : FileUtils.listFilesOrEmpty(importedFontsDir())) {
+            if (file.isFile() && file.length() > 0
+                    && isSupportedFontFileName(file.getName())) {
+                imported.add(IMPORTED_FONT_PREFIX + file.getName());
             }
         }
         Collections.sort(imported, String.CASE_INSENSITIVE_ORDER);
@@ -298,18 +296,31 @@ public final class FontUtils {
             if (fontFile == null || !fontFile.isFile() || fontFile.length() == 0) {
                 return null;
             }
-            try {
-                return Typeface.createFromFile(fontFile);
-            } catch (Exception e) {
-                Logger.logError(LOG_TAG, "Failed to load imported font \"" + fontEntry
-                    + "\": " + e.getMessage());
-                return null;
-            } catch (OutOfMemoryError e) {
-                Logger.logError(LOG_TAG, "Ran out of memory while loading an imported font preview");
-                return null;
-            }
+            return createTypefaceFromFile(fontFile, "Failed to load imported font", fontEntry,
+                "Ran out of memory while loading an imported font preview");
         }
         return loadStylingTypeface(context, fontEntry);
+    }
+
+    @Nullable
+    private static Typeface createTypefaceFromFile(@NonNull File file,
+                                                   @NonNull String errorPrefix,
+                                                   @NonNull String errorTarget,
+                                                   @NonNull String outOfMemoryMessage) {
+        try {
+            final Typeface typeface = Typeface.createFromFile(file);
+            if (typeface == null) {
+                Logger.logError(LOG_TAG, errorPrefix + ": " + errorTarget);
+            }
+            return typeface;
+        } catch (Exception e) {
+            Logger.logError(LOG_TAG, errorPrefix + " \"" + errorTarget
+                + "\": " + e.getMessage());
+            return null;
+        } catch (OutOfMemoryError e) {
+            Logger.logError(LOG_TAG, outOfMemoryMessage);
+            return null;
+        }
     }
 
     /**
@@ -375,33 +386,17 @@ public final class FontUtils {
 
         File temp = null;
         try {
-            temp = File.createTempFile(".font-import-", ".tmp", dir);
-            final ContentResolver resolver = context.getContentResolver();
-            if (resolver == null) {
-                return null;
-            }
-            try (InputStream in = resolver.openInputStream(uri)) {
+            try (InputStream in = ColorSchemeUtils.openUriInputStream(context, uri)) {
                 if (in == null) {
                     return null;
                 }
-                try (FileOutputStream out = new FileOutputStream(temp)) {
-                    ColorSchemeUtils.copyStream(in, out);
-                }
+                temp = FileUtils.createTempFileFromStream(dir, ".font-import-", in);
             }
             if (temp.length() == 0) {
                 return null;
             }
-            try {
-                if (Typeface.createFromFile(temp) == null) {
-                    Logger.logError(LOG_TAG, "Imported file is not a valid font: " + fileName);
-                    return null;
-                }
-            } catch (Exception e) {
-                Logger.logError(LOG_TAG, "Imported file is not a valid font \"" + fileName
-                    + "\": " + e.getMessage());
-                return null;
-            } catch (OutOfMemoryError e) {
-                Logger.logError(LOG_TAG, "Ran out of memory while validating an imported font");
+            if (createTypefaceFromFile(temp, "Imported file is not a valid font", fileName,
+                "Ran out of memory while validating an imported font") == null) {
                 return null;
             }
 
@@ -416,9 +411,7 @@ public final class FontUtils {
             Logger.logError(LOG_TAG, "Failed to import font \"" + fileName + "\": " + e.getMessage());
             return null;
         } finally {
-            if (temp != null) {
-                temp.delete();
-            }
+            ColorSchemeUtils.deleteTempFileQuietly(temp);
         }
     }
 
@@ -597,16 +590,16 @@ public final class FontUtils {
         try (InputStream in = stylingContext.getAssets()
                 .open(STYLING_FONTS_ASSET_DIR + "/" + fileName);
              FileOutputStream out = new FileOutputStream(temp)) {
-            ColorSchemeUtils.copyStream(in, out);
+            FileUtils.copyStream(in, out);
         } catch (IOException e) {
-            temp.delete();
+            ColorSchemeUtils.deleteTempFileQuietly(temp);
             Logger.logError(LOG_TAG, "Failed to cache Termux:Style font \"" + fileName
                 + "\": " + e.getMessage());
             return null;
         }
 
         if (!replaceFile(temp, fontFile)) {
-            temp.delete();
+            ColorSchemeUtils.deleteTempFileQuietly(temp);
             Logger.logError(LOG_TAG, "Failed to store the cached font \"" + fontFile + "\"");
             return null;
         }
@@ -625,19 +618,12 @@ public final class FontUtils {
 
     /** Remove font preview caches of other styling versions, keeping {@code keepName}. */
     private static void deleteStaleFontCaches(@NonNull File cacheRoot, @NonNull String keepName) {
-        final File[] versions = cacheRoot.listFiles();
-        if (versions == null) {
-            return;
-        }
-        for (File version : versions) {
+        for (File version : FileUtils.listFilesOrEmpty(cacheRoot)) {
             if (keepName.equals(version.getName())) {
                 continue;
             }
-            final File[] fonts = version.listFiles();
-            if (fonts != null) {
-                for (File font : fonts) {
-                    font.delete();
-                }
+            for (File font : FileUtils.listFilesOrEmpty(version)) {
+                font.delete();
             }
             version.delete();
         }
@@ -662,32 +648,9 @@ public final class FontUtils {
             return !fontFile.exists();
         }
 
-        final InputStream in;
-        if (fileName.startsWith(IMPORTED_FONT_PREFIX)) {
-            final File imported = importedFontFile(fileName);
-            if (imported == null || !imported.isFile()) {
-                return false;
-            }
-            try {
-                in = new FileInputStream(imported);
-            } catch (IOException e) {
-                Logger.logError(LOG_TAG, "Failed to open imported font \"" + fileName
-                    + "\": " + e.getMessage());
-                return false;
-            }
-        } else {
-            final Context stylingContext = ColorSchemeUtils.getStylingContext(context);
-            if (stylingContext == null) {
-                return false;
-            }
-            try {
-                in = stylingContext.getAssets()
-                    .open(STYLING_FONTS_ASSET_DIR + "/" + fileName);
-            } catch (IOException e) {
-                Logger.logError(LOG_TAG, "Failed to apply Termux:Style font \"" + fileName
-                    + "\": " + e.getMessage());
-                return false;
-            }
+        final InputStream in = openSelectedFont(context, fileName);
+        if (in == null) {
+            return false;
         }
 
         try (InputStream stream = in) {
@@ -695,6 +658,35 @@ public final class FontUtils {
         } catch (IOException e) {
             Logger.logError(LOG_TAG, "Failed to apply font \"" + fileName + "\": " + e.getMessage());
             return false;
+        }
+    }
+
+    @Nullable
+    private static InputStream openSelectedFont(@Nullable Context context, @NonNull String fileName) {
+        final boolean imported = fileName.startsWith(IMPORTED_FONT_PREFIX);
+        final File importedFile;
+        final Context stylingContext;
+        if (imported) {
+            importedFile = importedFontFile(fileName);
+            if (importedFile == null || !importedFile.isFile()) {
+                return null;
+            }
+            stylingContext = null;
+        } else {
+            importedFile = null;
+            stylingContext = ColorSchemeUtils.getStylingContext(context);
+            if (stylingContext == null) {
+                return null;
+            }
+        }
+        try {
+            return imported
+                ? new FileInputStream(importedFile)
+                : stylingContext.getAssets().open(STYLING_FONTS_ASSET_DIR + "/" + fileName);
+        } catch (IOException e) {
+            Logger.logError(LOG_TAG, (imported ? "Failed to open imported font \""
+                : "Failed to apply Termux:Style font \"") + fileName + "\": " + e.getMessage());
+            return null;
         }
     }
 
@@ -708,10 +700,7 @@ public final class FontUtils {
         final File dir = fontDir != null ? fontDir : new File(".");
         File temp = null;
         try {
-            temp = File.createTempFile(".font-apply-", ".tmp", dir);
-            try (FileOutputStream out = new FileOutputStream(temp)) {
-                ColorSchemeUtils.copyStream(in, out);
-            }
+            temp = FileUtils.createTempFileFromStream(dir, ".font-apply-", in);
             if (!replaceFile(temp, fontFile)) {
                 Logger.logError(LOG_TAG, "Failed to store the terminal font \"" + fontFile + "\"");
                 return false;
@@ -719,9 +708,7 @@ public final class FontUtils {
             temp = null;
             return true;
         } finally {
-            if (temp != null) {
-                temp.delete();
-            }
+            ColorSchemeUtils.deleteTempFileQuietly(temp);
         }
     }
 

@@ -27,12 +27,7 @@ public abstract class DebuggingPreferencesFragmentBase extends TermuxPreferenceF
     protected abstract TermuxPluginDebuggingPreferences buildPreferences(@NonNull Context context);
 
     @Override
-    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-        Context context = getContext();
-        if (context == null) {
-            return;
-        }
-
+    protected void onCreatePreferencesWithContext(Bundle savedInstanceState, String rootKey, Context context) {
         TermuxPluginDebuggingPreferences preferences = buildPreferences(context);
         setupPreferences(new DebuggingPreferencesDataStore(context, preferences),
             getPreferencesResId(), rootKey);

@@ -2,7 +2,6 @@ package com.termux.app.terminal.session;
 
 import android.annotation.SuppressLint;
 import android.content.Context;
-import android.content.SharedPreferences;
 import android.media.AudioManager;
 import android.os.Environment;
 import android.view.InputDevice;
@@ -17,7 +16,6 @@ import androidx.appcompat.app.AlertDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
-import com.termux.app.terminal.shared.ScrollCachePrefixFilter;
 import com.termux.shared.file.FileUtils;
 import com.termux.shared.interact.MessageDialogUtils;
 import com.termux.shared.interact.ToastUtils;
@@ -34,7 +32,7 @@ import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.models.ReportInfo;
-import com.termux.app.models.UserAction;
+import com.termux.shared.termux.models.UserAction;
 import com.termux.app.terminal.io.KeyboardShortcut;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 import com.termux.shared.data.DataUtils;
@@ -59,7 +57,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 
 public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
@@ -135,29 +132,6 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     private List<KeyboardShortcut> mSessionShortcuts;
 
     private static final String LOG_TAG = "TermuxTerminalViewClient";
-    /**
-     * Cached scroll-cache preferences and the last session decision. The renderer asks every
-     * scroll frame; the SharedPreferences listener invalidates the preference snapshot, while the
-     * session name/title check keeps rule matching off the per-frame path.
-     */
-    private final SharedPreferences.OnSharedPreferenceChangeListener mScrollCachePrefsListener =
-        (prefs, key) -> {
-            if (TermuxPreferenceConstants.TERMUX_APP.KEY_SCROLL_CACHE_ENABLED.equals(key)
-                    || TermuxPreferenceConstants.TERMUX_APP.KEY_SCROLL_CACHE_EXCLUDED_PREFIXES
-                        .equals(key)) {
-                mScrollCachePrefsLoaded = false;
-                mCachedScrollCacheSession = null;
-            }
-        };
-    private boolean mScrollCachePrefsLoaded;
-    private boolean mScrollCacheEnabled;
-    @Nullable
-    private String mScrollCacheExcludedPrefixes;
-    @Nullable
-    private TerminalSession mCachedScrollCacheSession;
-    @Nullable
-    private String mCachedScrollCacheLabelSource;
-    private boolean mCachedHeavyScrollCachesEnabled;
 
 
     public TermuxTerminalViewClient(TermuxActivity activity, TermuxTerminalSessionActivityClient termuxTerminalSessionActivityClient) {
@@ -177,9 +151,6 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
      */
     public void onCreate() {
         onReloadProperties();
-        mActivity.getSharedPreferences(TermuxConstants.TERMUX_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION,
-            Context.MODE_PRIVATE).registerOnSharedPreferenceChangeListener(
-                mScrollCachePrefsListener);
 
         // The active terminal view is owned by the ViewPager2 and is only bound once a page is
         // selected (after the session list is populated in onServiceConnected). When onCreate() runs
@@ -276,11 +247,6 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
      * clears cold-start flags so no posted runnable retains the destroyed activity.
      */
     public void onDestroy() {
-        mActivity.getSharedPreferences(TermuxConstants.TERMUX_DEFAULT_PREFERENCES_FILE_BASENAME_WITHOUT_EXTENSION,
-            Context.MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(
-                mScrollCachePrefsListener);
-        mScrollCachePrefsLoaded = false;
-        mCachedScrollCacheSession = null;
         cancelStartupSoftKeyboardReassert();
         TerminalView active = mActivity.getTerminalView();
         if (active != null) {
@@ -783,11 +749,6 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     @Override
-    public boolean onLongPress(MotionEvent event) {
-        return false;
-    }
-
-    @Override
     public boolean shouldSelectLineOnLongPress() {
         TermuxAppSharedPreferences prefs = getPreferences();
         return prefs != null && prefs.isTerminalSelectLineOnLongPressEnabled();
@@ -815,45 +776,6 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     public boolean shouldHapticOnScrollbarMark() {
         TermuxAppSharedPreferences prefs = getPreferences();
         return prefs == null || prefs.isTerminalHapticScrollbarMarkEnabled();
-    }
-
-    @Override
-    public boolean shouldEnableHeavyScrollCaches(@Nullable TerminalSession session) {
-        if (!mScrollCachePrefsLoaded) {
-            TermuxAppSharedPreferences prefs = getPreferences();
-            if (prefs == null) {
-                return false;
-            }
-            mScrollCacheEnabled = prefs.isScrollCacheEnabled(false);
-            mScrollCacheExcludedPrefixes = mScrollCacheEnabled
-                ? prefs.getScrollCacheExcludedPrefixes(false) : null;
-            mScrollCachePrefsLoaded = true;
-            mCachedScrollCacheSession = null;
-        }
-        if (!mScrollCacheEnabled) {
-            return false;
-        }
-        if (session == null) {
-            return true;
-        }
-        final String name = session.mSessionName;
-        final String labelSource;
-        if (name != null && !name.isEmpty()) {
-            labelSource = name;
-        } else {
-            final String title = session.getTitle();
-            labelSource = title != null && !title.isEmpty() ? title : null;
-        }
-        if (session == mCachedScrollCacheSession
-                && Objects.equals(labelSource, mCachedScrollCacheLabelSource)) {
-            return mCachedHeavyScrollCachesEnabled;
-        }
-        final boolean enabled = !ScrollCachePrefixFilter.isExcluded(mActivity, session,
-            mScrollCacheExcludedPrefixes);
-        mCachedScrollCacheSession = session;
-        mCachedScrollCacheLabelSource = labelSource;
-        mCachedHeavyScrollCachesEnabled = enabled;
-        return enabled;
     }
 
     @Override
@@ -1344,15 +1266,18 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 && mActivity.getProperties().shouldSoftKeyboardBeHiddenOnStartup();
     }
 
-    private boolean hideKeyboardOnStartup(@NonNull TerminalView terminalView) {
-        Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on startup");
-        // Required to keep keyboard hidden at app startup while the window gains focus
+    private void applyStartupHiddenState(@NonNull TerminalView terminalView) {
+        // Required to keep keyboard hidden at app startup while the window gains focus.
         KeyboardUtils.setSoftKeyboardAlwaysHiddenFlags(mActivity);
-
         KeyboardUtils.hideSoftKeyboard(mActivity, terminalView);
         terminalView.requestFocus();
         // Record the intent as hidden so later startup reconciles agree with the hide.
         mActivity.getTextInputState().setSoftKeyboardVisibleIntent(false);
+    }
+
+    private boolean hideKeyboardOnStartup(@NonNull TerminalView terminalView) {
+        Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on startup");
+        applyStartupHiddenState(terminalView);
         return true;
     }
 
@@ -1471,10 +1396,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         }
 
         // Idempotent with the onResume() pre-set; re-assert in case a recreate/restore cleared it.
-        KeyboardUtils.setSoftKeyboardAlwaysHiddenFlags(mActivity);
-        KeyboardUtils.hideSoftKeyboard(mActivity, terminalView);
-        terminalView.requestFocus();
-        mActivity.getTextInputState().setSoftKeyboardVisibleIntent(false);
+        applyStartupHiddenState(terminalView);
         TerminalSession session = mActivity.getCurrentSession();
         if (session != null)
         {

@@ -309,16 +309,23 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized int append(byte[] data, int offset, int length) {
+        if (!validateBufferOperation("append", data, offset, length)) {
+            return 0;
+        }
+        return GhosttyNative.nativeAppend(mNativeHandle, data, offset, length);
+    }
+
+    private boolean validateBufferOperation(String operation, byte[] data, int offset,
+                                            int length) {
         validateRange(data, offset, length);
         if (length == 0) {
-            return 0;
+            return false;
         }
         if (mNativeHandle == 0) {
-            GhosttyLog.warn("append called on a closed terminal content");
-            return 0;
+            GhosttyLog.warn(operation + " called on a closed terminal content");
+            return false;
         }
-
-        return GhosttyNative.nativeAppend(mNativeHandle, data, offset, length);
+        return true;
     }
 
     public synchronized long getCompressionActivity() {
@@ -390,15 +397,9 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized int drainPendingOutput(byte[] buffer, int offset, int length) {
-        validateRange(buffer, offset, length);
-        if (length == 0) {
+        if (!validateBufferOperation("drainPendingOutput", buffer, offset, length)) {
             return 0;
         }
-        if (mNativeHandle == 0) {
-            GhosttyLog.warn("drainPendingOutput called on a closed terminal content");
-            return 0;
-        }
-
         return GhosttyNative.nativeDrainPendingOutput(mNativeHandle, buffer, offset, length);
     }
 
@@ -731,23 +732,17 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         int requiredBytes;
 
         synchronized (this) {
-            if (mNativeHandle == 0) {
-                GhosttyLog.warn("fillSnapshot called on a closed terminal content");
+            nativeHandle = nativeHandleOrWarn("fillSnapshot");
+            if (nativeHandle == 0) {
                 return 0;
             }
-            nativeHandle = mNativeHandle;
             requiredBytes = fillNativeSnapshot(nativeHandle, snapshot, FILL_SCREEN_SNAPSHOT,
                 "nativeFillSnapshotCurrentViewport");
         }
 
         long nativeFillDurationNanos = SystemClock.elapsedRealtimeNanos() - snapshotStartNanos;
-        try {
-            snapshot.markNativeSnapshot(requiredBytes);
-            snapshot.applyCursorBlinkState(mCursorBlinkingEnabled, mCursorBlinkState);
-        } catch (RuntimeException error) {
-            GhosttyLog.error("markNativeSnapshot failed required=" + requiredBytes, error);
-            throw error;
-        }
+        markNativeSnapshot(snapshot, requiredBytes, "markNativeSnapshot");
+        snapshot.applyCursorBlinkState(mCursorBlinkingEnabled, mCursorBlinkState);
 
         long totalDurationNanos = SystemClock.elapsedRealtimeNanos() - snapshotStartNanos;
         long parseDurationNanos = Math.max(0L, totalDurationNanos - nativeFillDurationNanos);
@@ -761,26 +756,36 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
             throw new IllegalArgumentException("snapshot must not be null");
         }
 
-        long nativeHandle;
         int requiredBytes;
         synchronized (this) {
-            if (mNativeHandle == 0) {
-                GhosttyLog.warn("fillViewportLinks called on a closed terminal content");
+            long nativeHandle = nativeHandleOrWarn("fillViewportLinks");
+            if (nativeHandle == 0) {
                 return 0;
             }
-            nativeHandle = mNativeHandle;
             requiredBytes = fillNativeSnapshot(nativeHandle, snapshot, FILL_VIEWPORT_LINKS,
                 "nativeFillViewportLinks");
         }
 
+        markNativeSnapshot(snapshot, requiredBytes, "markNativeViewportLinkSnapshot");
+        return requiredBytes;
+    }
+
+    /** Must be called while holding this instance's lock. */
+    private long nativeHandleOrWarn(String methodName) {
+        if (mNativeHandle == 0) {
+            GhosttyLog.warn(methodName + " called on a closed terminal content");
+        }
+        return mNativeHandle;
+    }
+
+    private static void markNativeSnapshot(NativeSnapshotBuffer snapshot, int requiredBytes,
+                                           String errorLabel) {
         try {
             snapshot.markNativeSnapshot(requiredBytes);
         } catch (RuntimeException error) {
-            GhosttyLog.error("markNativeViewportLinkSnapshot failed required=" + requiredBytes, error);
+            GhosttyLog.error(errorLabel + " failed required=" + requiredBytes, error);
             throw error;
         }
-
-        return requiredBytes;
     }
 
     private static int fillNativeSnapshot(long nativeHandle, NativeSnapshotBuffer snapshot,

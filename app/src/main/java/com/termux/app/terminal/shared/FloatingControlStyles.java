@@ -59,6 +59,19 @@ public final class FloatingControlStyles {
         return states;
     }
 
+    /** Stroked oval with {@code activeFill} on press/focus/selection and {@code idleColor} at rest. */
+    @NonNull
+    public static StateListDrawable createOvalStateListDrawable(int idleColor, int activeFill,
+                                                               int strokePx, int strokeColor) {
+        GradientDrawable active = createOvalDrawable(activeFill, strokePx, strokeColor);
+        StateListDrawable states = new StateListDrawable();
+        states.addState(new int[]{android.R.attr.state_pressed}, active);
+        states.addState(new int[]{android.R.attr.state_focused}, active);
+        states.addState(new int[]{android.R.attr.state_selected}, active);
+        states.addState(new int[]{}, createOvalDrawable(idleColor, strokePx, strokeColor));
+        return states;
+    }
+
     /**
      * Style the button with the given id like the input-panel toggle: fill/stroke, press/focus
      * states, icon tint and shadow. Does nothing when the activity has no such button.
@@ -78,15 +91,10 @@ public final class FloatingControlStyles {
     private static void applyFloatingButtonStyle(ImageButton button, int fill, int stroke,
                                                  int strokePx, int textColor, int elevationPx,
                                                  int shadowColor) {
-        final GradientDrawable active = createOvalDrawable(stroke, strokePx, stroke);
-        final StateListDrawable states = new StateListDrawable();
-        states.addState(new int[]{android.R.attr.state_pressed}, active);
-        states.addState(new int[]{android.R.attr.state_focused}, active);
         // The add-session buttons hold the active fill with state_selected for the whole swipe,
         // including the frames after the finger has left the button's bounds.
-        states.addState(new int[]{android.R.attr.state_selected}, active);
-        states.addState(new int[]{}, createOvalDrawable(fill, strokePx, stroke));
-        applyCircleButtonStyle(button, states, textColor);
+        applyCircleButtonStyle(button,
+                createOvalStateListDrawable(fill, stroke, strokePx, stroke), textColor);
         FloatingShadow.apply(button, elevationPx, shadowColor);
     }
 

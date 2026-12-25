@@ -7,7 +7,6 @@ import android.graphics.drawable.StateListDrawable;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.BaseAdapter;
 import android.widget.CheckedTextView;
 import android.widget.TextView;
 
@@ -15,6 +14,7 @@ import androidx.annotation.NonNull;
 import androidx.core.widget.TextViewCompat;
 
 import com.termux.shared.R;
+import com.termux.shared.view.PositionIdAdapter;
 
 /**
  * Rows of the color-scheme picker, painted in <b>their own</b> terminal colors (background /
@@ -25,7 +25,7 @@ import com.termux.shared.R;
  * {@code ?android:attr/listChoiceIndicatorSingle} and tinted to the row's foreground. The
  * "Add color scheme" row is a plain text row of its own view type.
  */
-public final class ColorSchemePreviewAdapter extends BaseAdapter {
+public final class ColorSchemePreviewAdapter extends PositionIdAdapter {
 
     private static final int VIEW_TYPE_SCHEME = 0;
     private static final int VIEW_TYPE_ADD = 1;
@@ -82,11 +82,6 @@ public final class ColorSchemePreviewAdapter extends BaseAdapter {
     @Override
     public Object getItem(int position) {
         return mSchemeNames[position];
-    }
-
-    @Override
-    public long getItemId(int position) {
-        return position;
     }
 
     @Override

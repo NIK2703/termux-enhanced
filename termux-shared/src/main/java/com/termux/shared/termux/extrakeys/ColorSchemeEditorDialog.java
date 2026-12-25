@@ -7,8 +7,6 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.DialogInterface;
 import android.net.Uri;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.Window;
@@ -24,6 +22,7 @@ import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.termux.shared.activities.SimpleTextWatcher;
 import com.termux.shared.R;
 import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.logger.Logger;
@@ -121,49 +120,27 @@ public final class ColorSchemeEditorDialog {
             nameInput.setSelection(nameInput.length());
         }
 
-        foregroundSwatch.setOnClickListener(v ->
-            ColorPickerDialog.show(dialogContext, colors[FOREGROUND_INDEX], picked -> {
-                colors[FOREGROUND_INDEX] = picked;
-                refreshViews.run();
-                updateText(textInput, updatingText, formatProperties(colors));
-            }));
-
-        backgroundSwatch.setOnClickListener(v ->
-            ColorPickerDialog.show(dialogContext, colors[BACKGROUND_INDEX], picked -> {
-                colors[BACKGROUND_INDEX] = picked;
-                refreshViews.run();
-                updateText(textInput, updatingText, formatProperties(colors));
-            }));
+        bindSwatch(dialogContext, foregroundSwatch, colors, FOREGROUND_INDEX, refreshViews,
+            textInput, updatingText);
+        bindSwatch(dialogContext, backgroundSwatch, colors, BACKGROUND_INDEX, refreshViews,
+            textInput, updatingText);
 
         paletteView.setOnCellClickListener((index, color) ->
             ColorPickerDialog.show(dialogContext, color, picked -> {
                 if (index >= 0 && index < ColorSchemePaletteView.CELL_COUNT) {
                     colors[PALETTE_OFFSET + index] = picked;
-                    refreshViews.run();
-                    updateText(textInput, updatingText, formatProperties(colors));
+                    publishColorChange(refreshViews, textInput, updatingText, colors);
                 }
             }));
 
-        textInput.addTextChangedListener(new TextWatcher() {
-            @Override
-            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-
-            @Override
-            public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                if (updatingText[0]) {
-                    return;
-                }
-                final int[] parsed = new int[COLOR_COUNT];
-                if (parseProperties(s.toString(), parsed)) {
-                    System.arraycopy(parsed, 0, colors, 0, COLOR_COUNT);
-                    refreshViews.run();
-                    textInput.setError(null);
-                }
+        textInput.addTextChangedListener(SimpleTextWatcher.ignoringWhileSuppressed(updatingText, s -> {
+            final int[] parsed = new int[COLOR_COUNT];
+            if (parseProperties(s.toString(), parsed)) {
+                System.arraycopy(parsed, 0, colors, 0, COLOR_COUNT);
+                refreshViews.run();
+                textInput.setError(null);
             }
-        });
+        }));
 
         final MaterialAlertDialogBuilder builder = new MaterialAlertDialogBuilder(dialogContext)
             .setTitle(isEdit ? R.string.color_scheme_editor_edit_title
@@ -201,9 +178,7 @@ public final class ColorSchemeEditorDialog {
             }
             final String pastedText = pasted.toString();
             final int[] parsed = new int[COLOR_COUNT];
-            if (!parseProperties(pastedText, parsed)) {
-                textInput.setError(dialogContext.getString(
-                    R.string.color_scheme_editor_invalid));
+            if (!parsePropertiesOrSetError(dialogContext, textInput, pastedText, parsed)) {
                 return;
             }
             textInput.setText(pastedText);
@@ -244,10 +219,8 @@ public final class ColorSchemeEditorDialog {
                     if (uri == null) {
                         return;
                     }
-                    final int[] parsed = new int[COLOR_COUNT];
-                    if (!parseProperties(textInput.getText().toString(), parsed)) {
-                        textInput.setError(dialogContext.getString(
-                            R.string.color_scheme_editor_invalid));
+                    final int[] parsed = parseColorsOrNull(dialogContext, textInput);
+                    if (parsed == null) {
                         return;
                     }
                     if (!writeTextToUri(dialogContext, uri, formatProperties(parsed))) {
@@ -262,10 +235,8 @@ public final class ColorSchemeEditorDialog {
             importButton.setOnClickListener(v ->
                 importLauncher.launch(new String[]{"*/*"}));
             exportButton.setOnClickListener(v -> {
-                final int[] parsed = new int[COLOR_COUNT];
-                if (!parseProperties(textInput.getText().toString(), parsed)) {
-                    textInput.setError(dialogContext.getString(
-                        R.string.color_scheme_editor_invalid));
+                final int[] parsed = parseColorsOrNull(dialogContext, textInput);
+                if (parsed == null) {
                     return;
                 }
                 exportLauncher.launch(EXPORT_FILE_NAME);
@@ -284,10 +255,8 @@ public final class ColorSchemeEditorDialog {
                 if (editEntry == null) {
                     return;
                 }
-                final boolean selectedCurrent =
-                    editEntry.equals(ColorSchemeUtils.getSelectedSchemeName(context, isNight));
-                final boolean selectedOther =
-                    editEntry.equals(ColorSchemeUtils.getSelectedSchemeName(context, !isNight));
+                final boolean selectedCurrent = isSelectedScheme(context, editEntry, isNight);
+                final boolean selectedOther = isSelectedScheme(context, editEntry, !isNight);
                 if (!ColorSchemeUtils.deleteCustomScheme(editEntry)) {
                     ToastUtils.showToast(dialogContext,
                         dialogContext.getString(R.string.color_scheme_delete_failed), true);
@@ -305,10 +274,7 @@ public final class ColorSchemeEditorDialog {
                 }
                 ToastUtils.showToast(dialogContext,
                     dialogContext.getString(R.string.color_scheme_deleted), false);
-                dialog.dismiss();
-                if (selectedCurrent && onApplied != null) {
-                    onApplied.run();
-                }
+                dismissAndNotifyApplied(dialog, selectedCurrent, onApplied);
             });
         }
 
@@ -329,9 +295,8 @@ public final class ColorSchemeEditorDialog {
                 return;
             }
             nameInput.setError(null);
-            final int[] parsed = new int[COLOR_COUNT];
-            if (!parseProperties(textInput.getText().toString(), parsed)) {
-                textInput.setError(dialogContext.getString(R.string.color_scheme_editor_invalid));
+            final int[] parsed = parseColorsOrNull(dialogContext, textInput);
+            if (parsed == null) {
                 return;
             }
             final String propertiesText = formatProperties(parsed);
@@ -345,10 +310,8 @@ public final class ColorSchemeEditorDialog {
                         R.string.color_scheme_editor_save_failed));
                     return;
                 }
-                final boolean selectedCurrent =
-                    editEntry.equals(ColorSchemeUtils.getSelectedSchemeName(context, isNight));
-                final boolean selectedOther =
-                    editEntry.equals(ColorSchemeUtils.getSelectedSchemeName(context, !isNight));
+                final boolean selectedCurrent = isSelectedScheme(context, editEntry, isNight);
+                final boolean selectedOther = isSelectedScheme(context, editEntry, !isNight);
                 if (selectedCurrent && !ColorSchemeUtils.applyStylingScheme(
                         context, isNight, editEntry)) {
                     textInput.setError(dialogContext.getString(
@@ -358,10 +321,7 @@ public final class ColorSchemeEditorDialog {
                 if (selectedOther) {
                     ColorSchemeUtils.applyStylingScheme(context, !isNight, editEntry);
                 }
-                dialog.dismiss();
-                if (selectedCurrent && onApplied != null) {
-                    onApplied.run();
-                }
+                dismissAndNotifyApplied(dialog, selectedCurrent, onApplied);
                 return;
             }
             final String entry = ColorSchemeUtils.saveNewCustomScheme(schemeName, propertiesText);
@@ -379,11 +339,44 @@ public final class ColorSchemeEditorDialog {
                 return;
             }
             ColorSchemeUtils.persistSelection(isNight, entry);
-            dialog.dismiss();
-            if (onApplied != null) {
-                onApplied.run();
-            }
+            dismissAndNotifyApplied(dialog, true, onApplied);
         });
+    }
+
+    private static void dismissAndNotifyApplied(@NonNull AlertDialog dialog,
+                                                boolean selectedCurrent,
+                                                @Nullable Runnable onApplied) {
+        dialog.dismiss();
+        if (selectedCurrent && onApplied != null) {
+            onApplied.run();
+        }
+    }
+
+    @Nullable
+    private static int[] parseColorsOrNull(@NonNull Context dialogContext,
+                                           @NonNull EditText textInput) {
+        final int[] parsed = new int[COLOR_COUNT];
+        if (!parsePropertiesOrSetError(dialogContext, textInput,
+                textInput.getText().toString(), parsed)) {
+            return null;
+        }
+        return parsed;
+    }
+
+    private static boolean parsePropertiesOrSetError(@NonNull Context context,
+                                                     @NonNull EditText textInput,
+                                                     @NonNull String text,
+                                                     @NonNull int[] parsed) {
+        if (parseProperties(text, parsed)) {
+            return true;
+        }
+        textInput.setError(context.getString(R.string.color_scheme_editor_invalid));
+        return false;
+    }
+
+    private static boolean isSelectedScheme(@NonNull Context context, @NonNull String schemeName,
+                                            boolean isNight) {
+        return schemeName.equals(ColorSchemeUtils.getSelectedSchemeName(context, isNight));
     }
 
     @Nullable
@@ -404,11 +397,7 @@ public final class ColorSchemeEditorDialog {
 
     @Nullable
     private static String readTextFromUri(@NonNull Context context, @NonNull Uri uri) {
-        final ContentResolver resolver = context.getContentResolver();
-        if (resolver == null) {
-            return null;
-        }
-        try (InputStream in = resolver.openInputStream(uri)) {
+        try (InputStream in = ColorSchemeUtils.openUriInputStream(context, uri)) {
             if (in == null) {
                 return null;
             }
@@ -469,6 +458,26 @@ public final class ColorSchemeEditorDialog {
         paletteView.setPalette(palette);
         paletteView.setFrameColor(ColorSchemePreview.blend(
             colors[BACKGROUND_INDEX], colors[FOREGROUND_INDEX], FRAME_BLEND));
+    }
+
+
+    private static void bindSwatch(@NonNull Context dialogContext, @NonNull View swatch,
+                                   @NonNull int[] colors, int colorIndex,
+                                   @NonNull Runnable refreshViews, @NonNull EditText textInput,
+                                   @NonNull boolean[] updatingText) {
+        swatch.setOnClickListener(v ->
+            ColorPickerDialog.show(dialogContext, colors[colorIndex], picked -> {
+                colors[colorIndex] = picked;
+                publishColorChange(refreshViews, textInput, updatingText, colors);
+            }));
+    }
+
+    private static void publishColorChange(@NonNull Runnable refreshViews,
+                                           @NonNull EditText textInput,
+                                           @NonNull boolean[] updatingText,
+                                           @NonNull int[] colors) {
+        refreshViews.run();
+        updateText(textInput, updatingText, formatProperties(colors));
     }
 
     private static void updateText(@NonNull EditText input, @NonNull boolean[] updatingText,

@@ -94,6 +94,8 @@ public final class TermuxActivityPopupController {
 
     // History popup state
     private final java.util.ArrayList<View> mHistoryItemViews = new java.util.ArrayList<>();
+    /** Bounded live view of the newest {@link TermuxAppConstants.History#MESSAGE_POPUP_LIMIT} entries. */
+    @Nullable private java.util.List<String> mHistoryEntries = null;
     @Nullable private LinearLayout mHistoryActionRow = null;
     @Nullable private TextView mHistorySaveActionView = null;
     @Nullable private TextView mHistoryAndActionView = null;
@@ -179,6 +181,9 @@ public final class TermuxActivityPopupController {
         // callback was missed). Without this, the popup would show the
         // previous directory's history until the user sends a message.
         syncHistoryDirectory();
+        mHistoryEntries = mMessageHistoryCtrl == null ? null
+                : mMessageHistoryCtrl.getHistoryList(
+                        TermuxAppConstants.History.MESSAGE_POPUP_LIMIT);
 
         // Empty state detection: no history and no typed text.
         boolean historyAvailable = hasHistoryEntries();
@@ -232,6 +237,9 @@ public final class TermuxActivityPopupController {
     }
 
     private boolean hasHistoryEntries() {
+        if (mHistoryEntries != null) {
+            return !mHistoryEntries.isEmpty();
+        }
         return mMessageHistoryCtrl != null && !mMessageHistoryCtrl.getHistoryList().isEmpty();
     }
 
@@ -254,9 +262,9 @@ public final class TermuxActivityPopupController {
     }
 
     private void bindIndexedMessageRow(@NonNull View row, int index) {
-        if (mMessageHistoryCtrl != null
-                && index < mMessageHistoryCtrl.getHistoryList().size()) {
-            bindInteractiveMessageRow(row, mMessageHistoryCtrl.getHistoryList().get(index));
+        final java.util.List<String> history = mHistoryEntries;
+        if (history != null && index >= 0 && index < history.size()) {
+            bindInteractiveMessageRow(row, history.get(index));
         }
     }
 
@@ -335,10 +343,7 @@ public final class TermuxActivityPopupController {
         // P1: measure content FIRST so we know its height before showing — positions the popup
         // ABOVE the anchor in a single window transaction instead of showAsDropDown(below) +
         // update(above), which flashed one frame wrong and cost a second IPC/re-layout.
-        content.measure(
-                View.MeasureSpec.makeMeasureSpec(popupWidth, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int contentHeight = content.getMeasuredHeight();
+        int contentHeight = TermuxActivityUtils.measurePopupContent(content, popupWidth);
         int roomAbove = Math.max(mContext.getResources().getDimensionPixelSize(
                 R.dimen.history_popup_min_room_above),
                 anchorLoc[1] - mContext.getResources().getDimensionPixelSize(
@@ -606,7 +611,9 @@ public final class TermuxActivityPopupController {
             v.setOnTouchListener(null);
             v.setOnClickListener(null);
             v.setClickable(false);
-            animateHistoryRowAway(v, message);
+            final Object tag = v.getTag();
+            final int removedIndex = tag instanceof Integer ? (Integer) tag : -1;
+            animateHistoryRowAway(v, message, removedIndex);
         } else {
             v.animate().translationX(0f)
                     .setDuration(TermuxAppConstants.SwipeDelete.RESTORE_ANIM_MS).start();
@@ -642,9 +649,8 @@ public final class TermuxActivityPopupController {
         });
     }
 
-    private void animateHistoryRowAway(@NonNull View row, @NonNull String message) {
-        final int removedIndex = mMessageHistoryCtrl == null ? -1
-                : mMessageHistoryCtrl.getHistoryList().indexOf(message);
+    private void animateHistoryRowAway(@NonNull View row, @NonNull String message,
+                                       int removedIndex) {
         if (mMessageHistoryCtrl != null) {
             mMessageHistoryCtrl.removeMessage(message);
             // The row is already sliding away, so the autocomplete popup must not
@@ -742,10 +748,9 @@ public final class TermuxActivityPopupController {
         if (content == null) {
             return;
         }
-        content.measure(
-                View.MeasureSpec.makeMeasureSpec(mHistoryPopupWidthPx, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int height = Math.min(content.getMeasuredHeight(), mHistoryPopupMaxHeightPx);
+        int height = Math.min(
+                TermuxActivityUtils.measurePopupContent(content, mHistoryPopupWidthPx),
+                mHistoryPopupMaxHeightPx);
         if (height == mHistoryPopup.getHeight()) {
             return;
         }
@@ -783,9 +788,9 @@ public final class TermuxActivityPopupController {
             mHost.onInputHistoryAction(true, true);
         } else if (selected == MESSAGE_HISTORY_CLEAR_ONLY_TAG) {
             mHost.onInputHistoryAction(false, true);
-        } else if (selected >= 0 && mMessageHistoryCtrl != null
-                && selected < mMessageHistoryCtrl.getHistoryList().size()) {
-            mHost.onHistoryMessagePicked(mMessageHistoryCtrl.getHistoryList().get(selected));
+        } else if (selected >= 0 && mHistoryEntries != null
+                && selected < mHistoryEntries.size()) {
+            mHost.onHistoryMessagePicked(mHistoryEntries.get(selected));
         }
     }
 
@@ -816,7 +821,8 @@ public final class TermuxActivityPopupController {
         final int scrollBottom = loc[1] + mHistoryScroll.getHeight();
         if (rawY >= scrollTop && rawY <= scrollBottom) {
             for (View tv : mHistoryItemViews) {
-                if (!isInsideRow(tv, rawX, rawY, scrollTop, scrollLeft)) {
+                if (!TermuxActivityUtils.isPointInsideScrolledChild(
+                        tv, rawX, rawY, scrollTop, scrollLeft)) {
                     continue;
                 }
                 final int index = resolveHighlightIndex(tv, rawX, scrollLeft + tv.getLeft());
@@ -838,15 +844,6 @@ public final class TermuxActivityPopupController {
 
     private boolean isHistoryTracking() {
         return mHistoryScroll != null && isHistoryPopupShowing();
-    }
-
-    private static boolean isInsideRow(View tv, float rawX, float rawY,
-                                       int scrollTop, int scrollLeft) {
-        final int tvTop = scrollTop + tv.getTop();
-        final int tvBottom = tvTop + tv.getHeight();
-        final int tvLeft = scrollLeft + tv.getLeft();
-        final int tvRight = tvLeft + tv.getWidth();
-        return rawX >= tvLeft && rawX <= tvRight && rawY >= tvTop && rawY <= tvBottom;
     }
 
     private int resolveHighlightIndex(View tv, float rawX, int tvLeft) {
@@ -888,6 +885,7 @@ public final class TermuxActivityPopupController {
             mHistoryPopup = null;
         }
         mHistoryItemViews.clear();
+        mHistoryEntries = null;
         mHistoryScroll = null;
         mHistoryActionRow = null;
         mHistorySaveActionView = null;
@@ -972,19 +970,19 @@ public final class TermuxActivityPopupController {
                         MESSAGE_HISTORY_CLEAR_ALL_TAG, padH, padV);
 
                 // Thin separator below the clear all row to visually group it.
-                content.addView(createHistorySeparator(), new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        mController.mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider)));
+                addHistorySeparator(content);
             }
             if (mController.mMessageHistoryCtrl == null) {
                 return;
             }
             // Newest at the bottom (first reached by a swipe-up), oldest at the top. Render only
             // the newest TermuxAppConstants.History.MESSAGE_POPUP_LIMIT entries; older ones stay available to
-            // autocomplete. Iterate the slice in reverse so the newest is added last.
-            final java.util.List<String> history = mController.mMessageHistoryCtrl.getHistoryList();
-            final int visibleCount = Math.min(history.size(),
-                    TermuxAppConstants.History.MESSAGE_POPUP_LIMIT);
+            // autocomplete. The bounded view is already capped, so this loop never reads past it.
+            final java.util.List<String> history = mController.mHistoryEntries;
+            if (history == null) {
+                return;
+            }
+            final int visibleCount = history.size();
             for (int i = visibleCount - 1; i >= 0; i--) {
                 final String message = history.get(i);
                 FadeTextView tv = new FadeTextView(mController.mContext);
@@ -1013,6 +1011,12 @@ public final class TermuxActivityPopupController {
             return display;
         }
 
+        private void addHistorySeparator(@NonNull LinearLayout content) {
+            content.addView(createHistorySeparator(), new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    mController.mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider)));
+        }
+
         private void addInputActionRowIfNeeded(@NonNull LinearLayout content,
                                                @NonNull String inputText, int padH, int padV) {
             // Blank or already saved: show only Clear.
@@ -1025,9 +1029,7 @@ public final class TermuxActivityPopupController {
         private void addInputActionRow(@NonNull LinearLayout content, @NonNull String inputText,
                                        int padH, int padV) {
             if (mController.hasHistoryEntries()) {
-                content.addView(createHistorySeparator(), new LinearLayout.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        mController.mContext.getResources().getDimensionPixelSize(R.dimen.history_popup_divider)));
+                addHistorySeparator(content);
             }
             if (isClearOnlyMessage(inputText)) {
                 addSyntheticHistoryRow(content, mController.mContext.getString(R.string.input_history_clear),
@@ -1187,62 +1189,56 @@ public final class TermuxActivityPopupController {
 
         private boolean handleSessionContextAction(int itemId, @Nullable TerminalSession session,
                                                   @Nullable TerminalView terminalView) {
-            boolean handled = true;
             switch (itemId) {
                 case TermuxAppConstants.ContextMenu.SELECT_URL:
                     mController.mHost.showUrlSelection();
-                    break;
+                    return true;
                 case TermuxAppConstants.ContextMenu.SHARE_TRANSCRIPT:
                     mController.mHost.shareSessionTranscript();
-                    break;
+                    return true;
                 case TermuxAppConstants.ContextMenu.SHARE_SELECTED_TEXT:
                     mController.mHost.shareSelectedText();
-                    break;
+                    return true;
                 case TermuxAppConstants.ContextMenu.AUTOFILL_USERNAME:
                     requestAutoFill(terminalView, true);
-                    break;
+                    return true;
                 case TermuxAppConstants.ContextMenu.AUTOFILL_PASSWORD:
                     requestAutoFill(terminalView, false);
-                    break;
+                    return true;
                 case TermuxAppConstants.ContextMenu.RESET_TERMINAL:
                     mController.mHost.onResetTerminalSession(session);
-                    break;
+                    return true;
                 case TermuxAppConstants.ContextMenu.KILL_PROCESS:
                     mController.mHost.showKillSessionDialog(session);
-                    break;
+                    return true;
                 default:
-                    handled = false;
-                    break;
+                    return false;
             }
-            return handled;
         }
 
         private boolean handleAppContextAction(int itemId) {
-            boolean handled = true;
             switch (itemId) {
                 case TermuxAppConstants.ContextMenu.STYLING:
                     showStylingDialog();
-                    break;
+                    return true;
                 case TermuxAppConstants.ContextMenu.FONT:
                     showFontPicker();
-                    break;
+                    return true;
                 case TermuxAppConstants.ContextMenu.TOGGLE_KEEP_SCREEN_ON:
                     mController.mHost.toggleKeepScreenOn();
-                    break;
+                    return true;
                 case TermuxAppConstants.ContextMenu.HELP:
                     mController.mHost.startHelpActivity();
-                    break;
+                    return true;
                 case TermuxAppConstants.ContextMenu.SETTINGS:
                     mController.mHost.startSettingsActivity();
-                    break;
+                    return true;
                 case TermuxAppConstants.ContextMenu.REPORT:
                     mController.mHost.reportIssueFromTranscript();
-                    break;
+                    return true;
                 default:
-                    handled = false;
-                    break;
+                    return false;
             }
-            return handled;
         }
 
         private static void requestAutoFill(@Nullable TerminalView terminalView, boolean username) {

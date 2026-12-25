@@ -357,6 +357,16 @@ public final class KeyHandler {
         'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y'
     };
 
+    private static final String[] NUMPAD_CURSOR_APP_SEQUENCES = {
+        null, "\033OF", "\033OB", null, "\033OD", null, "\033OC", "\033OH", "\033OA", null
+    };
+    private static final String[] NUMPAD_CURSOR_NORMAL_SEQUENCES = {
+        null, "\033[F", "\033[B", null, "\033[D", null, "\033[C", "\033[H", "\033[A", null
+    };
+    private static final char[] NUMPAD_CURSOR_FINALS = {
+        0, 'F', 'B', 0, 'D', 0, 'C', 'H', 'A', 0
+    };
+
     private static String numpadDigit(int digit, int keyMode, boolean cursorApp,
                                       boolean keypadApplication, boolean numLockOn) {
         if (digit == 5 || numLockOn) {
@@ -370,26 +380,18 @@ public final class KeyHandler {
                 // INSERT
                 return transformForModifiers("\033[2", keyMode, '~');
             case 1:
-                // END
-                return cursorOrModified(cursorApp, keyMode, "\033OF", "\033[F", "\033[1", 'F');
             case 2:
-                // DOWN
-                return cursorOrModified(cursorApp, keyMode, "\033OB", "\033[B", "\033[1", 'B');
+            case 4:
+            case 6:
+            case 7:
+            case 8:
+                // END/DOWN/LEFT/RIGHT/HOME/UP
+                return cursorOrModified(cursorApp, keyMode,
+                    NUMPAD_CURSOR_APP_SEQUENCES[digit], NUMPAD_CURSOR_NORMAL_SEQUENCES[digit],
+                    "\033[1", NUMPAD_CURSOR_FINALS[digit]);
             case 3:
                 // PGDN
                 return "\033[6~";
-            case 4:
-                // LEFT
-                return cursorOrModified(cursorApp, keyMode, "\033OD", "\033[D", "\033[1", 'D');
-            case 6:
-                // RIGHT
-                return cursorOrModified(cursorApp, keyMode, "\033OC", "\033[C", "\033[1", 'C');
-            case 7:
-                // HOME
-                return cursorOrModified(cursorApp, keyMode, "\033OH", "\033[H", "\033[1", 'H');
-            case 8:
-                // UP
-                return cursorOrModified(cursorApp, keyMode, "\033OA", "\033[A", "\033[1", 'A');
             case 9:
                 // PGUP
                 return "\033[5~";

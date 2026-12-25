@@ -62,11 +62,15 @@ final class SuggestionDismissals {
     void bindEpoch(@NonNull String epoch) {
         ensureLoaded();
         if (!epoch.equals(mEpoch)) {
-            mBits.clear();
-            mDirty = false;
-            mPrefs.edit().remove(PREF_KEY).apply();
+            clearStoredBits();
         }
         mEpoch = epoch;
+    }
+
+    private void clearStoredBits() {
+        mBits.clear();
+        mDirty = false;
+        mPrefs.edit().remove(PREF_KEY).apply();
     }
 
     /**
@@ -135,6 +139,10 @@ final class SuggestionDismissals {
                 changed = true;
             }
         }
+        persistIfChanged(changed);
+    }
+
+    private void persistIfChanged(boolean changed) {
         if (changed) {
             mDirty = true;
             persist();
@@ -170,18 +178,13 @@ final class SuggestionDismissals {
             newBits.or(oldBits);
             changed = true;
         }
-        if (changed) {
-            mDirty = true;
-            persist();
-        }
+        persistIfChanged(changed);
     }
 
     /** Forget every hidden suggestion without changing the history or its ids. */
     void clearAll() {
         ensureLoaded();
-        mBits.clear();
-        mDirty = false;
-        mPrefs.edit().remove(PREF_KEY).apply();
+        clearStoredBits();
     }
 
     boolean isEmpty() {

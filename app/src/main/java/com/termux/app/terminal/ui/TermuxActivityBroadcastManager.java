@@ -11,6 +11,7 @@ import android.content.IntentFilter;
 import androidx.annotation.NonNull;
 
 import com.termux.app.TermuxActivity;
+import com.termux.shared.receiver.SafeBroadcastReceiver;
 import com.termux.shared.termux.TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY;
 import com.termux.shared.termux.crash.TermuxCrashUtils;
 
@@ -54,6 +55,13 @@ public class TermuxActivityBroadcastManager {
         mActivity.unregisterReceiver(mReceiver);
     }
 
+    /** Send an app-scoped broadcast to live TermuxActivity receivers. */
+    public static void sendAppBroadcast(@NonNull Context context, @NonNull String action) {
+        Intent intent = new Intent(action);
+        intent.setPackage(context.getPackageName());
+        context.sendBroadcast(intent);
+    }
+
     /**
      * Ask a live {@link TermuxActivity} to re-apply the terminal font size in force for its current
      * orientation to every page its pager keeps bound, and to refresh an open session overview.
@@ -63,21 +71,15 @@ public class TermuxActivityBroadcastManager {
      * next time they are bound — which is also what happens after an activity recreate.
      */
     public static void notifyFontSizeChanged(@NonNull Context context) {
-        Intent intent = new Intent(TermuxAppConstants.Broadcasts.FONT_SIZE_CHANGED);
-        intent.setPackage(context.getPackageName());
-        context.sendBroadcast(intent);
+        sendAppBroadcast(context, TermuxAppConstants.Broadcasts.FONT_SIZE_CHANGED);
     }
 
     public static void notifyAutoCompleteSettingsChanged(@NonNull Context context) {
-        Intent intent = new Intent(TermuxAppConstants.Broadcasts.AUTOCOMPLETE_SETTINGS_CHANGED);
-        intent.setPackage(context.getPackageName());
-        context.sendBroadcast(intent);
+        sendAppBroadcast(context, TermuxAppConstants.Broadcasts.AUTOCOMPLETE_SETTINGS_CHANGED);
     }
 
     public static void notifyOsc133FiltersChanged(@NonNull Context context) {
-        Intent intent = new Intent(TermuxAppConstants.Broadcasts.OSC133_FILTERS_CHANGED);
-        intent.setPackage(context.getPackageName());
-        context.sendBroadcast(intent);
+        sendAppBroadcast(context, TermuxAppConstants.Broadcasts.OSC133_FILTERS_CHANGED);
     }
 
     public IntentFilter createIntentFilter() {
@@ -115,7 +117,7 @@ public class TermuxActivityBroadcastManager {
         }
     }
 
-    private static class TermuxActivityBroadcastReceiver extends BroadcastReceiver {
+    private static class TermuxActivityBroadcastReceiver extends SafeBroadcastReceiver {
 
         private final WeakReference<Activity> mActivityRef;
 
@@ -124,11 +126,7 @@ public class TermuxActivityBroadcastManager {
         }
 
         @Override
-        public void onReceive(Context context, Intent intent) {
-            if (intent == null) {
-                return;
-            }
-
+        protected void onReceiveNonNull(Context context, @NonNull Intent intent) {
             Activity activity = mActivityRef.get();
             if (!(activity instanceof TermuxActivity)) {
                 return;

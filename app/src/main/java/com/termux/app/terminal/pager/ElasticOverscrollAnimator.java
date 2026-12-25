@@ -1,13 +1,13 @@
 package com.termux.app.terminal.pager;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 
 import androidx.annotation.Nullable;
 
+import com.termux.view.support.AnimatorUtils;
 import com.termux.view.ElasticOverdrag;
 import com.termux.view.FiniteMath;
+import com.termux.app.terminal.overview.SessionOverviewMotion;
 
 /**
  * The fly-out and spring-back animators shared by every elastic over-drag surface.
@@ -86,10 +86,8 @@ public final class ElasticOverscrollAnimator {
             mHost.onImpactFinished();
             return;
         }
-        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
-        animator.setDuration(impact.durationMs);
-        // Linear: the samples ARE the timing. A stateless interpolator is not worth allocating.
-        animator.setInterpolator(ElasticOverdrag.LINEAR);
+        // Linear: the samples ARE the timing.
+        ValueAnimator animator = ElasticOverdrag.newLinearProgressAnimator(impact.durationMs);
         animator.addUpdateListener(animation -> {
             float progress = (Float) animation.getAnimatedValue();
             if (!FiniteMath.isFinite(progress)) {
@@ -98,12 +96,9 @@ public final class ElasticOverscrollAnimator {
             mHost.setRaw(firstEdge, mHost.clampRaw(baseRaw + impact.travelAt(progress)));
             mHost.applyDisplacement();
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                mImpact = null;
-                mHost.onImpactFinished();
-            }
+        AnimatorUtils.onEnd(animator, () -> {
+            mImpact = null;
+            mHost.onImpactFinished();
         });
         mImpact = animator;
         animator.start();
@@ -120,18 +115,13 @@ public final class ElasticOverscrollAnimator {
         }
         float max = mHost.maxPullPx();
         from = Math.max(-max, Math.min(max, from));
-        ValueAnimator animator = ValueAnimator.ofFloat(from, 0f);
-        animator.setDuration(ElasticOverdrag.SPRING_DURATION_MS);
-        animator.setInterpolator(ElasticOverdrag.SPRING);
+        ValueAnimator animator = ElasticOverdrag.newSpringBackAnimator(from);
         animator.addUpdateListener(animation ->
                 mHost.setTranslation((Float) animation.getAnimatedValue()));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                mSpring = null;
-                mHost.clearRaw();
-                mHost.setTranslation(0f);
-            }
+        AnimatorUtils.onEnd(animator, () -> {
+            mSpring = null;
+            mHost.clearRaw();
+            mHost.setTranslation(0f);
         });
         mSpring = animator;
         animator.start();
@@ -146,14 +136,9 @@ public final class ElasticOverscrollAnimator {
     private void cancelImpact() {
         ValueAnimator impact = mImpact;
         mImpact = null;
-        if (impact == null) {
-            return;
-        }
         // Unhook before cancelling: cancel() fires onAnimationEnd too, which would release into
         // the spring and fight whatever is taking over.
-        impact.removeAllUpdateListeners();
-        impact.removeAllListeners();
-        impact.cancel();
+        SessionOverviewMotion.cancel(impact);
     }
 
     private void cancelSpring() {
@@ -164,9 +149,7 @@ public final class ElasticOverscrollAnimator {
         }
         // Unhook before cancelling: cancel() fires onAnimationEnd too, which would snap the
         // content to the boundary mid-gesture.
-        spring.removeAllUpdateListeners();
-        spring.removeAllListeners();
-        spring.cancel();
+        SessionOverviewMotion.cancel(spring);
         // The spring drove the displacement directly, so the accumulators are stale — re-seed
         // them so a pull that interrupts the bounce continues from the position on screen.
         final float translation = mHost.translationPx();

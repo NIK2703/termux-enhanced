@@ -126,6 +126,18 @@ final class SuggestionEngine {
         if (pos.tier != 0) {
             return true;
         }
+        if (!scanFullEntries(snap, foldedLine, lineLen, maxCount, pos, out, seen)) {
+            return false;
+        }
+        pos.tier = 1;
+        pos.entry = 0;
+        pos.sentence = 0;
+        return true;
+    }
+
+    private static boolean scanFullEntries(@NonNull HistorySnapshot snap,
+            @NonNull char[] foldedLine, int lineLen, int maxCount, @NonNull ScanPos pos,
+            @NonNull List<Candidate> out, @NonNull Set<String> seen) {
         final String[] entries = snap.entries;
         for (int e = pos.entry; e < entries.length; e++) {
             final int windowEnd = snap.firstLineEnd(e);
@@ -139,9 +151,6 @@ final class SuggestionEngine {
                 return false;
             }
         }
-        pos.tier = 1;
-        pos.entry = 0;
-        pos.sentence = 0;
         return true;
     }
 
@@ -287,20 +296,11 @@ final class SuggestionEngine {
         }
 
         final char[] foldedLine = fold(text, lineStart, lineLen);
-        final String[] entries = snap.entries;
-        for (int e = pos.entry; e < entries.length; e++) {
-            final int windowEnd = snap.firstLineEnd(e);
-            if (snap.isFullDismissed(e)) {
-                continue;
-            }
-            if (matchesFull(snap, e, foldedLine, lineLen)) {
-                if (!appendFullCandidate(snap, e, entries, seen, maxCount, out, pos, windowEnd)) {
-                    return;
-                }
-            }
+        if (!scanFullEntries(snap, foldedLine, lineLen, maxCount, pos, out, seen)) {
+            return;
         }
         pos.tier = 1;
-        pos.entry = entries.length;
+        pos.entry = snap.entries.length;
         pos.sentence = 0;
         pos.atEnd = true;
     }

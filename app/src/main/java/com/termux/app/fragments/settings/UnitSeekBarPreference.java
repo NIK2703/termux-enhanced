@@ -76,17 +76,17 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
 
     public UnitSeekBarPreference(Context context, AttributeSet attrs) {
         super(context, attrs);
-        mUnit = readUnit(context, attrs);
-        mDivisor = readDivisor(context, attrs);
-        mMultiplier = readMultiplier(context, attrs);
-        mZeroText = readZeroText(context, attrs);
+        mUnit = readStringAttr(context, attrs, R.attr.valueUnit);
+        mDivisor = readPositiveIntAttr(context, attrs, R.attr.valueDivisor);
+        mMultiplier = readPositiveIntAttr(context, attrs, R.attr.valueMultiplier);
+        mZeroText = readStringAttr(context, attrs, R.attr.valueZeroText);
     }
 
-    private static int readMultiplier(Context context, AttributeSet attrs) {
+    private static int readPositiveIntAttr(Context context, AttributeSet attrs, int attrRes) {
         if (attrs == null) {
             return 1;
         }
-        TypedArray a = context.obtainStyledAttributes(attrs, new int[]{R.attr.valueMultiplier});
+        TypedArray a = context.obtainStyledAttributes(attrs, new int[]{attrRes});
         try {
             return Math.max(1, a.getInt(0, 1));
         } finally {
@@ -94,39 +94,14 @@ public class UnitSeekBarPreference extends SeekBarPreference implements TextWatc
         }
     }
 
-    private static String readZeroText(Context context, AttributeSet attrs) {
+    private static String readStringAttr(Context context, AttributeSet attrs, int attrRes) {
         if (attrs == null) {
             return "";
         }
-        TypedArray a = context.obtainStyledAttributes(attrs, new int[]{R.attr.valueZeroText});
+        TypedArray a = context.obtainStyledAttributes(attrs, new int[]{attrRes});
         try {
             String text = a.getString(0);
             return text == null ? "" : text;
-        } finally {
-            a.recycle();
-        }
-    }
-
-    private static String readUnit(Context context, AttributeSet attrs) {
-        if (attrs == null) {
-            return "";
-        }
-        TypedArray a = context.obtainStyledAttributes(attrs, new int[]{R.attr.valueUnit});
-        try {
-            String unit = a.getString(0);
-            return unit == null ? "" : unit;
-        } finally {
-            a.recycle();
-        }
-    }
-
-    private static int readDivisor(Context context, AttributeSet attrs) {
-        if (attrs == null) {
-            return 1;
-        }
-        TypedArray a = context.obtainStyledAttributes(attrs, new int[]{R.attr.valueDivisor});
-        try {
-            return Math.max(1, a.getInt(0, 1));
         } finally {
             a.recycle();
         }

@@ -1,7 +1,10 @@
 package com.termux.view;
 
+import android.animation.ValueAnimator;
 import android.view.animation.Interpolator;
 import android.view.animation.LinearInterpolator;
+
+import androidx.annotation.NonNull;
 
 /**
  * The one and only definition of the elastic ("rubber band") over-drag physics.
@@ -454,5 +457,23 @@ public final class ElasticOverdrag {
      * share; both surfaces used to allocate a fresh one per impact.
      */
     public static final Interpolator LINEAR = new LinearInterpolator();
+
+    /** Create the linear 0→1 progress animator used to play an {@link Impact}. */
+    @NonNull
+    public static ValueAnimator newLinearProgressAnimator(long durationMs) {
+        ValueAnimator animator = ValueAnimator.ofFloat(0f, 1f);
+        animator.setDuration(durationMs);
+        animator.setInterpolator(LINEAR);
+        return animator;
+    }
+
+    /** Create the spring-back animator from a displaced value to zero. */
+    @NonNull
+    public static ValueAnimator newSpringBackAnimator(float fromRaw) {
+        ValueAnimator animator = ValueAnimator.ofFloat(fromRaw, 0f);
+        animator.setDuration(SPRING_DURATION_MS);
+        animator.setInterpolator(SPRING);
+        return animator;
+    }
 
 }

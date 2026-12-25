@@ -1,7 +1,5 @@
 package com.termux.app.terminal.tabs;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.view.Gravity;
 import android.view.View;
@@ -11,6 +9,7 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.termux.view.support.AnimatorUtils;
 import com.termux.R;
 import com.termux.app.TermuxAppConstants;
 import com.termux.app.terminal.shared.TabStripMetrics;
@@ -207,8 +206,7 @@ public final class TabTitleLayoutRenderer {
         if (!canAnimate) {
             cancelTitleShift(state);
             cancelTruncationTransition(state);
-            applyTitleLayout(state, closeVisible);
-            resetTransitionTranslations(state);
+            applyStaticTitleLayout(state, closeVisible);
             return;
         }
         // Capture where the label is actually drawn before the new padding, close margin or
@@ -229,6 +227,11 @@ public final class TabTitleLayoutRenderer {
         startTitleShift(state, shift);
     }
 
+    private void applyStaticTitleLayout(TabStripRenderer.State state, boolean closeVisible) {
+        applyTitleLayout(state, closeVisible);
+        resetTransitionTranslations(state);
+    }
+
     /**
      * Animates the truncation edge of a long title between the inactive and selected cuts.
      * Every letter of the wider render stays in the text while the edge moves; the renderer
@@ -245,8 +248,7 @@ public final class TabTitleLayoutRenderer {
                 || Math.abs(fromFade - targetFade) < 0.001f) {
             cancelTruncationTransition(state);
             state.titleFadeFraction = targetFade;
-            applyTitleLayout(state, closeVisible);
-            resetTransitionTranslations(state);
+            applyStaticTitleLayout(state, closeVisible);
             return;
         }
         final int wideWidth = state.inactiveTitleWidthPx;
@@ -259,19 +261,15 @@ public final class TabTitleLayoutRenderer {
         animator.setInterpolator(ACCELERATE_DECELERATE);
         animator.addUpdateListener(animation -> applyTruncationFrame(state, wideWidth,
                 narrowWidth, (float) animation.getAnimatedValue(), closeVisible));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (state.titleTruncationAnimator != animation) {
-                    return;
-                }
-                state.titleTruncationAnimator = null;
-                state.titleFadeFraction = targetFade;
-                // Snap to the resting width and render: the letters that left are already
-                // transparent, so the width change cannot be seen.
-                applyTitleLayout(state, closeVisible);
-                resetTransitionTranslations(state);
+        AnimatorUtils.onEnd(animator, animation -> {
+            if (state.titleTruncationAnimator != animation) {
+                return;
             }
+            state.titleTruncationAnimator = null;
+            state.titleFadeFraction = targetFade;
+            // Snap to the resting width and render: the letters that left are already
+            // transparent, so the width change cannot be seen.
+            applyStaticTitleLayout(state, closeVisible);
         });
         state.titleTruncationAnimator = animator;
         animator.start();
@@ -445,15 +443,12 @@ public final class TabTitleLayoutRenderer {
         animator.setInterpolator(ACCELERATE_DECELERATE);
         animator.addUpdateListener(animation ->
                 titleView.setTranslationX((float) animation.getAnimatedValue()));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (state.titleShiftAnimator != animation) {
-                    return;
-                }
-                state.titleShiftAnimator = null;
-                titleView.setTranslationX(0f);
+        AnimatorUtils.onEnd(animator, animation -> {
+            if (state.titleShiftAnimator != animation) {
+                return;
             }
+            state.titleShiftAnimator = null;
+            titleView.setTranslationX(0f);
         });
         state.titleShiftAnimator = animator;
         animator.start();
@@ -562,16 +557,13 @@ public final class TabTitleLayoutRenderer {
             close.setAlpha(alpha);
             setCloseClickable(close, alpha >= CLOSE_CLICK_ALPHA);
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (state.closeFadeAnimator != animation) {
-                    return;
-                }
-                state.closeFadeAnimator = null;
-                close.setAlpha(to);
-                setCloseClickable(close, to >= CLOSE_CLICK_ALPHA);
+        AnimatorUtils.onEnd(animator, animation -> {
+            if (state.closeFadeAnimator != animation) {
+                return;
             }
+            state.closeFadeAnimator = null;
+            close.setAlpha(to);
+            setCloseClickable(close, to >= CLOSE_CLICK_ALPHA);
         });
         state.closeFadeAnimator = animator;
         animator.start();

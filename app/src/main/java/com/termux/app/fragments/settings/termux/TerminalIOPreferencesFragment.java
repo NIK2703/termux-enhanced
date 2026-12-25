@@ -20,6 +20,7 @@ import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
 import com.termux.app.terminal.io.autocomplete.MessageHistoryController;
+import com.termux.app.terminal.ui.TermuxActivityBroadcastManager;
 import com.termux.shared.termux.extrakeys.KeyCombination;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 
@@ -48,12 +49,7 @@ public class TerminalIOPreferencesFragment extends TermuxPreferenceFragmentBase 
     private static final int HISTORY_MAX_STEP = 10;
 
     @Override
-    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-        Context context = getContext();
-        if (context == null) {
-            return;
-        }
-
+    protected void onCreatePreferencesWithContext(Bundle savedInstanceState, String rootKey, Context context) {
         PreferenceManager preferenceManager = getPreferenceManager();
         preferenceManager.setPreferenceDataStore(new TerminalIOPreferencesDataStore(context));
 
@@ -97,10 +93,8 @@ public class TerminalIOPreferencesFragment extends TermuxPreferenceFragmentBase 
                 TermuxAppConstants.Preferences.TEXT_INPUT_TOGGLE_BUTTON_ENABLED);
         if (textInputPref != null) {
             textInputPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                android.content.Intent intent = new android.content.Intent(
+                TermuxActivityBroadcastManager.sendAppBroadcast(context,
                         TermuxAppConstants.Broadcasts.TEXT_INPUT_TOGGLE_BUTTON_ENABLED_CHANGED);
-                intent.setPackage(context.getPackageName());
-                context.sendBroadcast(intent);
                 return true;
             });
         }
@@ -110,10 +104,8 @@ public class TerminalIOPreferencesFragment extends TermuxPreferenceFragmentBase 
         SwitchPreferenceCompat overTerminalPref = findPreference("text-input-over-terminal");
         if (overTerminalPref != null) {
             overTerminalPref.setOnPreferenceChangeListener((preference, newValue) -> {
-                android.content.Intent intent =
-                    new android.content.Intent(TermuxAppConstants.Broadcasts.TEXT_INPUT_OVER_TERMINAL_CHANGED);
-                intent.setPackage(context.getPackageName());
-                context.sendBroadcast(intent);
+                TermuxActivityBroadcastManager.sendAppBroadcast(context,
+                    TermuxAppConstants.Broadcasts.TEXT_INPUT_OVER_TERMINAL_CHANGED);
                 return true;
             });
         }
@@ -127,10 +119,8 @@ public class TerminalIOPreferencesFragment extends TermuxPreferenceFragmentBase 
             quickActionsPref.setOnPreferenceChangeListener((preference, newValue) -> {
                 preference.setSummary(Boolean.TRUE.equals(newValue)
                     ? null : getString(R.string.input_panel_quick_actions_disabled_summary));
-                android.content.Intent intent =
-                    new android.content.Intent(TermuxAppConstants.Broadcasts.INPUT_PANEL_QUICK_ACTIONS_CHANGED);
-                intent.setPackage(context.getPackageName());
-                context.sendBroadcast(intent);
+                TermuxActivityBroadcastManager.sendAppBroadcast(context,
+                    TermuxAppConstants.Broadcasts.INPUT_PANEL_QUICK_ACTIONS_CHANGED);
                 return true;
             });
         }

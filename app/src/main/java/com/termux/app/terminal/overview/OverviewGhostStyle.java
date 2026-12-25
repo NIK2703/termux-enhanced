@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.StateListDrawable;
 import android.os.Build;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewOutlineProvider;
 import android.widget.ImageView;
@@ -34,6 +35,13 @@ public final class OverviewGhostStyle {
     private OverviewGhostStyle() {
     }
 
+    /** Make a flight ghost purely visual: no clicks, focus, or accessibility focus. */
+    public static void configureNonInteractive(@NonNull View view) {
+        view.setClickable(false);
+        view.setFocusable(false);
+        view.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
     /**
      * Align a ghost's text insets with the laid-out content rect of the title it represents.
      *
@@ -55,6 +63,17 @@ public final class OverviewGhostStyle {
             right = fallbackRight;
         }
         ghost.setPadding(left, fallbackTop, right, fallbackBottom);
+    }
+
+    /**
+     * Match the ghost title's line count, vertical alignment and font inset to the live card tab.
+     * The strip and card titles include font padding, so keeping it avoids a baseline jump when
+     * the ghost lands.
+     */
+    public static void applyTitleMetrics(@NonNull TextView ghost, @NonNull TextView source) {
+        ghost.setMaxLines(source.getMaxLines());
+        ghost.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        ghost.setIncludeFontPadding(true);
     }
 
     /** Rebase a close rect from window/content coordinates into a tab's local coordinates. */
@@ -147,6 +166,12 @@ public final class OverviewGhostStyle {
         return shape;
     }
 
+    private static void applyGhostChrome(@NonNull View ghost, @NonNull Rect rect,
+                                         int elevationPx, int shadowColor) {
+        FloatingShadow.apply(ghost, elevationPx, shadowColor);
+        ghost.setLayoutParams(OverviewGhostGeometry.frameParams(rect));
+    }
+
     /**
      * Build one styled copy of the terminal scrollbar thumb. Alpha and translation are driven
      * by the flight; the fill, stroke and shadow match the live handle, including the brighter
@@ -162,8 +187,7 @@ public final class OverviewGhostStyle {
         shape.setColor(dragging ? stroke : fill);
         shape.setStroke(dragging ? 0 : Math.max(1, Math.round(0.5f * density)), stroke);
         ghost.setBackground(shape);
-        FloatingShadow.apply(ghost, elevationPx, shadowColor);
-        ghost.setLayoutParams(OverviewGhostGeometry.frameParams(rect));
+        applyGhostChrome(ghost, rect, elevationPx, shadowColor);
         return ghost;
     }
 
@@ -187,8 +211,7 @@ public final class OverviewGhostStyle {
         ghost.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
         ghost.setImageResource(R.drawable.ic_scroll_to_bottom);
         ghost.setColorFilter(iconTint, PorterDuff.Mode.SRC_ATOP);
-        FloatingShadow.apply(ghost, elevationPx, shadowColor);
-        ghost.setLayoutParams(OverviewGhostGeometry.frameParams(rect));
+        applyGhostChrome(ghost, rect, elevationPx, shadowColor);
         return ghost;
     }
 

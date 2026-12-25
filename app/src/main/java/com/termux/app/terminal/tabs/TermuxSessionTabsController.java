@@ -14,6 +14,7 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.viewpager2.widget.ViewPager2;
 
@@ -235,216 +236,11 @@ public class TermuxSessionTabsController {
             }
         });
 
-        mCloseTransaction = new TabCloseTransaction(new TabCloseTransaction.Host() {
-            @Override
-            @Nullable
-            public ViewGroup tabsContainer() {
-                return mTabsContainer;
-            }
+        mCloseTransaction = new TabCloseTransaction(new CloseTransactionHost());
 
-            @Override
-            public boolean isCenteredFitted() {
-                return mTabsScroll instanceof ElasticHorizontalScrollView
-                        && ((ElasticHorizontalScrollView) mTabsScroll).isCenteredFitted();
-            }
+        mOverviewBridge = new TabStripOverviewBridge(new OverviewBridgeHost());
 
-            @Override
-            public boolean isLtr() {
-                return mTabsContainer != null
-                        && mTabsContainer.getLayoutDirection() == View.LAYOUT_DIRECTION_LTR;
-            }
-
-            @Override
-            @Nullable
-            public View findTabForSession(@androidx.annotation.NonNull TerminalSession session) {
-                return TermuxSessionTabsController.this.findTabForSession(session);
-            }
-
-            @Override
-            public void cancelTabOpenAnimation(@Nullable View tabView) {
-                mOpenAnimation.cancel(tabView);
-            }
-
-            @Override
-            public void cancelPendingStripScroll() {
-                mScroller.cancelPending();
-            }
-
-            @Override
-            public void switchToHeirForClose(@androidx.annotation.NonNull TerminalSession session,
-                                             boolean allowSelectionAnimation) {
-                mAllowCloseHeirSelectionAnimation = allowSelectionAnimation;
-                try {
-                    TermuxSessionTabsController.this.switchToHeirForClose(session);
-                } finally {
-                    mAllowCloseHeirSelectionAnimation = false;
-                }
-            }
-
-            @Override
-            public void syncCloseGeometry() {
-                TermuxSessionTabsController.this.syncCloseGeometry();
-            }
-
-            @Override
-            public void resetClosedTabView(@androidx.annotation.NonNull View tabView) {
-                TabStripRenderer.resetClosedView(tabView);
-            }
-
-            @Override
-            public void snapCenterOnNextLayout() {
-                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
-                    ((ElasticHorizontalScrollView) mTabsScroll).snapCenterOnNextLayout();
-                }
-            }
-
-            @Override
-            public void runAfterNextLayout(@androidx.annotation.NonNull Runnable action) {
-                TermuxSessionTabsController.this.runAfterNextLayout(action);
-            }
-
-            @Override
-            public void flushDeferredTitleRefresh() {
-                TermuxSessionTabsController.this.flushDeferredTitleRefresh();
-            }
-
-            @Override
-            public void beginCoupledClose(@androidx.annotation.NonNull View closingTab) {
-                if (!(mTabsScroll instanceof ElasticHorizontalScrollView)) {
-                    return;
-                }
-                final View activeTab = mCurrentIndex >= 0 ? getTabAt(mCurrentIndex) : null;
-                ((ElasticHorizontalScrollView) mTabsScroll)
-                        .beginCoupledClose(closingTab, activeTab);
-            }
-
-            @Override
-            public void onCoupledCloseProgress(@androidx.annotation.NonNull View closingTab,
-                                               float progress) {
-                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
-                    ((ElasticHorizontalScrollView) mTabsScroll)
-                            .setCoupledCloseProgress(closingTab, progress);
-                }
-            }
-        });
-
-        mOverviewBridge = new TabStripOverviewBridge(new TabStripOverviewBridge.Host() {
-            @Override
-            @Nullable
-            public ViewGroup tabsContainer() {
-                return mTabsContainer;
-            }
-
-            @Override
-            public void finishOpenAnimationsForOverview() {
-                TermuxSessionTabsController.this.finishOpenAnimationsForOverview();
-            }
-
-            @Override
-            public void syncCloseGeometry() {
-                TermuxSessionTabsController.this.syncCloseGeometry();
-            }
-
-            @Override
-            public void setChangingTransitionEnabled(boolean enabled) {
-                mLayoutTransition.setChangingEnabled(enabled);
-            }
-
-            @Override
-            public void updateTabs(@androidx.annotation.NonNull List<TermuxSession> sessions) {
-                TermuxSessionTabsController.this.updateTabs(sessions);
-            }
-
-            @Override
-            public void setCurrentSession(int index) {
-                TermuxSessionTabsController.this.setCurrentSession(index);
-            }
-
-            @Override
-            public void updateAddButtonVisibility(int sessionCount) {
-                TermuxSessionTabsController.this.updateAddButtonVisibility(sessionCount);
-            }
-
-            @Override
-            public void reapplySchemeColorsToTabs() {
-                TermuxSessionTabsController.this.applySchemeColorsToTabs(
-                        mPalette.schemeTextColor(), mPalette.schemeBg(), mPalette.schemeBgActive());
-            }
-
-            @Override
-            public void applyImmediateCentreScroll(int index, boolean retried) {
-                mScroller.applyImmediateCentreScroll(index, retried);
-            }
-
-            @Override
-            public void runAfterNextLayout(@androidx.annotation.NonNull Runnable action) {
-                TermuxSessionTabsController.this.runAfterNextLayout(action);
-            }
-
-            @Override
-            public void setSuppressSelectionAnimations(boolean suppress) {
-                mSuppressSelectionAnimations = suppress;
-            }
-
-            @Override
-            public boolean hasOpenAnimations() {
-                return mOpenAnimation.running();
-            }
-
-            @Override
-            public void requestTabsLayout() {
-                if (mTabsContainer != null) {
-                    mTabsContainer.requestLayout();
-                }
-            }
-        });
-
-        mScroller = new TabStripScroller(new TabStripScroller.Host() {
-            @Override
-            public boolean ready() {
-                return isStripReady();
-            }
-
-            @Override
-            public boolean addPinActive() {
-                return mEndScrollActive || mPinned;
-            }
-
-            @Override
-            public boolean pinActive() {
-                return mPinned;
-            }
-
-            @Override
-            public boolean pageSwitchInProgress() {
-                return mActivity.isTerminalPageSwitchInProgress();
-            }
-
-            @Override
-            public ViewGroup tabsContainer() {
-                return mTabsContainer;
-            }
-
-            @Override
-            public HorizontalScrollView tabsScroll() {
-                return mTabsScroll;
-            }
-
-            @Override
-            public boolean layoutLive() {
-                return isTabLayoutLive();
-            }
-
-            @Override
-            public void runWhenLayoutLive(Runnable action, Runnable onTimeout) {
-                TermuxSessionTabsController.this.runWhenTabLayoutLive(action, onTimeout);
-            }
-
-            @Override
-            public int currentSessionIndex() {
-                return mCurrentIndex;
-            }
-        });
+        mScroller = new TabStripScroller(new ScrollerHost());
 
         mTabBackground = new TabBackgroundRenderer(new TabBackgroundRenderer.Host() {
             @Override
@@ -500,285 +296,36 @@ public class TermuxSessionTabsController {
 
             @Override
             public int statusInsetPx() {
-                mMetrics.ensureDimens();
-                return mMetrics.statusInsetPx();
+                return mMetrics.statusInsetPxEnsured();
             }
 
             @Override
             public int statusRadiusPx() {
-                mMetrics.ensureDimens();
-                return mMetrics.statusRadiusPx();
+                return mMetrics.statusRadiusPxEnsured();
             }
 
             @Override
             public int finishedStatusInsetPx() {
-                mMetrics.ensureDimens();
-                return mMetrics.finishedStatusInsetPx();
+                return mMetrics.finishedStatusInsetPxEnsured();
             }
 
             @Override
             public int finishedStatusRadiusPx() {
-                mMetrics.ensureDimens();
-                return mMetrics.finishedStatusRadiusPx();
+                return mMetrics.finishedStatusRadiusPxEnsured();
             }
         });
 
-        mAppearance = new Appearance(new Appearance.Host() {
-            @Override
-            public ViewGroup tabsContainer() {
-                return mTabsContainer;
-            }
+        mAppearance = new Appearance(new AppearanceHost(), mPalette);
 
-            @Override
-            public int tabCount() {
-                return TermuxSessionTabsController.this.getTabCount();
-            }
+        mSwipeGhosts = new TabSwipeGhosts(new SwipeGhostsHost());
 
-            @Override
-            public View tabAt(int index) {
-                return TermuxSessionTabsController.this.getTabAt(index);
-            }
+        mTitleLayout = new TabTitleLayoutRenderer(new TitleLayoutHost());
 
-            @Override
-            public TabBackgroundRenderer background() {
-                return mTabBackground;
-            }
+        mOpenAnimation = new TabOpenAnimation(new OpenAnimationHost());
 
-            @Override
-            public boolean overviewFrozen() {
-                return mOverviewBridge.isFrozen();
-            }
-
-            @Override
-            public void deferSchemeColors() {
-                mOverviewBridge.deferSchemeColors();
-            }
-
-            @Override
-            public void setCenterContentWhenFits(boolean overlay) {
-                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
-                    ((ElasticHorizontalScrollView) mTabsScroll).setCenterContentWhenFits(overlay);
-                }
-            }
-        }, mPalette);
-
-        mSwipeGhosts = new TabSwipeGhosts(new TabSwipeGhosts.Host() {
-            @Override
-            public android.content.res.Resources resources() {
-                return mActivity.getResources();
-            }
-
-            @Override
-            public TabStripMetrics metrics() {
-                return mMetrics;
-            }
-
-            @Override
-            public int tabCount() {
-                return TermuxSessionTabsController.this.getTabCount();
-            }
-
-            @Override
-            public View tabAt(int index) {
-                return TermuxSessionTabsController.this.getTabAt(index);
-            }
-        });
-
-        mTitleLayout = new TabTitleLayoutRenderer(new TabTitleLayoutRenderer.Host() {
-            @Override
-            public TabStripMetrics metrics() {
-                return mMetrics;
-            }
-
-            @Override
-            public boolean canAnimateLayout() {
-                return !mOverviewBridge.isFrozen() && !mSuppressSelectionAnimations;
-            }
-
-            @Override
-            public boolean isTabOpenAnimating(View tabView) {
-                return TabOpenAnimation.isAnimating(tabView);
-            }
-        });
-
-        mOpenAnimation = new TabOpenAnimation(new TabOpenAnimation.Host() {
-            @Override
-            public ViewGroup tabsContainer() {
-                return mTabsContainer;
-            }
-
-            @Override
-            public TabStripMetrics metrics() {
-                return mMetrics;
-            }
-
-            @Override
-            public TabTitleLayoutRenderer titleLayout() {
-                return mTitleLayout;
-            }
-
-            @Override
-            public void syncCloseGeometry() {
-                TermuxSessionTabsController.this.syncCloseGeometry();
-            }
-
-            @Override
-            public void onOpenAnimationEnded(boolean allFinished) {
-                TermuxSessionTabsController.this.onOpenAnimationEnded(allFinished);
-            }
-
-            @Override
-            public void schedulePinRelease() {
-                if (mTabsContainer == null) {
-                    return;
-                }
-                mTabsContainer.removeCallbacks(mReleaseInactivePin);
-                mTabsContainer.postDelayed(mReleaseInactivePin, PIN_RELEASE_CHECK_DELAY_MS);
-            }
-
-            @Override
-            public void onOpenAnimationProgress(float fraction) {
-                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
-                    ((ElasticHorizontalScrollView) mTabsScroll).setEndPinProgress(fraction);
-                }
-            }
-        });
-
-        mStripRenderer = new TabStripRenderer(new TabStripRenderer.Host() {
-            @Override
-            public TermuxActivity activity() {
-                return mActivity;
-            }
-
-            @Override
-            public ViewGroup tabsContainer() {
-                return mTabsContainer;
-            }
-
-            @Override
-            public View.OnTouchListener tabTouchListener() {
-                return mTabTouchListener;
-            }
-
-            @Override
-            public TabStripMetrics metrics() {
-                return mMetrics;
-            }
-
-            @Override
-            public boolean schemeApplied() {
-                return mPalette.schemeApplied();
-            }
-
-            @Override
-            public int schemeTextColor() {
-                return mPalette.schemeTextColor();
-            }
-
-            @Override
-            public boolean canAnimateSelection(boolean eligible) {
-                return TermuxSessionTabsController.this.canAnimateSelection(eligible);
-            }
-
-            @Override
-            public boolean isPagerMoving() {
-                return TermuxSessionTabsController.this.isPagerMoving();
-            }
-
-            @Override
-            public boolean isTerminalPageSwitchInProgress() {
-                return mActivity.isTerminalPageSwitchInProgress();
-            }
-
-            @Override
-            public boolean tabStripCouplingActive() {
-                return TermuxSessionTabsController.this.isTabStripCouplingActive();
-            }
-
-            @Override
-            public void prepareCoupledTabTap() {
-                TermuxSessionTabsController.this.prepareCoupledTabTap();
-            }
-
-            @Override
-            public boolean pagerOwnsVisuals() {
-                return mPagerOwnsVisuals;
-            }
-
-            @Override
-            public boolean allowCloseHeirSelectionAnimation() {
-                return mAllowCloseHeirSelectionAnimation;
-            }
-
-            @Override
-            public void closeSession(TerminalSession session) {
-                cancelStripPagerDrive();
-                mCloseTransaction.close(session);
-            }
-
-            @Override
-            public void applyAddButtonSchemeBackground() {
-                mAppearance.applyAddButtonSchemeBackground();
-            }
-        }, mTitleLayout, mTabBackground);
+        mStripRenderer = new TabStripRenderer(new StripRendererHost(), mTitleLayout, mTabBackground);
         mSwipeController = new TabSwipeController(mTabsContainer, mSwipeGhosts,
-                mScroller, mTabBackground, mTitleLayout, new TabSwipeController.Host() {
-                    @Override
-                    public boolean overviewFrozen() {
-                        return mOverviewBridge.isFrozen();
-                    }
-
-                    @Override
-                    public boolean stripReady() {
-                        return isStripReady();
-                    }
-
-                    @Override
-                    public boolean schemeApplied() {
-                        return mPalette.schemeApplied();
-                    }
-
-                    @Override
-                    public boolean pinActive() {
-                        return mEndScrollActive || mPinned;
-                    }
-
-                    @Override
-                    public boolean placeholderActive() {
-                        return mPlaceholderActive;
-                    }
-
-                    @Override
-                    public boolean stripDrivesPager() {
-                        return mPagerCoupler != null && mPagerCoupler.isStripDriving();
-                    }
-
-                    @Override
-                    public void applySelection(int index) {
-                        applyTabSelectionState(index);
-                    }
-
-                    @Override
-                    public void beginSwipe() {
-                        mSwipeCommitted = false;
-                        mPagerOwnsVisuals = true;
-                    }
-
-                    @Override
-                    public void setPagerOwnsVisuals(boolean owns) {
-                        mPagerOwnsVisuals = owns;
-                    }
-
-                    @Override
-                    public boolean isSwipeCommitted() {
-                        return mSwipeCommitted;
-                    }
-
-                    @Override
-                    public void setCurrentIndex(int index) {
-                        mCurrentIndex = index;
-                    }
-                });
+                mScroller, mTabBackground, mTitleLayout, new SwipeControllerHost());
         mReconciler = new Reconciler(mTabsContainer, mStripRenderer, mOpenAnimation);
 
         // CHANGING keeps the remaining tabs gliding when one is removed. It is disabled while a
@@ -909,149 +456,7 @@ public class TermuxSessionTabsController {
                 });
         mTabTouchListener = (v, event) -> mDragController.onTouch(v, event);
 
-        mPagerCoupler = new TabStripPagerCoupler(new TabStripPagerCoupler.Host() {
-            @Override
-            public boolean stripReady() {
-                return isStripReady();
-            }
-
-            @Override
-            public boolean layoutLive() {
-                return isTabLayoutLive();
-            }
-
-            @Override
-            public boolean overviewFrozen() {
-                return mOverviewBridge.isFrozen();
-            }
-
-            @Override
-            public boolean tabDragActive() {
-                return mDragController != null && mDragController.isActive();
-            }
-
-            @Override
-            public boolean geometryAnimationRunning() {
-                return isGeometryAnimationRunning();
-            }
-
-            @Override
-            public boolean pinActive() {
-                return mEndScrollActive || mPinned;
-            }
-
-            @Override
-            public boolean canStartStripDrive() {
-                ViewPager2 pager = mActivity.getTerminalPager();
-                return pager != null
-                        && pager.getAdapter() != null
-                        && pager.getScrollState() != ViewPager2.SCROLL_STATE_DRAGGING
-                        && pager.getCurrentItem() < getTabCount();
-            }
-
-            @Override
-            public boolean shouldHapticOnTabStripScroll() {
-                TermuxAppSharedPreferences prefs = mActivity.getPreferences();
-                return prefs == null || prefs.isTerminalHapticTabStripScrollEnabled();
-            }
-
-            @Override
-            @Nullable
-            public ViewPager2 pager() {
-                return mActivity.getTerminalPager();
-            }
-
-            @Override
-            @Nullable
-            public HorizontalScrollView tabsScroll() {
-                return mTabsScroll;
-            }
-
-            @Override
-            public boolean stripFlingActive() {
-                return isStripFlingActive();
-            }
-
-            @Override
-            public void stopStripFling() {
-                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
-                    ((ElasticHorizontalScrollView) mTabsScroll).stopTabStripFling();
-                }
-            }
-
-            @Override
-            public int tabCount() {
-                return getTabCount();
-            }
-
-            @Override
-            @Nullable
-            public View tabAt(int index) {
-                return getTabAt(index);
-            }
-
-            @Override
-            public void beginPagerStripDrive() {
-                SessionPagerManager pager = mActivity.getSessionPagerManager();
-                if (pager != null) {
-                    pager.beginStripDrive();
-                }
-            }
-
-            @Override
-            public void finishPagerStripDrive() {
-                SessionPagerManager pager = mActivity.getSessionPagerManager();
-                if (pager != null) {
-                    pager.finishStripDrive();
-                }
-            }
-
-            @Override
-            public void resyncStripToPager() {
-                if (mOverviewBridge.isFrozen() || mTabsContainer == null) {
-                    return;
-                }
-                ViewPager2 pager = mActivity.getTerminalPager();
-                if (pager == null || pager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE) {
-                    return;
-                }
-                final int index = pager.getCurrentItem();
-                if (index >= 0 && index < getTabCount()) {
-                    mScroller.applyImmediateCentreScroll(index);
-                }
-            }
-
-            @Override
-            public void setPagerOverscroll(float stripDisplacementPx, float stripMaxPullPx) {
-                SessionPagerManager pager = mActivity.getSessionPagerManager();
-                if (pager != null) {
-                    pager.setTabStripOverscroll(stripDisplacementPx, stripMaxPullPx);
-                }
-            }
-
-            @Override
-            public void clearPagerOverscroll() {
-                SessionPagerManager pager = mActivity.getSessionPagerManager();
-                if (pager != null) {
-                    pager.clearTabStripOverscroll();
-                }
-            }
-
-            @Override
-            public void setStripOverscroll(float pagerDisplacementPx, float pagerMaxPullPx) {
-                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
-                    ((ElasticHorizontalScrollView) mTabsScroll)
-                            .setPagerOverscroll(pagerDisplacementPx, pagerMaxPullPx);
-                }
-            }
-
-            @Override
-            public void clearStripOverscroll() {
-                if (mTabsScroll instanceof ElasticHorizontalScrollView) {
-                    ((ElasticHorizontalScrollView) mTabsScroll).clearPagerOverscroll();
-                }
-            }
-        });
+        mPagerCoupler = new TabStripPagerCoupler(new PagerCouplerHost());
         final boolean coupled = isTabStripCouplingActive();
         mPagerCoupler.setEnabled(coupled);
         if (mTabsScroll instanceof ElasticHorizontalScrollView) {
@@ -1256,10 +661,7 @@ public class TermuxSessionTabsController {
      */
     public void updateTabs(List<TermuxSession> sessions,
                            @Nullable TerminalSession preferredActiveSession) {
-        if (mTabsContainer == null) {
-            return;
-        }
-        if (deferSessionsWhileOverviewFrozen(sessions)) {
+        if (mTabsContainer == null || deferSessionsWhileOverviewFrozen(sessions)) {
             return;
         }
 
@@ -1397,10 +799,7 @@ public class TermuxSessionTabsController {
     }
 
     void refreshTabAppearance(List<TermuxSession> sessions) {
-        if (mTabsContainer == null) {
-            return;
-        }
-        if (deferSessionsWhileOverviewFrozen(sessions)) {
+        if (mTabsContainer == null || deferSessionsWhileOverviewFrozen(sessions)) {
             return;
         }
         // A title change can resize a tab; defer it until the drag releases the strip.
@@ -1515,49 +914,41 @@ public class TermuxSessionTabsController {
         return observer.isAlive() ? observer : null;
     }
 
+    @Nullable
+    private ViewTreeObserver liveTabsObserverOrRun(@androidx.annotation.NonNull Runnable action) {
+        final ViewTreeObserver observer = liveTabsObserver();
+        if (observer == null) {
+            action.run();
+        }
+        return observer;
+    }
+
+    /**
+     * Complete a one-shot layout waiter from its fallback timeout: detach its listener if still
+     * attached and invoke the fallback action, unless the listener already completed first.
+     */
+    private static void completeOneShotTimeout(boolean[] ran, @Nullable Runnable detach,
+                                               @Nullable Runnable onTimeout) {
+        if (ran[0]) {
+            return;
+        }
+        ran[0] = true;
+        if (detach != null) {
+            detach.run();
+        }
+        if (onTimeout != null) {
+            onTimeout.run();
+        }
+    }
+
     private void runWhenTabLayoutLive(@androidx.annotation.NonNull Runnable action,
                                       @Nullable Runnable onTimeout) {
         if (mTabsContainer == null || isTabLayoutLive()) {
             action.run();
             return;
         }
-        final ViewTreeObserver observer = liveTabsObserver();
-        if (observer == null) {
-            action.run();
-            return;
-        }
-        final boolean[] ran = {false};
-        final ViewTreeObserver.OnPreDrawListener listener =
-                new ViewTreeObserver.OnPreDrawListener() {
-                    @Override
-                    public boolean onPreDraw() {
-                        if (ran[0]) {
-                            return true;
-                        }
-                        if (!isTabLayoutLive()) {
-                            return true;
-                        }
-                        ran[0] = true;
-                        if (observer.isAlive()) {
-                            observer.removeOnPreDrawListener(this);
-                        }
-                        action.run();
-                        return true;
-                    }
-                };
-        observer.addOnPreDrawListener(listener);
-        mTabsContainer.postDelayed(() -> {
-            if (ran[0]) {
-                return;
-            }
-            ran[0] = true;
-            if (observer.isAlive()) {
-                observer.removeOnPreDrawListener(listener);
-            }
-            if (onTimeout != null) {
-                onTimeout.run();
-            }
-        }, TermuxAppConstants.TabStrip.REFLOW_DURATION_MS + 100L);
+        runAfterLayoutOnce(action, onTimeout, true,
+            TermuxAppConstants.TabStrip.REFLOW_DURATION_MS + 100L);
     }
 
     /**
@@ -1698,32 +1089,30 @@ public class TermuxSessionTabsController {
         if (mOverviewBridge.isFrozen()) {
             return;
         }
-        TermuxService service = mActivity.getTermuxService();
-        if (service == null) {
-            return;
-        }
-        final int closingIndex = service.getIndexOfSession(session);
-        if (closingIndex < 0) {
-            return;
-        }
-        if (mActivity.getCurrentSession() != session) {
-            return;
-        }
-        TerminalSession heir = TermuxTerminalSessionActivityClient.pickHeir(service, session);
-        if (heir == null) {
-            return;
-        }
+        mActivity.runWithTermuxService(service -> {
+            final int closingIndex = service.getIndexOfSession(session);
+            if (closingIndex < 0) {
+                return;
+            }
+            if (mActivity.getCurrentSession() != session) {
+                return;
+            }
+            TerminalSession heir = TermuxTerminalSessionActivityClient.pickHeir(service, session);
+            if (heir == null) {
+                return;
+            }
 
-        if (selectionExpectationMatches(closingIndex)) {
-            resetSelectionExpectation();
-        }
+            if (selectionExpectationMatches(closingIndex)) {
+                resetSelectionExpectation();
+            }
 
-        TermuxTerminalSessionActivityClient client = mActivity.getTermuxTerminalSessionClient();
-        if (client != null) {
-            // animate=false gives the same immediate pager landing and tab selection as a tap,
-            // but scrollTabStrip=false leaves strip positioning to the close transaction.
-            client.setCurrentSession(heir, false, false, false, false);
-        }
+            TermuxTerminalSessionActivityClient client = mActivity.getTermuxTerminalSessionClient();
+            if (client != null) {
+                // animate=false gives the same immediate pager landing and tab selection as a tap,
+                // but scrollTabStrip=false leaves strip positioning to the close transaction.
+                client.setCurrentSession(heir, false, false, false, false);
+            }
+        });
     }
 
     /**
@@ -1732,10 +1121,7 @@ public class TermuxSessionTabsController {
      * button never leaves the viewport.
      */
     void scrollStripToEnd() {
-        if (mOverviewBridge.isFrozen()) {
-            return;
-        }
-        if (!isStripReady()) {
+        if (!canScrollTabStrip()) {
             return;
         }
         cancelStripPagerDrive();
@@ -1758,11 +1144,12 @@ public class TermuxSessionTabsController {
      * normal delayed centre animation afterwards would make the strip visibly finish the move
      * only after the terminal had already expanded.</p>
      */
+    private boolean canScrollTabStrip() {
+        return !mOverviewBridge.isFrozen() && isStripReady();
+    }
+
     private void scrollToTabIndexImmediately(int index) {
-        if (mOverviewBridge.isFrozen()) {
-            return;
-        }
-        if (!isStripReady()) {
+        if (!canScrollTabStrip()) {
             return;
         }
         clearPin();
@@ -1832,37 +1219,68 @@ public class TermuxSessionTabsController {
 
     /** Run once after the next layout pass, with a short fallback if no layout is scheduled. */
     private void runAfterNextLayout(@androidx.annotation.NonNull Runnable action) {
-        final ViewTreeObserver observer = liveTabsObserver();
+        runAfterLayoutOnce(action, action, false, 32L);
+    }
+
+    private void runAfterLayoutOnce(@androidx.annotation.NonNull Runnable action,
+                                    @Nullable Runnable onTimeout,
+                                    boolean requireLiveLayout,
+                                    long fallbackDelayMs) {
+        final ViewTreeObserver observer = liveTabsObserverOrRun(action);
         if (observer == null) {
-            action.run();
             return;
         }
         final boolean[] ran = {false};
-        final ViewTreeObserver.OnGlobalLayoutListener listener =
-                new ViewTreeObserver.OnGlobalLayoutListener() {
-                    @Override
-                    public void onGlobalLayout() {
-                        if (ran[0]) {
-                            return;
+        final Runnable detach;
+        if (requireLiveLayout) {
+            final ViewTreeObserver.OnPreDrawListener listener =
+                    new ViewTreeObserver.OnPreDrawListener() {
+                        @Override
+                        public boolean onPreDraw() {
+                            if (ran[0]) {
+                                return true;
+                            }
+                            if (!isTabLayoutLive()) {
+                                return true;
+                            }
+                            ran[0] = true;
+                            if (observer.isAlive()) {
+                                observer.removeOnPreDrawListener(this);
+                            }
+                            action.run();
+                            return true;
                         }
-                        ran[0] = true;
-                        if (observer.isAlive()) {
-                            observer.removeOnGlobalLayoutListener(this);
+                    };
+            observer.addOnPreDrawListener(listener);
+            detach = () -> {
+                if (observer.isAlive()) {
+                    observer.removeOnPreDrawListener(listener);
+                }
+            };
+        } else {
+            final ViewTreeObserver.OnGlobalLayoutListener listener =
+                    new ViewTreeObserver.OnGlobalLayoutListener() {
+                        @Override
+                        public void onGlobalLayout() {
+                            if (ran[0]) {
+                                return;
+                            }
+                            ran[0] = true;
+                            if (observer.isAlive()) {
+                                observer.removeOnGlobalLayoutListener(this);
+                            }
+                            action.run();
                         }
-                        action.run();
-                    }
-                };
-        observer.addOnGlobalLayoutListener(listener);
-        mTabsContainer.postDelayed(() -> {
-            if (ran[0]) {
-                return;
-            }
-            ran[0] = true;
-            if (observer.isAlive()) {
-                observer.removeOnGlobalLayoutListener(listener);
-            }
-            action.run();
-        }, 32L);
+                    };
+            observer.addOnGlobalLayoutListener(listener);
+            detach = () -> {
+                if (observer.isAlive()) {
+                    observer.removeOnGlobalLayoutListener(listener);
+                }
+            };
+        }
+        mTabsContainer.postDelayed(() -> completeOneShotTimeout(ran, detach, onTimeout),
+            fallbackDelayMs);
     }
 
     /**
@@ -1894,10 +1312,7 @@ public class TermuxSessionTabsController {
      * fully settled before measuring. Used for normal tab switches (not tab addition).
      */
     private void scrollToTabIndex(int index) {
-        if (mOverviewBridge.isFrozen()) {
-            return;
-        }
-        if (!isStripReady()) {
+        if (!canScrollTabStrip()) {
             return;
         }
         // A tab switch takes ownership: drop the add pin and any pending scroll.
@@ -2234,26 +1649,22 @@ public class TermuxSessionTabsController {
 
         @Override
         public int getTabStatusInsetPx() {
-            mMetrics.ensureDimens();
-            return mMetrics.statusInsetPx();
+            return mMetrics.statusInsetPxEnsured();
         }
 
         @Override
         public int getTabStatusRadiusPx() {
-            mMetrics.ensureDimens();
-            return mMetrics.statusRadiusPx();
+            return mMetrics.statusRadiusPxEnsured();
         }
 
         @Override
         public int getTabFinishedStatusInsetPx() {
-            mMetrics.ensureDimens();
-            return mMetrics.finishedStatusInsetPx();
+            return mMetrics.finishedStatusInsetPxEnsured();
         }
 
         @Override
         public int getTabFinishedStatusRadiusPx() {
-            mMetrics.ensureDimens();
-            return mMetrics.finishedStatusRadiusPx();
+            return mMetrics.finishedStatusRadiusPxEnsured();
         }
 
         public void expectSelectedNewTab() {
@@ -2350,6 +1761,505 @@ public class TermuxSessionTabsController {
         public Ops() {}
     }
 
+    private final class ScrollerHost extends HostBase
+            implements TabStripScroller.Host {
+        @Override
+        public boolean ready() {
+            return isStripReady();
+        }
+
+        @Override
+        public boolean addPinActive() {
+            return mEndScrollActive || mPinned;
+        }
+
+        @Override
+        public boolean pinActive() {
+            return mPinned;
+        }
+
+        @Override
+        public boolean pageSwitchInProgress() {
+            return mActivity.isTerminalPageSwitchInProgress();
+        }
+
+        @Override
+        public void runWhenLayoutLive(Runnable action, Runnable onTimeout) {
+            TermuxSessionTabsController.this.runWhenTabLayoutLive(action, onTimeout);
+        }
+
+        @Override
+        public int currentSessionIndex() {
+            return mCurrentIndex;
+        }
+    }
+
+    private final class TitleLayoutHost extends HostBase
+            implements TabTitleLayoutRenderer.Host {
+        @Override
+        public boolean canAnimateLayout() {
+            return !mOverviewBridge.isFrozen() && !mSuppressSelectionAnimations;
+        }
+
+        @Override
+        public boolean isTabOpenAnimating(View tabView) {
+            return TabOpenAnimation.isAnimating(tabView);
+        }
+    }
+
+    private final class OpenAnimationHost extends HostBase
+            implements TabOpenAnimation.Host {
+        @Override
+        public TabTitleLayoutRenderer titleLayout() {
+            return mTitleLayout;
+        }
+
+        @Override
+        public void onOpenAnimationEnded(boolean allFinished) {
+            TermuxSessionTabsController.this.onOpenAnimationEnded(allFinished);
+        }
+
+        @Override
+        public void schedulePinRelease() {
+            if (mTabsContainer == null) {
+                return;
+            }
+            mTabsContainer.removeCallbacks(mReleaseInactivePin);
+            mTabsContainer.postDelayed(mReleaseInactivePin, PIN_RELEASE_CHECK_DELAY_MS);
+        }
+
+        @Override
+        public void onOpenAnimationProgress(float fraction) {
+            if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                ((ElasticHorizontalScrollView) mTabsScroll).setEndPinProgress(fraction);
+            }
+        }
+    }
+
+    private final class StripRendererHost extends HostBase
+            implements TabStripRenderer.Host {
+        @Override
+        public TermuxActivity activity() {
+            return mActivity;
+        }
+
+        @Override
+        public View.OnTouchListener tabTouchListener() {
+            return mTabTouchListener;
+        }
+
+        @Override
+        public int schemeTextColor() {
+            return mPalette.schemeTextColor();
+        }
+
+        @Override
+        public boolean canAnimateSelection(boolean eligible) {
+            return TermuxSessionTabsController.this.canAnimateSelection(eligible);
+        }
+
+        @Override
+        public boolean isPagerMoving() {
+            return TermuxSessionTabsController.this.isPagerMoving();
+        }
+
+        @Override
+        public boolean tabStripCouplingActive() {
+            return TermuxSessionTabsController.this.isTabStripCouplingActive();
+        }
+
+        @Override
+        public void prepareCoupledTabTap() {
+            TermuxSessionTabsController.this.prepareCoupledTabTap();
+        }
+
+        @Override
+        public boolean pagerOwnsVisuals() {
+            return mPagerOwnsVisuals;
+        }
+
+        @Override
+        public boolean allowCloseHeirSelectionAnimation() {
+            return mAllowCloseHeirSelectionAnimation;
+        }
+
+        @Override
+        public void closeSession(TerminalSession session) {
+            cancelStripPagerDrive();
+            mCloseTransaction.close(session);
+        }
+
+        @Override
+        public void applyAddButtonSchemeBackground() {
+            mAppearance.applyAddButtonSchemeBackground();
+        }
+    }
+
+    private final class SwipeControllerHost extends HostBase
+            implements TabSwipeController.Host {
+        @Override
+        public boolean placeholderActive() {
+            return mPlaceholderActive;
+        }
+
+        @Override
+        public boolean stripDrivesPager() {
+            return mPagerCoupler != null && mPagerCoupler.isStripDriving();
+        }
+
+        @Override
+        public void applySelection(int index) {
+            applyTabSelectionState(index);
+        }
+
+        @Override
+        public void beginSwipe() {
+            mSwipeCommitted = false;
+            mPagerOwnsVisuals = true;
+        }
+
+        @Override
+        public void setPagerOwnsVisuals(boolean owns) {
+            mPagerOwnsVisuals = owns;
+        }
+
+        @Override
+        public boolean isSwipeCommitted() {
+            return mSwipeCommitted;
+        }
+
+        @Override
+        public void setCurrentIndex(int index) {
+            mCurrentIndex = index;
+        }
+    }
+
+    private final class PagerCouplerHost extends HostBase
+            implements TabStripPagerCoupler.Host {
+        @Override
+        public boolean tabDragActive() {
+            return mDragController != null && mDragController.isActive();
+        }
+
+        @Override
+        public boolean geometryAnimationRunning() {
+            return isGeometryAnimationRunning();
+        }
+
+        @Override
+        public boolean canStartStripDrive() {
+            ViewPager2 pager = mActivity.getTerminalPager();
+            return pager != null
+                    && pager.getAdapter() != null
+                    && pager.getScrollState() != ViewPager2.SCROLL_STATE_DRAGGING
+                    && pager.getCurrentItem() < getTabCount();
+        }
+
+        @Override
+        public boolean shouldHapticOnTabStripScroll() {
+            TermuxAppSharedPreferences prefs = mActivity.getPreferences();
+            return prefs == null || prefs.isTerminalHapticTabStripScrollEnabled();
+        }
+
+        @Override
+        @Nullable
+        public ViewPager2 pager() {
+            return mActivity.getTerminalPager();
+        }
+
+        @Override
+        public boolean stripFlingActive() {
+            return isStripFlingActive();
+        }
+
+        @Override
+        public void stopStripFling() {
+            if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                ((ElasticHorizontalScrollView) mTabsScroll).stopTabStripFling();
+            }
+        }
+
+        @Override
+        public void beginPagerStripDrive() {
+            SessionPagerManager pager = mActivity.getSessionPagerManager();
+            if (pager != null) {
+                pager.beginStripDrive();
+            }
+        }
+
+        @Override
+        public void finishPagerStripDrive() {
+            SessionPagerManager pager = mActivity.getSessionPagerManager();
+            if (pager != null) {
+                pager.finishStripDrive();
+            }
+        }
+
+        @Override
+        public void resyncStripToPager() {
+            if (mOverviewBridge.isFrozen() || mTabsContainer == null) {
+                return;
+            }
+            ViewPager2 pager = mActivity.getTerminalPager();
+            if (pager == null || pager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE) {
+                return;
+            }
+            final int index = pager.getCurrentItem();
+            if (index >= 0 && index < getTabCount()) {
+                mScroller.applyImmediateCentreScroll(index);
+            }
+        }
+
+        @Override
+        public void setPagerOverscroll(float stripDisplacementPx, float stripMaxPullPx) {
+            SessionPagerManager pager = mActivity.getSessionPagerManager();
+            if (pager != null) {
+                pager.setTabStripOverscroll(stripDisplacementPx, stripMaxPullPx);
+            }
+        }
+
+        @Override
+        public void clearPagerOverscroll() {
+            SessionPagerManager pager = mActivity.getSessionPagerManager();
+            if (pager != null) {
+                pager.clearTabStripOverscroll();
+            }
+        }
+
+        @Override
+        public void setStripOverscroll(float pagerDisplacementPx, float pagerMaxPullPx) {
+            if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                ((ElasticHorizontalScrollView) mTabsScroll)
+                        .setPagerOverscroll(pagerDisplacementPx, pagerMaxPullPx);
+            }
+        }
+
+        @Override
+        public void clearStripOverscroll() {
+            if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                ((ElasticHorizontalScrollView) mTabsScroll).clearPagerOverscroll();
+            }
+        }
+    }
+
+    /** Shared outer-controller lookups for the nested host adapters. */
+    private abstract class HostBase {
+        public ViewGroup tabsContainer() {
+            return mTabsContainer;
+        }
+
+        public int tabCount() {
+            return TermuxSessionTabsController.this.getTabCount();
+        }
+
+        public View tabAt(int index) {
+            return TermuxSessionTabsController.this.getTabAt(index);
+        }
+
+        public android.content.res.Resources resources() {
+            return mActivity.getResources();
+        }
+
+        public TabStripMetrics metrics() {
+            return mMetrics;
+        }
+
+        public boolean schemeApplied() {
+            return mPalette.schemeApplied();
+        }
+
+        public boolean layoutLive() {
+            return isTabLayoutLive();
+        }
+
+        public void syncCloseGeometry() {
+            TermuxSessionTabsController.this.syncCloseGeometry();
+        }
+
+        public void runAfterNextLayout(@NonNull Runnable action) {
+            TermuxSessionTabsController.this.runAfterNextLayout(action);
+        }
+
+        public boolean overviewFrozen() {
+            return mOverviewBridge.isFrozen();
+        }
+
+        public boolean pinActive() {
+            return mEndScrollActive || mPinned;
+        }
+
+        public boolean stripReady() {
+            return isStripReady();
+        }
+
+        public boolean isTerminalPageSwitchInProgress() {
+            return mActivity.isTerminalPageSwitchInProgress();
+        }
+
+        public HorizontalScrollView tabsScroll() {
+            return mTabsScroll;
+        }
+    }
+
+    private final class CloseTransactionHost extends HostBase
+            implements TabCloseTransaction.Host {
+
+        @Override
+        public boolean isCenteredFitted() {
+            return mTabsScroll instanceof ElasticHorizontalScrollView
+                    && ((ElasticHorizontalScrollView) mTabsScroll).isCenteredFitted();
+        }
+
+        @Override
+        public boolean isLtr() {
+            return mTabsContainer != null
+                    && mTabsContainer.getLayoutDirection() == View.LAYOUT_DIRECTION_LTR;
+        }
+
+        @Override
+        @Nullable
+        public View findTabForSession(@androidx.annotation.NonNull TerminalSession session) {
+            return TermuxSessionTabsController.this.findTabForSession(session);
+        }
+
+        @Override
+        public void cancelTabOpenAnimation(@Nullable View tabView) {
+            mOpenAnimation.cancel(tabView);
+        }
+
+        @Override
+        public void cancelPendingStripScroll() {
+            mScroller.cancelPending();
+        }
+
+        @Override
+        public void switchToHeirForClose(@androidx.annotation.NonNull TerminalSession session,
+                                         boolean allowSelectionAnimation) {
+            mAllowCloseHeirSelectionAnimation = allowSelectionAnimation;
+            try {
+                TermuxSessionTabsController.this.switchToHeirForClose(session);
+            } finally {
+                mAllowCloseHeirSelectionAnimation = false;
+            }
+        }
+
+        @Override
+        public void resetClosedTabView(@androidx.annotation.NonNull View tabView) {
+            TabStripRenderer.resetClosedView(tabView);
+        }
+
+        @Override
+        public void snapCenterOnNextLayout() {
+            if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                ((ElasticHorizontalScrollView) mTabsScroll).snapCenterOnNextLayout();
+            }
+        }
+
+        @Override
+        public void flushDeferredTitleRefresh() {
+            TermuxSessionTabsController.this.flushDeferredTitleRefresh();
+        }
+
+        @Override
+        public void beginCoupledClose(@androidx.annotation.NonNull View closingTab) {
+            if (!(mTabsScroll instanceof ElasticHorizontalScrollView)) {
+                return;
+            }
+            final View activeTab = mCurrentIndex >= 0 ? getTabAt(mCurrentIndex) : null;
+            ((ElasticHorizontalScrollView) mTabsScroll)
+                    .beginCoupledClose(closingTab, activeTab);
+        }
+
+        @Override
+        public void onCoupledCloseProgress(@androidx.annotation.NonNull View closingTab,
+                                           float progress) {
+            if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                ((ElasticHorizontalScrollView) mTabsScroll)
+                        .setCoupledCloseProgress(closingTab, progress);
+            }
+        }
+    }
+
+    private final class OverviewBridgeHost extends HostBase
+            implements TabStripOverviewBridge.Host {
+
+        @Override
+        public void finishOpenAnimationsForOverview() {
+            TermuxSessionTabsController.this.finishOpenAnimationsForOverview();
+        }
+
+        @Override
+        public void setChangingTransitionEnabled(boolean enabled) {
+            mLayoutTransition.setChangingEnabled(enabled);
+        }
+
+        @Override
+        public void updateTabs(@androidx.annotation.NonNull List<TermuxSession> sessions) {
+            TermuxSessionTabsController.this.updateTabs(sessions);
+        }
+
+        @Override
+        public void setCurrentSession(int index) {
+            TermuxSessionTabsController.this.setCurrentSession(index);
+        }
+
+        @Override
+        public void updateAddButtonVisibility(int sessionCount) {
+            TermuxSessionTabsController.this.updateAddButtonVisibility(sessionCount);
+        }
+
+        @Override
+        public void reapplySchemeColorsToTabs() {
+            TermuxSessionTabsController.this.applySchemeColorsToTabs(
+                    mPalette.schemeTextColor(), mPalette.schemeBg(), mPalette.schemeBgActive());
+        }
+
+        @Override
+        public void applyImmediateCentreScroll(int index, boolean retried) {
+            mScroller.applyImmediateCentreScroll(index, retried);
+        }
+
+        @Override
+        public void setSuppressSelectionAnimations(boolean suppress) {
+            mSuppressSelectionAnimations = suppress;
+        }
+
+        @Override
+        public boolean hasOpenAnimations() {
+            return mOpenAnimation.running();
+        }
+
+        @Override
+        public void requestTabsLayout() {
+            if (mTabsContainer != null) {
+                mTabsContainer.requestLayout();
+            }
+        }
+    }
+
+    private final class AppearanceHost extends HostBase implements Appearance.Host {
+
+        @Override
+        public TabBackgroundRenderer background() {
+            return mTabBackground;
+        }
+
+        @Override
+        public void deferSchemeColors() {
+            mOverviewBridge.deferSchemeColors();
+        }
+
+        @Override
+        public void setCenterContentWhenFits(boolean overlay) {
+            if (mTabsScroll instanceof ElasticHorizontalScrollView) {
+                ((ElasticHorizontalScrollView) mTabsScroll).setCenterContentWhenFits(overlay);
+            }
+        }
+    }
+
+    private final class SwipeGhostsHost extends HostBase implements TabSwipeGhosts.Host {
+    }
+
     /**
      * Repaints the strip when the scheme or the over-terminal appearance changes.
      *
@@ -2391,6 +2301,20 @@ public class TermuxSessionTabsController {
             mPalette = palette;
         }
 
+        private interface TabStateVisitor {
+            void visit(@NonNull View tabView, @NonNull TabStripRenderer.State state);
+        }
+
+        private void forEachTabState(@NonNull TabStateVisitor visitor) {
+            for (int i = 0, n = mHost.tabCount(); i < n; i++) {
+                View tabView = mHost.tabAt(i);
+                if (tabView == null) {
+                    continue;
+                }
+                visitor.visit(tabView, TabStripRenderer.State.forView(tabView));
+            }
+        }
+
         /**
          * Switch the strip between the ordinary scheme tint and the floating-control appearance used
          * while it overlays the terminal.
@@ -2415,25 +2339,19 @@ public class TermuxSessionTabsController {
             // (stroke/no stroke, elevation/no elevation) may have changed.
             mAddButtonBgValid = false;
 
-            if (!mPalette.schemeApplied() || mHost.tabsContainer() == null) {
+            if (!mPalette.schemeApplied()) {
                 return;
             }
-            if (mHost.overviewFrozen()) {
-                mHost.deferSchemeColors();
+            if (skipSchemeApply()) {
                 return;
             }
-            for (int i = 0, n = mHost.tabCount(); i < n; i++) {
-                View tabView = mHost.tabAt(i);
-                if (tabView == null) {
-                    continue;
-                }
-                TabStripRenderer.State state = TabStripRenderer.State.forView(tabView);
+            forEachTabState((tabView, state) -> {
                 TabBackgroundRenderer.cancel(state);
                 state.bgValid = false;
                 final boolean selected = tabView.isSelected();
                 mHost.background().set(tabView, selected ? mPalette.schemeBgActive() : mPalette.schemeBg(),
                         selected ? 1f : 0f);
-            }
+            });
             applyAddButtonSchemeBackground();
         }
 
@@ -2450,20 +2368,11 @@ public class TermuxSessionTabsController {
             // Remember the scheme colors so tabs created later are colored too.
             mPalette.setScheme(textColor, bg, bgActive);
 
-            if (mHost.tabsContainer() == null) {
-                return;
-            }
-            if (mHost.overviewFrozen()) {
-                mHost.deferSchemeColors();
+            if (skipSchemeApply()) {
                 return;
             }
             Boolean errorTag = Boolean.TRUE;
-            for (int i = 0, n = mHost.tabCount(); i < n; i++) {
-                View tabView = mHost.tabAt(i);
-                if (tabView == null) {
-                    continue;
-                }
-                TabStripRenderer.State state = TabStripRenderer.State.forView(tabView);
+            forEachTabState((tabView, state) -> {
                 // Error (finished-with-exit) tabs keep their red color; normal tabs use the scheme fg.
                 if (state.titleView != null && !errorTag.equals(tabView.getTag(R.id.session_tab_error_tag))) {
                     state.titleView.setTextColor(textColor);
@@ -2481,11 +2390,22 @@ public class TermuxSessionTabsController {
                 // setLayoutParams/setTextColor/... → full relayout of every tab).
                 state.textColorApplied = textColor;
                 state.selected = selected;
-            }
+            });
 
             // Give the (+) add button (last child, excluded from the loop above) its scheme
             // background while preserving the press/swipe active-state visual.
             applyAddButtonSchemeBackground();
+        }
+
+        private boolean skipSchemeApply() {
+            if (mHost.tabsContainer() == null) {
+                return true;
+            }
+            if (mHost.overviewFrozen()) {
+                mHost.deferSchemeColors();
+                return true;
+            }
+            return false;
         }
 
         /** Repaint the trailing (+) add button from the current palette, if it is present. */
@@ -2529,16 +2449,9 @@ public class TermuxSessionTabsController {
                 return FloatingControlStyles.createOvalStateListDrawable(
                         mPalette.schemeBg(), mPalette.schemeBgActive());
             }
-            final GradientDrawable active = FloatingControlStyles.createOvalDrawable(
-                    mPalette.overlayActiveFill(), mPalette.overlayStrokePx(), mPalette.overlayStroke());
-            final StateListDrawable states = new StateListDrawable();
-            states.addState(new int[]{android.R.attr.state_pressed}, active);
-            states.addState(new int[]{android.R.attr.state_focused}, active);
-            states.addState(new int[]{android.R.attr.state_selected}, active);
-            states.addState(new int[]{},
-                    FloatingControlStyles.createOvalDrawable(
-                            mPalette.overlayFill(), mPalette.overlayStrokePx(), mPalette.overlayStroke()));
-            return states;
+            return FloatingControlStyles.createOvalStateListDrawable(
+                    mPalette.overlayFill(), mPalette.overlayActiveFill(),
+                    mPalette.overlayStrokePx(), mPalette.overlayStroke());
         }
     }
 

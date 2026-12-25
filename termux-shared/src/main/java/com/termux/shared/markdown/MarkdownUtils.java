@@ -163,6 +163,36 @@ public class MarkdownUtils {
         }
     }
 
+    /**
+     * A value that renders itself as a single-line log string or a Markdown section through
+     * {@link #formatString(boolean)}. The two public entry points stay consistent across the
+     * shared socket and configuration value types.
+     */
+    public interface Formattable {
+
+        @NonNull
+        String formatString(boolean markdown);
+
+        @NonNull
+        default String getLogString() {
+            return formatString(false);
+        }
+
+        @NonNull
+        default String getMarkdownString() {
+            return formatString(true);
+        }
+    }
+
+    /** Append a section heading as markdown ({@code "## Title"}) or log ({@code "Title:"}) text. */
+    public static void appendHeading(StringBuilder builder, boolean markdown, String title) {
+        if (markdown) {
+            builder.append(HEADING_PREFIX).append(title);
+        } else {
+            builder.append(title).append(':');
+        }
+    }
+
     /** Append a newline and a single-line markdown entry to {@code builder}. */
     public static void appendSingleLineMarkdownStringEntry(StringBuilder builder, String label,
                                                            Object object, String def) {

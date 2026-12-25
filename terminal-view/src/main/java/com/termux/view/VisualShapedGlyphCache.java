@@ -33,22 +33,15 @@ abstract class VisualShapedGlyphCache {
         this.configHash = configHash;
     }
 
-    abstract int drawOrShape(Canvas canvas, char[] text, int start, int count, float x, float y,
-                             Paint paint, int skewBits, int scaleXBits, int textSizeBits,
-                             boolean fakeBold, int spacingBits, boolean drawText);
-
     /**
-     * Like {@link #drawOrShape} but reuses a caller-computed run hash when it is non-zero.
-     * The hash must have been produced by {@link #hash} from the same shaping inputs; zero
-     * falls back to hashing here. Collisions are still resolved by the full entry match.
+     * Draw or shape a run, reusing a caller-computed run hash when it is non-zero. The hash must
+     * have been produced by {@link #hash} from the same shaping inputs; zero falls back to
+     * hashing here. Collisions are still resolved by the full entry match.
      */
-    int drawOrShapeWithHash(Canvas canvas, char[] text, int start, int count, float x, float y,
-                            Paint paint, int skewBits, int scaleXBits, int textSizeBits,
-                            boolean fakeBold, int spacingBits, boolean drawText,
-                            long precomputedHash) {
-        return drawOrShape(canvas, text, start, count, x, y, paint, skewBits, scaleXBits,
-            textSizeBits, fakeBold, spacingBits, drawText);
-    }
+    abstract int drawOrShapeWithHash(Canvas canvas, char[] text, int start, int count, float x,
+                                     float y, Paint paint, int skewBits, int scaleXBits,
+                                     int textSizeBits, boolean fakeBold, int spacingBits,
+                                     boolean drawText, long precomputedHash);
 
     /**
      * Shared admission rule for the shaped glyph caches: an immutable renderer paint whose
@@ -155,6 +148,28 @@ abstract class VisualShapedGlyphCache {
         hash = mix(hash, spacingBits);
         hash = mix(hash, fakeBold ? 1 : 0);
         hash = mix(hash, drawText ? 1 : 0);
+        return mixChars(hash, text, start, count);
+    }
+
+    /** Shared prefix of a shaped-fragment hash: configuration, mode and paint shape. */
+    static long startFragmentHash(long configHash, int mode, int skewBits, int scaleXBits,
+                                  int textSizeBits, boolean fakeBold) {
+        long hash = FNV_OFFSET;
+        hash = mix(hash, configHash);
+        hash = mix(hash, mode);
+        hash = mix(hash, skewBits);
+        hash = mix(hash, scaleXBits);
+        hash = mix(hash, textSizeBits);
+        hash = mix(hash, fakeBold ? 1 : 0);
+        return hash;
+    }
+
+    /** Complete a fragment hash started by {@link #startFragmentHash}. */
+    static long finishFragmentHash(long baseHash, char[] text, int start, int count) {
+        return mixChars(mix(baseHash, count), text, start, count);
+    }
+
+    private static long mixChars(long hash, char[] text, int start, int count) {
         for (int i = start, end = start + count; i < end; i++) {
             hash = mix(hash, text[i]);
         }

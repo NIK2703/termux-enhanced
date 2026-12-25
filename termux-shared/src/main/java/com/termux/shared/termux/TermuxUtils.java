@@ -488,13 +488,7 @@ public class TermuxUtils {
         appendEmailAndRedditLinksMarkdown(markdownString);
 
         markdownString.append("\n\n### GitHub Issues for Termux apps\n");
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_APP_NAME, TermuxConstants.TERMUX_GITHUB_ISSUES_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_API_APP_NAME, TermuxConstants.TERMUX_API_GITHUB_ISSUES_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_BOOT_APP_NAME, TermuxConstants.TERMUX_BOOT_GITHUB_ISSUES_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_FLOAT_APP_NAME, TermuxConstants.TERMUX_FLOAT_GITHUB_ISSUES_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_STYLING_APP_NAME, TermuxConstants.TERMUX_STYLING_GITHUB_ISSUES_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_TASKER_APP_NAME, TermuxConstants.TERMUX_TASKER_GITHUB_ISSUES_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_WIDGET_APP_NAME, TermuxConstants.TERMUX_WIDGET_GITHUB_ISSUES_REPO_URL);
+        appendTermuxAppLinksMarkdown(markdownString, true);
 
         markdownString.append("\n\n### GitHub Issues for Termux packages\n");
         appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_PACKAGES_GITHUB_REPO_NAME, TermuxConstants.TERMUX_PACKAGES_GITHUB_ISSUES_REPO_URL);
@@ -506,6 +500,23 @@ public class TermuxUtils {
 
     static void appendLinkMarkdown(StringBuilder markdownString, String name, String url) {
         markdownString.append("\n").append(MarkdownUtils.getLinkMarkdownString(name, url)).append("  ");
+    }
+
+    private static void appendTermuxAppLinksMarkdown(StringBuilder markdownString, boolean issues) {
+        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_APP_NAME,
+            issues ? TermuxConstants.TERMUX_GITHUB_ISSUES_REPO_URL : TermuxConstants.TERMUX_GITHUB_REPO_URL);
+        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_API_APP_NAME,
+            issues ? TermuxConstants.TERMUX_API_GITHUB_ISSUES_REPO_URL : TermuxConstants.TERMUX_API_GITHUB_REPO_URL);
+        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_BOOT_APP_NAME,
+            issues ? TermuxConstants.TERMUX_BOOT_GITHUB_ISSUES_REPO_URL : TermuxConstants.TERMUX_BOOT_GITHUB_REPO_URL);
+        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_FLOAT_APP_NAME,
+            issues ? TermuxConstants.TERMUX_FLOAT_GITHUB_ISSUES_REPO_URL : TermuxConstants.TERMUX_FLOAT_GITHUB_REPO_URL);
+        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_STYLING_APP_NAME,
+            issues ? TermuxConstants.TERMUX_STYLING_GITHUB_ISSUES_REPO_URL : TermuxConstants.TERMUX_STYLING_GITHUB_REPO_URL);
+        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_TASKER_APP_NAME,
+            issues ? TermuxConstants.TERMUX_TASKER_GITHUB_ISSUES_REPO_URL : TermuxConstants.TERMUX_TASKER_GITHUB_REPO_URL);
+        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_WIDGET_APP_NAME,
+            issues ? TermuxConstants.TERMUX_WIDGET_GITHUB_ISSUES_REPO_URL : TermuxConstants.TERMUX_WIDGET_GITHUB_REPO_URL);
     }
 
     static void appendEmailAndRedditLinksMarkdown(StringBuilder markdownString) {
@@ -532,13 +543,7 @@ public class TermuxUtils {
         markdownString.append("## Important Links");
 
         markdownString.append("\n\n### GitHub\n");
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_APP_NAME, TermuxConstants.TERMUX_GITHUB_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_API_APP_NAME, TermuxConstants.TERMUX_API_GITHUB_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_BOOT_APP_NAME, TermuxConstants.TERMUX_BOOT_GITHUB_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_FLOAT_APP_NAME, TermuxConstants.TERMUX_FLOAT_GITHUB_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_STYLING_APP_NAME, TermuxConstants.TERMUX_STYLING_GITHUB_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_TASKER_APP_NAME, TermuxConstants.TERMUX_TASKER_GITHUB_REPO_URL);
-        appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_WIDGET_APP_NAME, TermuxConstants.TERMUX_WIDGET_GITHUB_REPO_URL);
+        appendTermuxAppLinksMarkdown(markdownString, false);
         appendLinkMarkdown(markdownString, TermuxConstants.TERMUX_PACKAGES_GITHUB_REPO_NAME, TermuxConstants.TERMUX_PACKAGES_GITHUB_REPO_URL);
 
         appendEmailAndRedditLinksMarkdown(markdownString);
@@ -584,9 +589,7 @@ public class TermuxUtils {
         ExecutionCommand executionCommand = new ExecutionCommand(-1,
             TermuxConstants.TERMUX_BIN_PREFIX_DIR_PATH + "/bash", null, aptInfoScript,
             null, ExecutionCommand.Runner.APP_SHELL.getName(), false);
-        executionCommand.commandLabel = "APT Info Command";
-        executionCommand.backgroundCustomLogLevel = Logger.LOG_LEVEL_OFF;
-        if (!executeQuietAppShell(context, LOG_TAG, executionCommand)) {
+        if (!executeQuietAppShellCommand(context, "APT Info Command", executionCommand)) {
             return null;
         }
         if (executionCommand.resultData.exitCode != 0) {
@@ -648,9 +651,7 @@ public class TermuxUtils {
         // Logging must be disabled for output of logcat command itself in StreamGobbler
         ExecutionCommand executionCommand = new ExecutionCommand(-1, ShellCommandConstants.ANDROID_SHELL_PATH,
             null, logcatScript + "\n", "/", ExecutionCommand.Runner.APP_SHELL.getName(), true);
-        executionCommand.commandLabel = "Logcat dump command";
-        executionCommand.backgroundCustomLogLevel = Logger.LOG_LEVEL_OFF;
-        if (!executeQuietAppShell(context, LOG_TAG, executionCommand)) {
+        if (!executeQuietAppShellCommand(context, "Logcat dump command", executionCommand)) {
             return null;
         }
 
@@ -695,6 +696,13 @@ public class TermuxUtils {
      */
     public static String getTermuxAppPID(final Context context) {
         return PackageUtils.getPackagePID(context, TermuxConstants.TERMUX_PACKAGE_NAME);
+    }
+
+    private static boolean executeQuietAppShellCommand(Context context, String commandLabel,
+                                                       ExecutionCommand executionCommand) {
+        executionCommand.commandLabel = commandLabel;
+        executionCommand.backgroundCustomLogLevel = Logger.LOG_LEVEL_OFF;
+        return executeQuietAppShell(context, LOG_TAG, executionCommand);
     }
 
     public static boolean executeQuietAppShell(Context context, String logTag, ExecutionCommand executionCommand) {

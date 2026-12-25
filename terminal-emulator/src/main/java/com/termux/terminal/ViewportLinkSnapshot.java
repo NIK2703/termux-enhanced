@@ -11,10 +11,6 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
     private static final Segment[] EMPTY_SEGMENTS = new Segment[0];
 
     private long mFrameSequence;
-    private int mTopRow;
-    private int mRows;
-    private int mColumns;
-    private int mRequiredBytes;
     private Segment[] mSegments = EMPTY_SEGMENTS;
 
     public ViewportLinkSnapshot() {
@@ -29,10 +25,7 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
     void release() {
         releaseBuffer();
         mFrameSequence = 0;
-        mTopRow = 0;
-        mRows = 0;
-        mColumns = 0;
-        mRequiredBytes = 0;
+        resetGridState();
         mSegments = EMPTY_SEGMENTS;
     }
 
@@ -49,15 +42,9 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
     }
 
     void markNativeSnapshot(int requiredBytes) {
-        if (requiredBytes < 0) {
-            throw new IllegalArgumentException("requiredBytes must be >= 0");
-        }
-        if (requiredBytes > mBuffer.capacity()) {
-            throw new IllegalStateException("Native viewport link snapshot exceeds direct buffer capacity: required="
-                + requiredBytes + ", capacity=" + mBuffer.capacity());
-        }
+        requireNativeSnapshotSize(requiredBytes, "Native viewport link snapshot");
 
-        mRequiredBytes = requiredBytes;
+        setRequiredBytes(requiredBytes);
         parseNativeSnapshot();
     }
 
@@ -79,22 +66,6 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
 
     public long getFrameSequence() {
         return mFrameSequence;
-    }
-
-    public int getTopRow() {
-        return mTopRow;
-    }
-
-    public int getRows() {
-        return mRows;
-    }
-
-    public int getColumns() {
-        return mColumns;
-    }
-
-    public int getRequiredBytes() {
-        return mRequiredBytes;
     }
 
     public int getSegmentCount() {
@@ -168,20 +139,12 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
     }
 
     private void setParsedState(int topRow, int rows, int columns, Segment[] segments) {
-        if (rows < 0) {
-            throw new IllegalArgumentException("rows must be >= 0");
-        }
-        if (columns < 0) {
-            throw new IllegalArgumentException("columns must be >= 0");
-        }
+        requireGridDimensions(rows, columns);
         if (segments == null) {
             throw new IllegalArgumentException("segments must not be null");
         }
 
-        mTopRow = topRow;
-        mRows = rows;
-        mColumns = columns;
-        mRequiredBytes = 0;
+        setGridState(topRow, rows, columns);
         mSegments = segments.length == 0 ? EMPTY_SEGMENTS : segments.clone();
     }
 
@@ -202,12 +165,7 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
         int segmentCount = buffer.getInt();
         int stringTableBytes = buffer.getInt();
 
-        if (rows < 0) {
-            throw new IllegalStateException("rows must be >= 0");
-        }
-        if (columns < 0) {
-            throw new IllegalStateException("columns must be >= 0");
-        }
+        requireParsedGridDimensions(rows, columns);
         if (segmentCount < 0) {
             throw new IllegalStateException("segmentCount must be >= 0");
         }

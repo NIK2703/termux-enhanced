@@ -401,16 +401,19 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         int textLen = mInputField.getText().length();
         mLastCaretPosition = newCaret;
         if (newCaret >= 0) {
-            mTypedLineStart = SuggestionEngine.activeLineStart(mInputField.getText(), newCaret);
-            mTypedLineLen = newCaret - mTypedLineStart;
+            final CharSequence text = mInputField.getText();
+            final int lineStart = SuggestionEngine.activeLineStart(text, newCaret);
+            final int lineLen = newCaret - lineStart;
+            final int tailStart;
+            final int tailLen;
             if (mSentenceSuggestionsEnabled) {
-                mTypedTailStart = SuggestionEngine.activeSentenceStart(
-                        mInputField.getText(), newCaret);
-                mTypedTailLen = newCaret - mTypedTailStart;
+                tailStart = SuggestionEngine.activeSentenceStart(text, newCaret);
+                tailLen = newCaret - tailStart;
             } else {
-                mTypedTailStart = mTypedLineStart;
-                mTypedTailLen = mTypedLineLen;
+                tailStart = lineStart;
+                tailLen = lineLen;
             }
+            setTypedBases(lineStart, lineLen, tailStart, tailLen);
             mPendingTerminator = -1;
             mTailCandidateStart = -1;
             mBasesValid = true;
@@ -664,10 +667,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         final int lineLen = bases[1];
         final int tailStart = bases[2];
         final int tailLen = bases[3];
-        mTypedLineStart = lineStart;
-        mTypedLineLen = lineLen;
-        mTypedTailStart = tailStart;
-        mTypedTailLen = tailLen;
+        setTypedBases(lineStart, lineLen, tailStart, tailLen);
         mBasesValid = true;
         updateRowBases(text, textLen, lineStart, tailStart);
         bumpPrefixVersionIfChanged(textChanged, lineStart, lineLen, prevLineStart, prevLineLen,
@@ -860,9 +860,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         if (endAppendOne && mBasesValid) {
             return appendOneBases(text, caret, prevLineStart, prevLineLen);
         }
-        mPendingTerminator = -1;
-        mTailCandidateStart = -1;
-        mBoundaryRun = false;
+        resetPendingTerminatorState();
         final int lineStart = SuggestionEngine.activeLineStart(text, caret);
         final int lineLen = caret - lineStart;
         if (!mSentenceSuggestionsEnabled) {
@@ -876,17 +874,13 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
                                  int prevLineLen) {
         final char c = text.charAt(caret - 1);
         if (c == '\n') {
-            mPendingTerminator = -1;
-            mTailCandidateStart = -1;
-            mBoundaryRun = false;
+            resetPendingTerminatorState();
             return new int[]{ caret, 0, caret, 0 };
         }
         final int lineStart = prevLineStart;
         final int lineLen = prevLineLen + 1;
         if (!mSentenceSuggestionsEnabled) {
-            mPendingTerminator = -1;
-            mTailCandidateStart = -1;
-            mBoundaryRun = false;
+            resetPendingTerminatorState();
             return new int[]{ lineStart, lineLen, lineStart, lineLen };
         }
         return appendOneTailBases(c, caret, lineStart, lineLen);
@@ -905,9 +899,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         }
         if (mPendingTerminator >= 0) {
             final int tailStart = mTailCandidateStart;
-            mPendingTerminator = -1;
-            mTailCandidateStart = -1;
-            mBoundaryRun = false;
+            resetPendingTerminatorState();
             return new int[]{ lineStart, lineLen, tailStart, caret - tailStart };
         }
         mBoundaryRun = false;
@@ -926,6 +918,15 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         return new int[]{ lineStart, lineLen, mTypedTailStart, mTypedTailLen + 1 };
     }
 
+    /** Dismiss the popup when the candidate list became empty. */
+    private boolean dismissIfNoCandidates() {
+        if (!mCandidates.isEmpty()) {
+            return false;
+        }
+        dismissAutoCompleteSuggestions();
+        return true;
+    }
+
     private void rebuildAndFinish(@NonNull CharSequence text, @NonNull EditText inputField,
                                   int lineStart, int lineLen, int tailStart, int tailLen,
                                   int maxCount, boolean showPopup) {
@@ -936,8 +937,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         if (mPopupSwipeDismissed) {
             return;
         }
-        if (mCandidates.isEmpty()) {
-            dismissAutoCompleteSuggestions();
+        if (dismissIfNoCandidates()) {
             return;
         }
         if (showPopup) {
@@ -972,8 +972,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
 
         // This path is only reachable for an additive edit, which already cleared
         // mPopupSwipeDismissed at the top of updateAutoCompleteSuggestions().
-        if (mCandidates.isEmpty()) {
-            dismissAutoCompleteSuggestions();
+        if (dismissIfNoCandidates()) {
             return;
         }
         if (!isShowing()) {
@@ -1010,14 +1009,8 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
     private void rebuildCandidates(@NonNull CharSequence text, int lineStart, int lineLen,
             int tailStart, int tailLen, int maxCount) {
         ensureSnapshot();
-        mCandidates.clear();
-        mCurrentSuggestions.clear();
-        mScanPos.reset();
-        mScannedAll = false;
-        mTypedLineStart = lineStart;
-        mTypedLineLen = lineLen;
-        mTypedTailStart = tailStart;
-        mTypedTailLen = tailLen;
+        clearScanState();
+        setTypedBases(lineStart, lineLen, tailStart, tailLen);
         mSeenSet.clear();
         if (mSentenceSuggestionsEnabled) {
             SuggestionEngine.scan(mSnapshot, text, lineStart, lineLen, tailStart, tailLen,
@@ -1054,23 +1047,36 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         // Do not clear mPopupSwipeDismissed here: a caret tap or an empty input
         // can reset candidates without being the edit that should reveal the
         // popup again. Only a committed text change clears that flag.
+        clearScanState();
+        mSuggestionsVersion++;
+    }
+
+    private void clearScanState() {
         mCandidates.clear();
         mCurrentSuggestions.clear();
         mScanPos.reset();
         mScannedAll = false;
-        mSuggestionsVersion++;
+    }
+
+    private void setTypedBases(int lineStart, int lineLen, int tailStart, int tailLen) {
+        mTypedLineStart = lineStart;
+        mTypedLineLen = lineLen;
+        mTypedTailStart = tailStart;
+        mTypedTailLen = tailLen;
+    }
+
+    /** Forget the pending sentence terminator and its tail tracking state. */
+    private void resetPendingTerminatorState() {
+        mPendingTerminator = -1;
+        mTailCandidateStart = -1;
+        mBoundaryRun = false;
     }
 
     /** Drop candidates and invalidate the text bases (empty text / caret jump). */
     private void resetScanState() {
         resetCandidates();
-        mTypedLineStart = 0;
-        mTypedLineLen = 0;
-        mTypedTailStart = 0;
-        mTypedTailLen = 0;
-        mPendingTerminator = -1;
-        mTailCandidateStart = -1;
-        mBoundaryRun = false;
+        setTypedBases(0, 0, 0, 0);
+        resetPendingTerminatorState();
         mBasesValid = false;
     }
 
@@ -1464,8 +1470,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         if (rowToRemove.getParent() instanceof ViewGroup) {
             ((ViewGroup) rowToRemove.getParent()).removeView(rowToRemove);
         }
-        if (mCandidates.isEmpty()) {
-            dismissAutoCompleteSuggestions();
+        if (dismissIfNoCandidates()) {
             return;
         }
         final EditText inputField = mInputField;

@@ -1,9 +1,11 @@
 package com.termux.app.bubble;
 
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 
+import androidx.annotation.NonNull;
+
+import com.termux.shared.receiver.SafeBroadcastReceiver;
 import com.termux.shared.termux.TermuxConstants;
 
 /**
@@ -22,14 +24,10 @@ import com.termux.shared.termux.TermuxConstants;
  * the automatic background/foreground behaviour. The label is carried in the intent because a
  * receiver has no session to ask.
  */
-public class TermuxBubbleReceiver extends BroadcastReceiver {
+public class TermuxBubbleReceiver extends SafeBroadcastReceiver {
 
     @Override
-    public void onReceive(Context context, Intent intent) {
-        if (intent == null) {
-            return;
-        }
-
+    protected void onReceiveNonNull(Context context, @NonNull Intent intent) {
         final String action = intent.getAction();
         if (action == null) {
             return;

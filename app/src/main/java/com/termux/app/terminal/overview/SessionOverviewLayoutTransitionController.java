@@ -247,14 +247,11 @@ public final class SessionOverviewLayoutTransitionController {
         animator.setInterpolator(hasScroll
                 ? SessionOverviewMotion.SCROLL : SessionOverviewMotion.DECELERATE);
         animator.addUpdateListener(animation -> applyBeginFrame(animation, offset));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mAnimator != animation) {
-                    return;
-                }
-                clear();
+        SessionOverviewMotion.onEnd(animator, () -> {
+            if (mAnimator != animator) {
+                return;
             }
+            clear();
         });
         mAnimator = animator;
         animator.start();
@@ -283,13 +280,7 @@ public final class SessionOverviewLayoutTransitionController {
         }
         final List<View> views = new ArrayList<>(mCards);
         cancel();
-        for (View view : views) {
-            view.setTranslationX(0f);
-            view.setTranslationY(0f);
-        }
-        if (mScrollView != null) {
-            mScrollView.setProgrammaticScrollOffsetPx(0f);
-        }
+        resetVisualOffsets(views);
     }
 
     /** Drop state without animating; used when another plan is about to seed from live bounds. */
@@ -315,14 +306,18 @@ public final class SessionOverviewLayoutTransitionController {
         mStartY = new float[0];
     }
 
-    private void clear() {
-        for (View view : mCards) {
+    private void resetVisualOffsets(@NonNull Iterable<View> views) {
+        for (View view : views) {
             view.setTranslationX(0f);
             view.setTranslationY(0f);
         }
         if (mScrollView != null) {
             mScrollView.setProgrammaticScrollOffsetPx(0f);
         }
+    }
+
+    private void clear() {
+        resetVisualOffsets(mCards);
         cancel();
     }
 

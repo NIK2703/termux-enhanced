@@ -437,19 +437,9 @@ public class PermissionUtils {
      * @return Returns the {@code error} if requesting the permission was not successful, otherwise {@code null}.
      */
     public static Error requestDisplayOverOtherAppsPermission(@NonNull Context context, int requestCode) {
-        Logger.logInfo(LOG_TAG, "Requesting display over apps permission");
-
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
-        {
-            return null;
-        }
-
-        Intent intent = new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION);
-        intent.setData(Uri.parse("package:" + context.getPackageName()));
-
-        addNewTaskFlagIfNotActivity(context, intent);
-
-        return startPermissionIntent(context, requestCode, intent);
+        return requestSettingsPermission(context, requestCode,
+            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+            "Requesting display over apps permission");
     }
 
     /**
@@ -516,18 +506,28 @@ public class PermissionUtils {
      */
     @SuppressLint("BatteryLife")
     public static Error requestDisableBatteryOptimizations(@NonNull Context context, int requestCode) {
-        Logger.logInfo(LOG_TAG, "Requesting to disable battery optimizations");
+        return requestSettingsPermission(context, requestCode,
+            Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+            "Requesting to disable battery optimizations");
+    }
+
+    private static Error requestSettingsPermission(@NonNull Context context, int requestCode,
+                                                   @NonNull String action, @NonNull String logMessage) {
+        Logger.logInfo(LOG_TAG, logMessage);
 
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M)
         {
             return null;
         }
 
-        Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+        return startSettingsPermissionIntent(context, requestCode, action);
+    }
+
+    private static Error startSettingsPermissionIntent(@NonNull Context context, int requestCode,
+                                                       @NonNull String action) {
+        Intent intent = new Intent(action);
         intent.setData(Uri.parse("package:" + context.getPackageName()));
-
         addNewTaskFlagIfNotActivity(context, intent);
-
         return startPermissionIntent(context, requestCode, intent);
     }
 

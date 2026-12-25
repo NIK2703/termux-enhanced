@@ -13,12 +13,7 @@ import com.termux.shared.termux.settings.preferences.TermuxTaskerAppSharedPrefer
 public class TermuxTaskerPreferencesFragment extends TermuxPreferenceFragmentBase {
 
     @Override
-    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-        Context context = getContext();
-        if (context == null) {
-            return;
-        }
-
+    protected void onCreatePreferencesWithContext(Bundle savedInstanceState, String rootKey, Context context) {
         setupPreferences(TermuxTaskerPreferencesDataStore.getInstance(context), R.xml.termux_tasker_preferences, rootKey);
     }
 

@@ -5,12 +5,12 @@ import android.graphics.Typeface;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.BaseAdapter;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 
 import com.termux.shared.R;
+import com.termux.shared.view.PositionIdAdapter;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -27,7 +27,7 @@ import java.util.Map;
  * deliberate: a {@link Typeface} keeps its font data alive natively, so a process-wide cache of
  * every installed font would hold several megabytes for a dialog that is opened a handful of times.
  */
-public final class FontPreviewAdapter extends BaseAdapter {
+public final class FontPreviewAdapter extends PositionIdAdapter {
 
     private final Context mContext;
     private final List<String> mFontNames;
@@ -70,11 +70,6 @@ public final class FontPreviewAdapter extends BaseAdapter {
         if (mFontNames.remove(entry)) {
             notifyDataSetChanged();
         }
-    }
-
-    @Override
-    public long getItemId(int position) {
-        return position;
     }
 
     @Override

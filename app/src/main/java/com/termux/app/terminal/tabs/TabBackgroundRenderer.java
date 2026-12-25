@@ -1,7 +1,5 @@
 package com.termux.app.terminal.tabs;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.graphics.Color;
 import android.view.View;
@@ -10,6 +8,7 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.view.support.AnimatorUtils;
 import com.termux.app.TermuxAppConstants;
 import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.shared.TabProgressDrawable;
@@ -157,15 +156,12 @@ public final class TabBackgroundRenderer {
         animator.setInterpolator(ACCELERATE_DECELERATE);
         animator.addUpdateListener(animation ->
                 applyRatio(view, (float) animation.getAnimatedValue()));
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (state.bgAnimator != animation) {
-                    return;
-                }
-                state.bgAnimator = null;
-                applyRatio(view, target);
+        AnimatorUtils.onEnd(animator, animation -> {
+            if (state.bgAnimator != animation) {
+                return;
             }
+            state.bgAnimator = null;
+            applyRatio(view, target);
         });
         state.bgAnimator = animator;
         animator.start();

@@ -12,7 +12,7 @@ import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
 
 
-public class LocalSocketRunConfig implements Serializable {
+public class LocalSocketRunConfig implements Serializable, MarkdownUtils.Formattable {
 
     /** The {@link LocalSocketManager} title. */
     protected final String mTitle;
@@ -178,27 +178,12 @@ public class LocalSocketRunConfig implements Serializable {
     }
 
 
-    /** Get a log {@link String} for the {@link LocalSocketRunConfig}. */
     @NonNull
-    public String getLogString() {
-        return formatString(false);
-    }
-
-    /** Get a markdown {@link String} for the {@link LocalSocketRunConfig}. */
-    @NonNull
-    public String getMarkdownString() {
-        return formatString(true);
-    }
-
-    private String formatString(boolean markdown) {
+    @Override
+    public String formatString(boolean markdown) {
         final StringBuilder string = new StringBuilder();
 
-        if (markdown) {
-            string.append(MarkdownUtils.HEADING_PREFIX).append(mTitle)
-                .append(" Socket Server Run Config");
-        } else {
-            string.append(mTitle).append(" Socket Server Run Config:");
-        }
+        MarkdownUtils.appendHeading(string, markdown, mTitle + " Socket Server Run Config");
         MarkdownUtils.appendSingleLineStringEntry(string, markdown, "Path", mPath,
             CommonValues.EMPTY_VALUE_PLACEHOLDER);
         MarkdownUtils.appendSingleLineStringEntry(string, markdown, "AbstractNamespaceSocket",

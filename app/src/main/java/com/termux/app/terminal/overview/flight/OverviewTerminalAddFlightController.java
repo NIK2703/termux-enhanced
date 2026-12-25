@@ -35,57 +35,16 @@ import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
  */
 public final class OverviewTerminalAddFlightController {
 
-    public interface Host {
-        boolean isShowing();
-
-        boolean isAtSessionLimit();
-
+    public interface Host extends OverviewFlightHost {
         boolean isAddButtonHoverTarget();
-
-        void resetAddButtonHover();
-
-        @Nullable
-        ImageButton addButton();
-
-        @Nullable
-        FrameLayout overlay();
 
         @Nullable
         int[] contentOrigin(@NonNull int[] out);
-
-        @NonNull
-        Resources resources();
-
-        boolean isCachedSchemeLight();
-
-        int floatingButtonFill();
-
-        int floatingButtonStroke();
-
-        @NonNull
-        Context context();
 
         @Nullable
         TermuxTerminalSessionActivityClient client();
 
         int sessionCount();
-
-        @NonNull
-        List<SessionOverviewCardView.Card> cards();
-
-        void finishCardAppearance(@NonNull SessionOverviewCardView.Card card);
-
-        void applyOverviewBackgroundAfterReveal();
-
-        void scheduleAllPreviews();
-
-        void showAddButton();
-
-        void hideAddButton();
-
-        void cancelHideAddButton();
-
-        void resetAddButton();
 
         void releaseGridHold(boolean settle);
 
@@ -96,7 +55,7 @@ public final class OverviewTerminalAddFlightController {
 
     private final Host mHost;
     private final OverviewAddTabFlightController mAddTabFlight;
-    private final Runnable mTimeout = this::cancelAfterTimeout;
+    private final FlightTimeout mTimeout;
     private final RectF mSourceVisual = new RectF();
     private final int[] mSourceLocation = new int[2];
     private final int[] mScratchOrigin = new int[2];
@@ -107,6 +66,8 @@ public final class OverviewTerminalAddFlightController {
                                         @NonNull OverviewAddTabFlightController addTabFlight) {
         mHost = host;
         mAddTabFlight = addTabFlight;
+        mTimeout = new FlightTimeout(TIMEOUT_MS, this::cancelAfterTimeout,
+                () -> cancel(true, true));
     }
 
     /** True while the source ghost is waiting for the new card or the closing hand-off. */
@@ -142,20 +103,11 @@ public final class OverviewTerminalAddFlightController {
     }
 
     public void postTimeout() {
-        final View overlay = mHost.overlay();
-        if (overlay == null) {
-            cancel(true, true);
-            return;
-        }
-        removeTimeout();
-        overlay.postDelayed(mTimeout, TIMEOUT_MS);
+        mTimeout.post(mHost.overlay());
     }
 
     public void removeTimeout() {
-        final View overlay = mHost.overlay();
-        if (overlay != null) {
-            overlay.removeCallbacks(mTimeout);
-        }
+        mTimeout.remove(mHost.overlay());
     }
 
     /** The closing expansion has taken the source ghost; drop the pending-flight bookkeeping. */
@@ -243,7 +195,7 @@ public final class OverviewTerminalAddFlightController {
         if (!mHost.isClosingTransitionActive()) {
             mHost.releaseGridHold(animateRestore && mHost.isShowing());
         }
-        restoreAddButton(restoreButton, animateRestore);
+        OverviewAddTabFlightController.restoreAddButton(mHost, restoreButton, animateRestore, false);
     }
 
     private boolean canStartSourceFlight() {
@@ -259,36 +211,11 @@ public final class OverviewTerminalAddFlightController {
             ((ViewGroup) flight.overlayGhost.getParent()).removeView(flight.overlayGhost);
         }
         if (flight.card != null && mHost.cards().contains(flight.card)) {
-            mHost.finishCardAppearance(flight.card);
-            flight.card.views.root.setEnabled(true);
-            flight.card.views.root.setTranslationX(0f);
-            flight.card.views.root.setTranslationY(0f);
+            OverviewAddTabFlightController.finishFlightCard(mHost, flight.card);
         }
         mAddTabFlight.releaseCard(flight.card);
         mHost.applyOverviewBackgroundAfterReveal();
         mHost.scheduleAllPreviews();
-    }
-
-    private void restoreAddButton(boolean restoreButton, boolean animateRestore) {
-        final ImageButton addButton = mHost.addButton();
-        if (!restoreButton || !mHost.isShowing() || addButton == null) {
-            return;
-        }
-        if (mHost.isAtSessionLimit()) {
-            mHost.resetAddButtonHover();
-            mHost.hideAddButton();
-            return;
-        }
-        if (!animateRestore) {
-            mHost.cancelHideAddButton();
-            mHost.resetAddButtonHover();
-            addButton.setVisibility(View.VISIBLE);
-            addButton.setEnabled(true);
-            mHost.resetAddButton();
-            return;
-        }
-        mHost.resetAddButtonHover();
-        mHost.showAddButton();
     }
 
     /** Capture the real button's visual state, including a hover that has not finished yet. */

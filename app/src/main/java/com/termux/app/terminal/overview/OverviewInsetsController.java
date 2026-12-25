@@ -188,11 +188,8 @@ public final class OverviewInsetsController {
         int flags = decor.getSystemUiVisibility();
         flags |= View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (ColorSchemeUtils.isColorLight(background)) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            } else {
-                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            }
+            flags = withLightFlag(flags, ColorSchemeUtils.isColorLight(background),
+                    View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
         }
         decor.setSystemUiVisibility(flags);
     }
@@ -218,11 +215,8 @@ public final class OverviewInsetsController {
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (ColorSchemeUtils.isColorLight(background)) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            } else {
-                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            }
+            flags = withLightFlag(flags, ColorSchemeUtils.isColorLight(background),
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         }
         decor.setSystemUiVisibility(flags);
     }
@@ -237,12 +231,13 @@ public final class OverviewInsetsController {
         final View decor = window.getDecorView();
         int flags = decor.getSystemUiVisibility();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (mHost.isSchemeLight()) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            } else {
-                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            }
+            flags = withLightFlag(flags, mHost.isSchemeLight(),
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         }
         decor.setSystemUiVisibility(flags);
+    }
+
+    private static int withLightFlag(int flags, boolean light, int flag) {
+        return light ? flags | flag : flags & ~flag;
     }
 }

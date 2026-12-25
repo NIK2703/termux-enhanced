@@ -22,6 +22,7 @@ import androidx.annotation.Nullable;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
+import com.termux.app.TermuxActivityUtils;
 import com.termux.app.TermuxAppConstants;
 import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
@@ -279,7 +280,7 @@ final class ExtraKeysProfileController {
     private void showAddProfileDialog() {
         final EditText input = new EditText(mContext);
         input.setHint(R.string.extra_keys_editor_profile_name_hint);
-        new MaterialAlertDialogBuilder(mContext)
+        TermuxActivityUtils.showCancelableDialog(new MaterialAlertDialogBuilder(mContext)
             .setTitle(R.string.extra_keys_editor_profile_add_title)
             .setView(input)
             .setPositiveButton(android.R.string.ok, (d, w) -> {
@@ -299,9 +300,7 @@ final class ExtraKeysProfileController {
                 }
                 Store.put(mPrefs, name, base, new ArrayList<>());
                 selectProfile(name);
-            })
-            .setNegativeButton(android.R.string.cancel, null)
-            .show();
+            }));
     }
 
     private void showDeleteProfileDialog() {
@@ -309,15 +308,13 @@ final class ExtraKeysProfileController {
             return;
         }
         final String toDelete = mCurrentProfile;
-        new MaterialAlertDialogBuilder(mContext)
+        TermuxActivityUtils.showCancelableDialog(new MaterialAlertDialogBuilder(mContext)
             .setTitle(R.string.extra_keys_editor_profile_delete_title)
             .setMessage(mContext.getString(R.string.extra_keys_editor_profile_delete_confirm, toDelete))
             .setPositiveButton(android.R.string.ok, (d, w) -> {
                 Store.remove(mPrefs, toDelete);
                 selectProfile(null); // fall back to default
-            })
-            .setNegativeButton(android.R.string.cancel, null)
-            .show();
+            }));
     }
 
     // --- export / import -------------------------------------------------------------------
@@ -516,12 +513,17 @@ final class ExtraKeysProfileController {
     static final class Transfer {
         private Transfer() {}
 
+        private static void startTransfer(ExtraKeysProfileController owner, int progressRes,
+                                           String threadName, @NonNull Runnable body) {
+            owner.showProgressDialog(progressRes);
+            new Thread(body, threadName).start();
+        }
+
         static void runExport(ExtraKeysProfileController owner, Context context, Uri uri,
                               String profileName, String layout, List<String> prefixes) {
-            final int progressRes = R.string.extra_keys_editor_profile_export_progress;
-            owner.showProgressDialog(progressRes);
             final Context appContext = context.getApplicationContext();
-            new Thread(() -> {
+            startTransfer(owner, R.string.extra_keys_editor_profile_export_progress,
+                    "ExtraKeysProfileExport", () -> {
                 String errorMsg = null;
                 try (OutputStream os = appContext.getContentResolver().openOutputStream(uri)) {
                     if (os == null) {
@@ -534,25 +536,22 @@ final class ExtraKeysProfileController {
                     root.put("prefixes", new JSONArray(prefixes));
                     os.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
                 } catch (Exception e) {
-                    Log.e(TAG, "Failed to export extra-keys profile", e);
-                    errorMsg = e.getMessage();
+                    errorMsg = logTransferError("Failed to export extra-keys profile", e);
                 }
                 final String finalError = errorMsg;
-                new Handler(Looper.getMainLooper()).post(() -> {
-                    owner.dismissProgressDialog();
-                    if (!owner.mHost.isAdded()) {
-                        return;
-                    }
-                    owner.onExportFinished(finalError);
-                });
-            }, "ExtraKeysProfileExport").start();
+                postToOwner(owner, () -> owner.onExportFinished(finalError));
+            });
+        }
+
+        private static String logTransferError(String message, Exception e) {
+            Log.e(TAG, message, e);
+            return e.getMessage();
         }
 
         static void runImport(ExtraKeysProfileController owner, Context context, Uri uri) {
-            final int progressRes = R.string.extra_keys_editor_profile_import_progress;
-            owner.showProgressDialog(progressRes);
             final Context appContext = context.getApplicationContext();
-            new Thread(() -> {
+            startTransfer(owner, R.string.extra_keys_editor_profile_import_progress,
+                    "ExtraKeysProfileImport", () -> {
                 String errorMsg = null;
                 String name = null;
                 String layout = null;
@@ -591,21 +590,27 @@ final class ExtraKeysProfileController {
                     }
                     prefixes = parsed;
                 } catch (Exception e) {
-                    Log.e(TAG, "Failed to parse imported extra-keys profile file", e);
-                    errorMsg = e.getMessage();
+                    errorMsg = logTransferError(
+                        "Failed to parse imported extra-keys profile file", e);
                 }
                 final String finalError = errorMsg;
                 final String finalName = name;
                 final String finalLayout = layout;
                 final List<String> finalPrefixes = prefixes;
-                new Handler(Looper.getMainLooper()).post(() -> {
-                    owner.dismissProgressDialog();
-                    if (!owner.mHost.isAdded()) {
-                        return;
-                    }
-                    owner.onImportFinished(finalName, finalLayout, finalPrefixes, finalError);
-                });
-            }, "ExtraKeysProfileImport").start();
+                postToOwner(owner,
+                        () -> owner.onImportFinished(finalName, finalLayout, finalPrefixes, finalError));
+            });
+        }
+
+        private static void postToOwner(@NonNull ExtraKeysProfileController owner,
+                                        @NonNull Runnable callback) {
+            new Handler(Looper.getMainLooper()).post(() -> {
+                owner.dismissProgressDialog();
+                if (!owner.mHost.isAdded()) {
+                    return;
+                }
+                callback.run();
+            });
         }
     }
 }

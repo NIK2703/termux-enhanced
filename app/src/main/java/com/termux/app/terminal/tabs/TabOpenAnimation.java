@@ -13,6 +13,7 @@ import androidx.annotation.Nullable;
 
 import com.termux.R;
 import com.termux.app.terminal.shared.TabStripMetrics;
+import com.termux.view.support.AnimatorUtils;
 
 /**
  * Expands a newly added tab from width 0 to its stable selected-state width.
@@ -276,11 +277,7 @@ public final class TabOpenAnimation {
         }
         tabView.setTag(R.id.session_tab_open_anim_tag, null);
         Animator anim = (Animator) tag;
-        if (anim instanceof ValueAnimator) {
-            ((ValueAnimator) anim).removeAllUpdateListeners();
-        }
-        anim.removeAllListeners();
-        anim.cancel();
+        AnimatorUtils.cancel(anim);
         restoreTitle(tabView);
         onEnded();
     }

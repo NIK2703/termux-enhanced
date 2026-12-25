@@ -80,6 +80,7 @@ public final class OverviewPreviewScheduler {
     private final SessionOverviewRasterizer mRasterizer;
     private final Host mHost;
     private final int[] mVisibleChildRange = new int[2];
+    private final int[] mPreviewSize = new int[2];
     /**
      * Decode listeners registered on session image caches. A thumbnail can become ready long
      * after the preview that requested it was submitted, so the card must be marked dirty again
@@ -198,13 +199,12 @@ public final class OverviewPreviewScheduler {
         final int textSizeDp = mHost.previewTextSizeDp();
         final float density = mHost.previewDensity();
         final Typeface typeface = mHost.previewTypeface();
-        final GridRaster raster = mHost.gridRaster();
         final boolean stretch = mHost.stretchGlyphGridEnabled();
-        final int bitmapWidth = previewBitmapWidth(card, raster, emulator, stretch);
-        final int bitmapHeight = previewBitmapHeight(card, raster, emulator, stretch);
-        if (bitmapWidth <= 0 || bitmapHeight <= 0) {
+        if (!resolvePreviewBitmapSize(card, emulator, stretch)) {
             return;
         }
+        final int bitmapWidth = mPreviewSize[0];
+        final int bitmapHeight = mPreviewSize[1];
 
         final int backgroundTransparency = mHost.backgroundTransparency();
         // Keep 8-bit channels: RGB_565 turns neutral greys green. See
@@ -246,9 +246,18 @@ public final class OverviewPreviewScheduler {
      * axes. The preview view is preferred over the cached card size because a layout pass can
      * have measured the card before the controller's listener runs.</p>
      */
-    private int previewBitmapWidth(@NonNull SessionOverviewCardView.Card card, @Nullable GridRaster raster,
+    @Nullable
+    private GridRaster naturalPreviewRaster(boolean stretch, @Nullable TerminalEmulator emulator) {
+        if (stretch || emulator == null) {
+            return null;
+        }
+        return mHost.gridRaster();
+    }
+
+    private int previewBitmapWidth(@NonNull SessionOverviewCardView.Card card,
                                    @Nullable TerminalEmulator emulator, boolean stretch) {
-        if (!stretch && raster != null && emulator != null) {
+        final GridRaster raster = naturalPreviewRaster(stretch, emulator);
+        if (raster != null) {
             return raster.widthFor(emulator.mColumns);
         }
         final int viewWidth = card.views.preview.getWidth();
@@ -256,13 +265,28 @@ public final class OverviewPreviewScheduler {
     }
 
     /** Height counterpart of {@link #previewBitmapWidth}. */
-    private int previewBitmapHeight(@NonNull SessionOverviewCardView.Card card, @Nullable GridRaster raster,
+    private int previewBitmapHeight(@NonNull SessionOverviewCardView.Card card,
                                     @Nullable TerminalEmulator emulator, boolean stretch) {
-        if (!stretch && raster != null && emulator != null) {
+        final GridRaster raster = naturalPreviewRaster(stretch, emulator);
+        if (raster != null) {
             return raster.heightFor(emulator.mRows);
         }
         final int viewHeight = card.views.preview.getHeight();
         return viewHeight > 0 ? viewHeight : mHost.cardHeight();
+    }
+
+    /**
+     * Resolve both bitmap axes into {@link #mPreviewSize}. Returns false when either axis is
+     * non-positive, which means the card has not been laid out yet.
+     */
+    private boolean resolvePreviewBitmapSize(@NonNull SessionOverviewCardView.Card card,
+                                             @Nullable TerminalEmulator emulator,
+                                             boolean stretch) {
+        final int width = previewBitmapWidth(card, emulator, stretch);
+        final int height = previewBitmapHeight(card, emulator, stretch);
+        mPreviewSize[0] = width;
+        mPreviewSize[1] = height;
+        return width > 0 && height > 0;
     }
 
     /**
@@ -273,9 +297,7 @@ public final class OverviewPreviewScheduler {
                       @NonNull Typeface typeface) {
         final TerminalEmulator emulator = card.model.session.getEmulator();
         if (emulator == null) {
-            card.views.preview.setImageDrawable(null);
-            releaseBuffers(card);
-            card.render.previewDirty = false;
+            clearPreview(card);
             return false;
         }
 
@@ -284,13 +306,12 @@ public final class OverviewPreviewScheduler {
         // card rectangle and the renderer applies the same independent-axis grid mapping as the
         // live terminal. Neither path uses width-derived textScaleX or fractional glyph sizes,
         // which is what produced hairline gaps between neighbouring cells.
-        final GridRaster raster = mHost.gridRaster();
         final boolean stretch = mHost.stretchGlyphGridEnabled();
-        final int bitmapWidth = previewBitmapWidth(card, raster, emulator, stretch);
-        final int bitmapHeight = previewBitmapHeight(card, raster, emulator, stretch);
-        if (bitmapWidth <= 0 || bitmapHeight <= 0) {
+        if (!resolvePreviewBitmapSize(card, emulator, stretch)) {
             return false;
         }
+        final int bitmapWidth = mPreviewSize[0];
+        final int bitmapHeight = mPreviewSize[1];
 
         final int backgroundTransparency = mHost.backgroundTransparency();
         // Same 8-bit format as the async path: RGB_565 gives light greys a green cast.
@@ -352,7 +373,6 @@ public final class OverviewPreviewScheduler {
 
     /** Mark a stale bitmap dirty after a layout pass; the throttle agent reuses this flag. */
     public void markResizedDirty() {
-        final GridRaster raster = mHost.gridRaster();
         final boolean stretch = mHost.stretchGlyphGridEnabled();
         for (SessionOverviewCardView.Card card : mHost.cards()) {
             final Bitmap bitmap = card.render.bitmap;
@@ -361,11 +381,11 @@ public final class OverviewPreviewScheduler {
             // smaller session is centred in its card by the ImageView, so comparing it to the
             // view size would mark every such card dirty on every pass. On: the bitmap is the
             // card rectangle, so both axes have to match the current view.
-            final int width = previewBitmapWidth(card, raster, emulator, stretch);
-            final int height = previewBitmapHeight(card, raster, emulator, stretch);
-            if (width <= 0 || height <= 0) {
+            if (!resolvePreviewBitmapSize(card, emulator, stretch)) {
                 continue;
             }
+            final int width = mPreviewSize[0];
+            final int height = mPreviewSize[1];
             if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height) {
                 card.render.previewDirty = true;
             }

@@ -129,14 +129,10 @@ public class TermuxSession {
     private static void resolveWorkingDirectory(Context currentPackageContext,
                                                 ExecutionCommand executionCommand,
                                                 IShellEnvironment shellEnvironmentClient) {
-        if (executionCommand.workingDirectory == null || executionCommand.workingDirectory.isEmpty()) {
-            executionCommand.workingDirectory = shellEnvironmentClient.getDefaultWorkingDirectoryPath();
-        }
-        if (executionCommand.workingDirectory.isEmpty()) {
-            executionCommand.workingDirectory = "/";
-        }
         executionCommand.workingDirectory = TermuxShellEnvironment.sanitizeWorkingDirectory(
-            currentPackageContext, executionCommand.workingDirectory);
+            currentPackageContext,
+            ShellUtils.resolveWorkingDirectory(executionCommand.workingDirectory,
+                shellEnvironmentClient));
     }
 
     private static String resolveDefaultBinPath(IShellEnvironment shellEnvironmentClient) {
@@ -215,8 +211,7 @@ public class TermuxSession {
         }
 
         // If the execution command has already failed, like SIGKILL was sent, then don't continue
-        if (mExecutionCommand.isStateFailed()) {
-            Logger.logDebug(LOG_TAG, "Ignoring setting \"" + mExecutionCommand.getCommandIdAndLabelLogString() + "\" TermuxSession state to ExecutionState.EXECUTED and processing results since it has already failed");
+        if (!ShellUtils.shouldMarkExecuted(mExecutionCommand, LOG_TAG, "TermuxSession")) {
             return;
         }
 
@@ -248,22 +243,11 @@ public class TermuxSession {
      *                      will be called to process the failure.
      */
     public void killIfExecuting(@NonNull final Context context, boolean processResult) {
-        // If execution command has already finished executing, then no need to process results or send SIGKILL
-        if (mExecutionCommand.hasExecuted()) {
-            Logger.logDebug(LOG_TAG, "Ignoring sending SIGKILL to \"" + mExecutionCommand.getCommandIdAndLabelLogString() + "\" TermuxSession since it has already finished executing");
+        // Get whatever output has been set till now in case its needed before processing results
+        if (!ShellUtils.prepareKillIfExecuting(context, mExecutionCommand, LOG_TAG,
+                "TermuxSession", processResult, this::appendTranscriptIfRequested,
+                () -> TermuxSession.processTermuxSessionResult(this, null))) {
             return;
-        }
-
-        Logger.logDebug(LOG_TAG, "Send SIGKILL to \"" + mExecutionCommand.getCommandIdAndLabelLogString() + "\" TermuxSession");
-        if (mExecutionCommand.setStateFailed(Errno.ERRNO_FAILED.getCode(), context.getString(R.string.error_sending_sigkill_to_process))) {
-            if (processResult) {
-                mExecutionCommand.resultData.exitCode = 137; // SIGKILL
-
-                // Get whatever output has been set till now in case its needed
-                appendTranscriptIfRequested();
-
-                TermuxSession.processTermuxSessionResult(this, null);
-            }
         }
 
         // Send SIGKILL to process

@@ -1,8 +1,10 @@
 package com.termux.shared.termux.extrakeys;
 
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.res.Resources;
+import android.net.Uri;
 import android.view.ContextThemeWrapper;
 import android.widget.ListAdapter;
 import android.widget.ListView;
@@ -14,6 +16,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TextStyle;
 import com.termux.shared.android.PackageUtils;
+import com.termux.shared.file.FileUtils;
 import com.termux.shared.logger.Logger;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -27,13 +30,13 @@ import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayInputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -488,12 +491,8 @@ public final class ColorSchemeUtils {
     @NonNull
     private static List<String> listCustomSchemeEntries() {
         final List<String> entries = new ArrayList<>();
-        final File[] files = TermuxConstants.TERMUX_COLOR_SCHEMES_DIR.listFiles();
-        if (files == null) {
-            return entries;
-        }
         final List<String> names = new ArrayList<>();
-        for (File file : files) {
+        for (File file : FileUtils.listFilesOrEmpty(TermuxConstants.TERMUX_COLOR_SCHEMES_DIR)) {
             if (file.isFile() && file.length() > 0 && file.getName().endsWith(".properties")) {
                 names.add(file.getName());
             }
@@ -503,6 +502,12 @@ public final class ColorSchemeUtils {
             entries.add(CUSTOM_SCHEME_PREFIX + name);
         }
         return entries;
+    }
+
+    @Nullable
+    private static File existingCustomSchemeFile(@Nullable String entry) {
+        final File file = customSchemeFile(entry);
+        return file != null && file.isFile() ? file : null;
     }
 
     @Nullable
@@ -543,8 +548,8 @@ public final class ColorSchemeUtils {
     /** The stored name of a custom scheme entry, or {@code null} if it has none. */
     @Nullable
     static String getCustomSchemeName(@Nullable String entry) {
-        final File file = customSchemeFile(entry);
-        if (file == null || !file.isFile()) {
+        final File file = existingCustomSchemeFile(entry);
+        if (file == null) {
             return null;
         }
         return readCustomSchemeName(file);
@@ -934,18 +939,12 @@ public final class ColorSchemeUtils {
         }
 
         if (isCustomScheme(fileName)) {
-            final File customFile = customSchemeFile(fileName);
-            if (customFile == null || !customFile.isFile()) {
+            final File customFile = existingCustomSchemeFile(fileName);
+            if (customFile == null) {
                 return false;
             }
-            try (InputStream in = new FileInputStream(customFile);
-                 FileOutputStream out = new FileOutputStream(perThemeFile)) {
-                copyStream(in, out);
-                return true;
-            } catch (IOException e) {
-                Logger.logError(LOG_TAG, "Failed to apply custom color scheme \"" + fileName + "\": " + e.getMessage());
-                return false;
-            }
+            return copySchemeToFile(() -> new FileInputStream(customFile), perThemeFile,
+                "custom color scheme", fileName);
         }
 
         Context stylingContext = getStylingContext(context);
@@ -953,22 +952,41 @@ public final class ColorSchemeUtils {
             return false;
         }
 
-        try (InputStream in = stylingContext.getAssets().open(STYLING_COLORS_ASSET_DIR + "/" + fileName);
-             FileOutputStream out = new FileOutputStream(perThemeFile)) {
-            copyStream(in, out);
+        return copySchemeToFile(
+            () -> stylingContext.getAssets().open(STYLING_COLORS_ASSET_DIR + "/" + fileName),
+            perThemeFile, "Termux:Style scheme", fileName);
+    }
+
+    @FunctionalInterface
+    private interface SchemeInputStreamOpener {
+        InputStream open() throws IOException;
+    }
+
+    private static boolean copySchemeToFile(@NonNull SchemeInputStreamOpener opener,
+                                            @NonNull File target, @NonNull String schemeKind,
+                                            @NonNull String fileName) {
+        try (InputStream in = opener.open();
+             FileOutputStream out = new FileOutputStream(target)) {
+            FileUtils.copyStream(in, out);
             return true;
         } catch (IOException e) {
-            Logger.logError(LOG_TAG, "Failed to apply Termux:Style scheme \"" + fileName + "\": " + e.getMessage());
+            Logger.logError(LOG_TAG,
+                "Failed to apply " + schemeKind + " \"" + fileName + "\": " + e.getMessage());
             return false;
         }
     }
 
-    static void copyStream(InputStream in, OutputStream out) throws IOException {
-        byte[] buffer = new byte[8192];
-        int read;
-        while ((read = in.read(buffer)) != -1) {
-            out.write(buffer, 0, read);
+    /**
+     * Open a content URI for reading, returning null when there is no resolver or the provider
+     * returned no stream. Callers own the returned stream and close it with try-with-resources.
+     */
+    @Nullable
+    static InputStream openUriInputStream(@Nullable Context context, @Nullable Uri uri) throws IOException {
+        if (context == null || uri == null) {
+            return null;
         }
+        final ContentResolver resolver = context.getContentResolver();
+        return resolver == null ? null : resolver.openInputStream(uri);
     }
 
     static Context createDialogContext(Context context) {
@@ -1043,19 +1061,17 @@ public final class ColorSchemeUtils {
     /** Overwrite an existing user-created scheme in place, keeping its picker entry and name. */
     public static boolean overwriteCustomScheme(@Nullable String entry,
                                                 @NonNull String propertiesText) {
-        final File target = customSchemeFile(entry);
-        if (target == null || !target.isFile()) {
-            return false;
-        }
-        return writeCustomSchemeFile(target, readCustomSchemeName(target), propertiesText);
+        final File target = existingCustomSchemeFile(entry);
+        return target != null
+            && writeCustomSchemeFile(target, readCustomSchemeName(target), propertiesText);
     }
 
     /** Overwrite an existing user-created scheme in place, updating its displayed name too. */
     public static boolean overwriteCustomScheme(@Nullable String entry,
                                                 @Nullable String schemeName,
                                                 @NonNull String propertiesText) {
-        final File target = customSchemeFile(entry);
-        if (target == null || !target.isFile()) {
+        final File target = existingCustomSchemeFile(entry);
+        if (target == null) {
             return false;
         }
         return writeCustomSchemeFile(target, schemeName, propertiesText);
@@ -1063,8 +1079,8 @@ public final class ColorSchemeUtils {
 
     /** Delete a user-created scheme file. */
     public static boolean deleteCustomScheme(@Nullable String entry) {
-        final File target = customSchemeFile(entry);
-        if (target == null || !target.isFile() || !target.delete()) {
+        final File target = existingCustomSchemeFile(entry);
+        if (target == null || !target.delete()) {
             return false;
         }
         ColorSchemePreview.clearCache();
@@ -1085,10 +1101,8 @@ public final class ColorSchemeUtils {
             : CUSTOM_SCHEME_NAME_PREFIX + ' ' + sanitizedName + '\n' + propertiesText;
         File temp = null;
         try {
-            temp = File.createTempFile(".color-scheme-", ".tmp", dir);
-            try (FileOutputStream out = new FileOutputStream(temp)) {
-                out.write(fileText.getBytes(StandardCharsets.UTF_8));
-            }
+            temp = FileUtils.createTempFileFromStream(dir, ".color-scheme-",
+                new ByteArrayInputStream(fileText.getBytes(StandardCharsets.UTF_8)));
             if (!temp.renameTo(target)) {
                 Logger.logError(LOG_TAG, "Failed to store the custom color scheme \"" + target + "\"");
                 return false;
@@ -1100,9 +1114,13 @@ public final class ColorSchemeUtils {
             Logger.logError(LOG_TAG, "Failed to save the custom color scheme: " + e.getMessage());
             return false;
         } finally {
-            if (temp != null) {
-                temp.delete();
-            }
+            deleteTempFileQuietly(temp);
+        }
+    }
+
+    static void deleteTempFileQuietly(@Nullable File temp) {
+        if (temp != null) {
+            temp.delete();
         }
     }
 
@@ -1119,8 +1137,8 @@ public final class ColorSchemeUtils {
     @Nullable
     static Properties loadStylingSchemeProperties(@Nullable Context context, @NonNull String fileName) {
         if (isCustomScheme(fileName)) {
-            final File customFile = customSchemeFile(fileName);
-            if (customFile == null || !customFile.isFile()) {
+            final File customFile = existingCustomSchemeFile(fileName);
+            if (customFile == null) {
                 return null;
             }
             try (InputStream in = new FileInputStream(customFile)) {

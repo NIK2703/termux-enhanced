@@ -781,18 +781,6 @@
     <string name="termux_osc133_filter_save">保存</string>
 
     <!-- スクロールキャッシュと、それを除外するプレフィックス。 -->
-    <string name="termux_scroll_cache_enabled_title">出力のスクロールキャッシュ</string>
-    <string name="termux_scroll_cache_prefix_filters_title">プレフィックス付きタブのスクロールキャッシュを除外</string>
-    <string name="termux_scroll_cache_summary">スクロールキャッシュは、縦方向のジェスチャーでターミナルをスクロールする際のパフォーマンスを向上させますが、ターミナルの更新が行の縦方向のシフトに関連付けられていない場合は、不要な負荷をかけます。</string>
-    <string name="termux_scroll_cache_filters_dialog_title">スクロールキャッシュから除外されたタブのプレフィックス</string>
-    <string name="termux_scroll_cache_filters_close">閉じる</string>
-    <string name="termux_scroll_cache_filters_empty">フィルターなし</string>
-    <string name="termux_scroll_cache_filter_dialog_title">フィルター</string>
-    <string name="termux_scroll_cache_filter_prefix">プレフィックス</string>
-    <string name="termux_scroll_cache_filter_prefix_required">プレフィックスを入力</string>
-    <string name="termux_scroll_cache_filter_duplicate">このフィルターは既に存在します</string>
-    <string name="termux_scroll_cache_filter_add">追加</string>
-    <string name="termux_scroll_cache_filter_save">保存</string>
     <string name="command_notification_success">成功</string>
     <string name="command_notification_error">エラー</string>
 </resources>

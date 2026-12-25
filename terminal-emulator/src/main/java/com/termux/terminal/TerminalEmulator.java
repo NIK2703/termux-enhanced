@@ -157,12 +157,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
         }
 
         mSnapshot = snapshot;
-        final int columns = snapshot.getColumns();
-        final int rows = snapshot.getRows();
-        if (columns != mColumns || rows != mRows) {
-            mColumns = columns;
-            mRows = rows;
-            allocateRowState(columns, rows);
+        if (applyGridSize(snapshot.getColumns(), snapshot.getRows())) {
             mAllDirty = true;
         }
 
@@ -210,13 +205,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
             return;
         }
         mSnapshot = display;
-        final int columns = display.getColumns();
-        final int rows = display.getRows();
-        if (columns != mColumns || rows != mRows) {
-            mColumns = columns;
-            mRows = rows;
-            allocateRowState(columns, rows);
-        }
+        applyGridSize(display.getColumns(), display.getRows());
         for (int i = 0; i < TextStyle.NUM_INDEXED_COLORS; i++) {
             mColors.mCurrentColors[i] = display.getPaletteColor(i);
         }
@@ -225,6 +214,16 @@ public final class TerminalEmulator implements TerminalRenderSource {
         for (int i = 0; i < mDirtyRows.length; i++) {
             mDirtyRows[i] = true;
         }
+    }
+
+    private boolean applyGridSize(int columns, int rows) {
+        if (columns == mColumns && rows == mRows) {
+            return false;
+        }
+        mColumns = columns;
+        mRows = rows;
+        allocateRowState(columns, rows);
+        return true;
     }
 
     private void allocateRowState(int columns, int rows) {

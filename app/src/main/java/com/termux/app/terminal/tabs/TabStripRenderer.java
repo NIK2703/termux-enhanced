@@ -254,11 +254,7 @@ public final class TabStripRenderer {
         if (container == null) {
             return;
         }
-        final int tabCount = container.getChildCount() - 1;
-        if (index < 0 || index >= tabCount) {
-            return;
-        }
-        final View tabView = container.getChildAt(index);
+        final View tabView = TabStripScroller.validTabView(container, index);
         if (tabView == null) {
             return;
         }

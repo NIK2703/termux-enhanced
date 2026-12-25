@@ -167,10 +167,7 @@ public class ShellEnvironmentUtils {
     /** Put value in environment if variable exists in {@link System} environment. */
     public static void putToEnvIfInSystemEnv(@NonNull HashMap<String, String> environment,
                                              @NonNull String name) {
-        String value = System.getenv(name);
-        if (value != null) {
-            environment.put(name, value);
-        }
+        putToEnvIfSet(environment, name, System.getenv(name));
     }
 
     /** Put {@link String} value in environment if value set. */

@@ -13,6 +13,7 @@ import android.util.Log;
 import android.util.Pair;
 import android.view.WindowManager;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -111,14 +112,6 @@ public final class TermuxInstaller {
         } catch (Exception ignored) { /* Ignored. */ }
     }
 
-    private static void copyStream(InputStream in, OutputStream out) throws IOException {
-        byte[] buf = new byte[65536];
-        int n;
-        while ((n = in.read(buf)) != -1) {
-            out.write(buf, 0, n);
-        }
-    }
-
     private static void mkdirsOrThrow(Context context, File dir) throws IOException {
         if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
             throw new IOException(context.getString(com.termux.R.string.error_bootstrap_failed_mkdir, dir));
@@ -207,9 +200,15 @@ public final class TermuxInstaller {
         }
     }
 
-    private static void ensureNixRuntimeDirs(Context context) {
+    @Nullable
+    private static File getNixRootIfDirectory(Context context) {
         File nixRoot = new File(context.getFilesDir(), "nix-root");
-        if (!nixRoot.isDirectory()) {
+        return nixRoot.isDirectory() ? nixRoot : null;
+    }
+
+    private static void ensureNixRuntimeDirs(Context context) {
+        File nixRoot = getNixRootIfDirectory(context);
+        if (nixRoot == null) {
             return;
         }
         // Proot mount point directories needed inside the rootfs
@@ -254,11 +253,7 @@ public final class TermuxInstaller {
 
     /** Make the subtree owner-writable while keeping the exec/read bits from 0555/0444 dirs. */
     private static void chmodRecursive(File dir, int mode) {
-        File[] children = dir.listFiles();
-        if (children == null) {
-            return;
-        }
-        for (File child : children) {
+        for (File child : FileUtils.listFilesOrEmpty(dir)) {
             try {
                 Os.chmod(child.getAbsolutePath(), mode);
             } catch (Exception ignored) { /* Ignored. */ }
@@ -313,11 +308,22 @@ public final class TermuxInstaller {
      * .nix-profile / proot binds point at the right place.
      */
     private static void patchNixHardcodedPaths(File tempDir, Context context) {
-        File login = new File(tempDir, "bin/login");
+        patchNixLauncherScripts(tempDir, context, false);
+    }
+
+    private static void patchNixLauncherScripts(File rootDir, Context context,
+                                                boolean includePendingLoginInner) {
+        File login = new File(rootDir, "bin/login");
         if (login.isFile()) {
             patchNixLogin(login, context);
         }
-        File loginInner = new File(tempDir, "usr/lib/login-inner");
+        if (includePendingLoginInner) {
+            File loginInnerNew = new File(rootDir, "usr/lib/.login-inner.new");
+            if (loginInnerNew.isFile()) {
+                patchLoginInner(loginInnerNew, context);
+            }
+        }
+        File loginInner = new File(rootDir, "usr/lib/login-inner");
         if (loginInner.isFile()) {
             patchLoginInner(loginInner, context);
         }
@@ -335,23 +341,12 @@ public final class TermuxInstaller {
             if (TermuxBootstrapType.getInstalledType(context.getFilesDir()) != TermuxBootstrapType.NIX) {
                 return;
             }
-            File nixRoot = new File(context.getFilesDir(), "nix-root");
-            if (!nixRoot.isDirectory()) {
+            File nixRoot = getNixRootIfDirectory(context);
+            if (nixRoot == null) {
                 return;
             }
             enforceWorkingProotStatic(nixRoot, context.getFilesDir());
-            File login = new File(nixRoot, "bin/login");
-            if (login.isFile()) {
-                patchNixLogin(login, context);
-            }
-            File loginInnerNew = new File(nixRoot, "usr/lib/.login-inner.new");
-            if (loginInnerNew.isFile()) {
-                patchLoginInner(loginInnerNew, context);
-            }
-            File loginInner = new File(nixRoot, "usr/lib/login-inner");
-            if (loginInner.isFile()) {
-                patchLoginInner(loginInner, context);
-            }
+            patchNixLauncherScripts(nixRoot, context, true);
             ensureNixRuntimeDirs(context);
         } catch (Exception e) {
             debugLogError("prepareNixSessionLocked failed", e);
@@ -486,7 +481,7 @@ public final class TermuxInstaller {
     private static void copyFile(File from, File to) throws IOException {
         try (java.io.FileInputStream in = new java.io.FileInputStream(from);
              java.io.FileOutputStream out = new java.io.FileOutputStream(to)) {
-            copyStream(in, out);
+            FileUtils.copyStream(in, out);
         }
     }
 
@@ -986,11 +981,7 @@ public final class TermuxInstaller {
         if (depth > 20) {
             return;
         }
-        File[] children = dir.listFiles();
-        if (children == null) {
-            return;
-        }
-        for (File f : children) {
+        for (File f : FileUtils.listFilesOrEmpty(dir)) {
             if (isSymlink(f)) {
                 patchSymlink(f, oldFilesDir, newFilesDir, oldDataDir, newDataDir);
             } else if (f.isDirectory()) {
@@ -1095,21 +1086,36 @@ public final class TermuxInstaller {
                 return false;
             }
             String expected = context.getPackageName() + ":" + PATH_PATCH_VERSION;
-            byte[] buf = new byte[(int) Math.min(marker.length(), 4096)];
-            int n;
-            try (FileInputStream in = new FileInputStream(marker)) {
-                n = in.read(buf);
-            }
-            return expected.equals(new String(buf, 0, n, StandardCharsets.UTF_8).trim());
+            return expected.equals(readMarkerText(marker, 4096));
         } catch (Exception e) {
             return false;
         }
+    }
+
+    @Nullable
+    private static String readMarkerText(File marker, int maxBytes) throws IOException {
+        byte[] buf = new byte[maxBytes];
+        int n;
+        try (FileInputStream in = new FileInputStream(marker)) {
+            n = in.read(buf);
+        }
+        return n <= 0 ? null : new String(buf, 0, n, StandardCharsets.UTF_8).trim();
     }
 
     private static void writePathPatchMarker(Context context) throws IOException {
         String value = context.getPackageName() + ":" + PATH_PATCH_VERSION;
         try (FileOutputStream out = new FileOutputStream(getPathPatchMarker(context))) {
             out.write(value.getBytes(StandardCharsets.UTF_8));
+        }
+    }
+
+    /** Apply compat symlinks and the path patch marker; failure is logged, not fatal. */
+    private static void applyCompatSymlinksAndPathPatchMarker(Context context) {
+        try {
+            ensureCompatSymlinks(context);
+            writePathPatchMarker(context);
+        } catch (Exception e) {
+            Logger.logError(LOG_TAG, "Failed to create compat symlinks/marker: " + e.getMessage());
         }
     }
 
@@ -1155,8 +1161,8 @@ public final class TermuxInstaller {
     private static boolean isBootstrapInstalledUncached(Context context) {
         TermuxBootstrapType type = getInstalledBootstrapType(context);
         if (type == TermuxBootstrapType.NIX) {
-            File nixRoot = new File(context.getFilesDir(), "nix-root");
-            if (!nixRoot.isDirectory()) {
+            File nixRoot = getNixRootIfDirectory(context);
+            if (nixRoot == null) {
                 return false;
             }
             File proot = new File(nixRoot, "bin/proot-static");
@@ -1274,15 +1280,7 @@ public final class TermuxInstaller {
             if (!marker.exists()) {
                 return TermuxBootstrapType.TERMUX;
             }
-            byte[] buf = new byte[64];
-            int n;
-            try (FileInputStream in = new FileInputStream(marker)) {
-                n = in.read(buf);
-            }
-            if (n <= 0) {
-                return TermuxBootstrapType.TERMUX;
-            }
-            String value = new String(buf, 0, n, StandardCharsets.UTF_8).trim();
+            String value = readMarkerText(marker, 64);
             if ("nix".equals(value)) {
                 return TermuxBootstrapType.NIX;
             }
@@ -1292,34 +1290,46 @@ public final class TermuxInstaller {
         }
     }
 
-    private static TermuxBootstrapType detectBootstrapTypeFromZip(File zipFile) {
+    @FunctionalInterface
+    private interface ZipEntryNameScanner {
+        void scan(@NonNull Set<String> entryNames) throws IOException;
+    }
+
+    private static TermuxBootstrapType detectBootstrapTypeFromZip(String logMethod,
+                                                                  ZipEntryNameScanner scanner) {
         Set<String> entryNames = new HashSet<>();
-        try (ZipFile zip = new ZipFile(zipFile)) {
-            Enumeration<? extends ZipEntry> entries = zip.entries();
-            int count = 0;
-            while (entries.hasMoreElements() && count < 500) {
-                entryNames.add(entries.nextElement().getName());
-                count++;
-            }
+        try {
+            scanner.scan(entryNames);
         } catch (IOException e) {
-            Logger.logError(LOG_TAG, "detectBootstrapTypeFromZip failed: " + e.getMessage());
+            Logger.logError(LOG_TAG, logMethod + " failed: " + e.getMessage());
         }
         return TermuxBootstrapType.fromZipEntries(entryNames);
     }
 
-    private static TermuxBootstrapType detectBootstrapTypeFromZipBytes(byte[] zipBytes) {
-        Set<String> entryNames = new HashSet<>();
-        try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
-            ZipEntry entry;
-            int count = 0;
-            while ((entry = zis.getNextEntry()) != null && count < 500) {
-                entryNames.add(entry.getName());
-                count++;
+    private static TermuxBootstrapType detectBootstrapTypeFromZip(File zipFile) {
+        return detectBootstrapTypeFromZip("detectBootstrapTypeFromZip", entryNames -> {
+            try (ZipFile zip = new ZipFile(zipFile)) {
+                Enumeration<? extends ZipEntry> entries = zip.entries();
+                int count = 0;
+                while (entries.hasMoreElements() && count < 500) {
+                    entryNames.add(entries.nextElement().getName());
+                    count++;
+                }
             }
-        } catch (IOException e) {
-            Logger.logError(LOG_TAG, "detectBootstrapTypeFromZipBytes: " + e.getMessage());
-        }
-        return TermuxBootstrapType.fromZipEntries(entryNames);
+        });
+    }
+
+    private static TermuxBootstrapType detectBootstrapTypeFromZipBytes(byte[] zipBytes) {
+        return detectBootstrapTypeFromZip("detectBootstrapTypeFromZipBytes", entryNames -> {
+            try (ZipInputStream zis = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
+                ZipEntry entry;
+                int count = 0;
+                while ((entry = zis.getNextEntry()) != null && count < 500) {
+                    entryNames.add(entry.getName());
+                    count++;
+                }
+            }
+        });
     }
 
     public interface InstallProgressListener {
@@ -1469,12 +1479,7 @@ public final class TermuxInstaller {
             }
 
             if (bootstrapType == TermuxBootstrapType.TERMUX) {
-                try {
-                    ensureCompatSymlinks(context);
-                    writePathPatchMarker(context);
-                } catch (Exception e) {
-                    Logger.logError(LOG_TAG, "Failed to create compat symlinks/marker: " + e.getMessage());
-                }
+                applyCompatSymlinksAndPathPatchMarker(context);
             }
             writeBootstrapTypeMarker(context, bootstrapType);
             invalidateBootstrapInstalledCache();
@@ -1507,135 +1512,107 @@ public final class TermuxInstaller {
             allowedPrefixPath = needsSubstitution ? newPref : TERMUX_PREFIX_DIR_PATH;
         }
 
-        ZipFile zip = null;
-        try {
-            zip = new ZipFile(zipFile);
-            int totalEntries = zip.size();
-            int doneEntries = 0;
-            // Only publish when the whole percent changes: the listener posts to the main thread
-            // and rebuilds a Notification, so for a 15-20k entry zip this used to mean as many
-            // Binder round-trips, starving the main thread for the whole install.
-            final int[] lastPercent = {-1};
-            long totalUncompressed = 0;
-            List<Pair<String, String>> symlinks = new ArrayList<>();
-            Set<String> seenNames = new HashSet<>();
+        // Only publish when the whole percent changes: the listener posts to the main thread
+        // and rebuilds a Notification, so for a 15-20k entry zip this used to mean as many
+        // Binder round-trips, starving the main thread for the whole install.
+        final int[] lastPercent = {-1};
+        final long[] totalUncompressed = {0};
+        final List<Pair<String, String>> symlinks = new ArrayList<>();
 
-            debugLog("extractZipFile: " + zipFile.getName() + " -> " + destDir.getAbsolutePath()
-                + " | " + totalEntries + " entries | needsSubstitution=" + needsSubstitution);
+        final int totalEntries = forEachZipEntry(context, zipFile, destDir, "extractZipFile",
+                " | needsSubstitution=" + needsSubstitution,
+                (zip, entry, name, doneEntries, entryCount) -> {
+            if (entry.isDirectory()) {
+                File dir = createZipEntryDirectory(context, destDir, name);
+                applyDirectoryMode(dir, entry);
+                return;
+            }
 
-            Enumeration<? extends ZipEntry> entries = zip.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
-                String name = entry.getName();
+            int maxRatio = (bootstrapType == TermuxBootstrapType.NIX)
+                ? MAX_COMPRESSION_RATIO_NIX
+                : MAX_COMPRESSION_RATIO;
+            totalUncompressed[0] = validateZipEntryLimits(context, name, entry,
+                totalUncompressed[0], doneEntries, maxRatio);
 
-                if (doneEntries > 0 && doneEntries % 200 == 0) {
-                    debugLog("extractZipFile: progress " + doneEntries + "/" + totalEntries);
-                }
-
-                validateZipEntryName(context, name, seenNames);
-
-                if (entry.isDirectory()) {
-                    File dir = createZipEntryDirectory(context, destDir, name);
-                    applyDirectoryMode(dir, entry);
-                    doneEntries++;
-                    continue;
-                }
-
-                int maxRatio = (bootstrapType == TermuxBootstrapType.NIX)
-                    ? MAX_COMPRESSION_RATIO_NIX
-                    : MAX_COMPRESSION_RATIO;
-                totalUncompressed = validateZipEntryLimits(context, name, entry,
-                    totalUncompressed, doneEntries, maxRatio);
-
-                int unixMode = getUnixModeReflective(entry);
-                int fileType = unixMode & android.system.OsConstants.S_IFMT;
-                if (fileType == android.system.OsConstants.S_IFLNK) {
-                    InputStream in = zip.getInputStream(entry);
-                    String target;
-                    try {
-                        byte[] buf = new byte[4096];
-                        ByteArrayOutputStream bout = new ByteArrayOutputStream();
-                        int n;
-                        while ((n = in.read(buf)) != -1) {
-                            bout.write(buf, 0, n);
-                        }
-                        target = new String(bout.toByteArray(), "UTF-8").trim();
-                    } finally {
-                        in.close();
+            int unixMode = getUnixModeReflective(entry);
+            int fileType = unixMode & android.system.OsConstants.S_IFMT;
+            if (fileType == android.system.OsConstants.S_IFLNK) {
+                InputStream in = zip.getInputStream(entry);
+                String target;
+                try {
+                    byte[] buf = new byte[4096];
+                    ByteArrayOutputStream bout = new ByteArrayOutputStream();
+                    int n;
+                    while ((n = in.read(buf)) != -1) {
+                        bout.write(buf, 0, n);
                     }
+                    target = new String(bout.toByteArray(), "UTF-8").trim();
+                } finally {
+                    in.close();
+                }
+                if (needsSubstitution && bootstrapType == TermuxBootstrapType.TERMUX) {
+                    target = replacePrefixInString(target, oldPref, newPref, oldDataDir, newDataDir);
+                }
+                String linkPath = destDir.getAbsolutePath() + "/" + name;
+                File linkFile = new File(linkPath);
+                ensureSymlinkParent(context, linkFile);
+                validateSymlinkTarget(context, destDir, name, target, allowedPrefixPath, bootstrapType);
+                try {
+                    Os.symlink(target, linkPath);
+                } catch (Exception e) {
+                    throw new IOException(context.getString(com.termux.R.string.error_bootstrap_symlink_create, name, target), e);
+                }
+                return;
+            }
+
+            if ("SYMLINKS.txt".equals(name)) {
+                BufferedReader r = new BufferedReader(new InputStreamReader(zip.getInputStream(entry)));
+                String line;
+                while ((line = r.readLine()) != null) {
+                    String[] parts = line.split("←");
+                    if (parts.length != 2)
+                    {
+                        throw new BootstrapException(context.getString(com.termux.R.string.error_bootstrap_symlink_line, line));
+                    }
+                    String target = parts[0];
                     if (needsSubstitution && bootstrapType == TermuxBootstrapType.TERMUX) {
                         target = replacePrefixInString(target, oldPref, newPref, oldDataDir, newDataDir);
                     }
-                    String linkPath = destDir.getAbsolutePath() + "/" + name;
+                    String linkPath = destDir.getAbsolutePath() + "/" + parts[1];
                     File linkFile = new File(linkPath);
                     ensureSymlinkParent(context, linkFile);
-                    validateSymlinkTarget(context, destDir, name, target, allowedPrefixPath, bootstrapType);
-                    try {
-                        Os.symlink(target, linkPath);
-                    } catch (Exception e) {
-                        throw new IOException(context.getString(com.termux.R.string.error_bootstrap_symlink_create, name, target), e);
-                    }
-                    doneEntries++;
-                    continue;
+                    validateSymlinkTarget(context, destDir, parts[1], target, allowedPrefixPath, bootstrapType);
+                    symlinks.add(Pair.create(target, linkPath));
                 }
-
-                if ("SYMLINKS.txt".equals(name)) {
-                    BufferedReader r = new BufferedReader(new InputStreamReader(zip.getInputStream(entry)));
-                    String line;
-                    while ((line = r.readLine()) != null) {
-                        String[] parts = line.split("←");
-                        if (parts.length != 2)
-                        {
-                            throw new BootstrapException(context.getString(com.termux.R.string.error_bootstrap_symlink_line, line));
-                        }
-                        String target = parts[0];
-                        if (needsSubstitution && bootstrapType == TermuxBootstrapType.TERMUX) {
-                            target = replacePrefixInString(target, oldPref, newPref, oldDataDir, newDataDir);
-                        }
-                        String linkPath = destDir.getAbsolutePath() + "/" + parts[1];
-                        File linkFile = new File(linkPath);
-                        ensureSymlinkParent(context, linkFile);
-                        validateSymlinkTarget(context, destDir, parts[1], target, allowedPrefixPath, bootstrapType);
-                        symlinks.add(Pair.create(target, linkPath));
-                    }
-                    doneEntries++;
-                    continue;
-                }
-
-                if ("BOOTSTRAP_INFO".equals(name)) {
-                    doneEntries++;
-                    continue;
-                }
-
-                if (unixMode != 0) {
-                    if (fileType != 0 && fileType != android.system.OsConstants.S_IFREG) {
-                        throw new SecurityException(context.getString(com.termux.R.string.error_bootstrap_unsupported_file_type, name));
-                    }
-                }
-
-                File outFile = safeChildFile(context, destDir, name);
-                mkdirsOrThrow(context, outFile.getParentFile());
-                copyZipEntryToFile(zip, entry, outFile);
-                applyPermissions(outFile, entry, name);
-
-                doneEntries++;
-                reportExtractProgress(context, listener, totalEntries, doneEntries, lastPercent);
+                return;
             }
 
-            debugLog("extractZipFile: done, creating " + symlinks.size() + " SYMLINKS.txt symlinks");
-            for (Pair<String, String> symlink : symlinks) {
-                try {
-                    Os.symlink(symlink.first, symlink.second);
-                } catch (Exception e) {
-                    throw new IOException(context.getString(com.termux.R.string.error_bootstrap_symlink_create, symlink.first, symlink.second), e);
+            if ("BOOTSTRAP_INFO".equals(name)) {
+                return;
+            }
+
+            if (unixMode != 0) {
+                if (fileType != 0 && fileType != android.system.OsConstants.S_IFREG) {
+                    throw new SecurityException(context.getString(com.termux.R.string.error_bootstrap_unsupported_file_type, name));
                 }
             }
-            debugLog("extractZipFile: all symlinks created, total entries=" + doneEntries);
-        } finally {
-            if (zip != null) {
-                try { zip.close(); } catch (IOException ignored) { /* Ignored. */ }
+
+            File outFile = safeChildFile(context, destDir, name);
+            mkdirsOrThrow(context, outFile.getParentFile());
+            copyZipEntryToFile(zip, entry, outFile);
+            applyPermissions(outFile, entry, name);
+            reportExtractProgress(context, listener, entryCount, doneEntries + 1, lastPercent);
+        });
+
+        debugLog("extractZipFile: done, creating " + symlinks.size() + " SYMLINKS.txt symlinks");
+        for (Pair<String, String> symlink : symlinks) {
+            try {
+                Os.symlink(symlink.first, symlink.second);
+            } catch (Exception e) {
+                throw new IOException(context.getString(com.termux.R.string.error_bootstrap_symlink_create, symlink.first, symlink.second), e);
             }
         }
+        debugLog("extractZipFile: all symlinks created, total entries=" + totalEntries);
     }
 
     // ── Official nix-on-droid-app extraction flow (copied from
@@ -1649,18 +1626,54 @@ public final class TermuxInstaller {
 
     private static void extractNixBootstrapZipOfficial(Context context, File zipFile, File destDir,
             InstallProgressListener listener) throws IOException, BootstrapException {
+        final int[] lastPercent = {-1};
+        final long[] totalUncompressed = {0};
+        final int totalEntries = forEachZipEntry(context, zipFile, destDir,
+                "extractNixBootstrapZipOfficial", "",
+                (zip, entry, name, doneEntries, entryCount) -> {
+            if (entry.isDirectory()) {
+                createZipEntryDirectory(context, destDir, name);
+                return;
+            }
+
+            totalUncompressed[0] = validateZipEntryLimits(context, name, entry,
+                totalUncompressed[0], doneEntries, MAX_COMPRESSION_RATIO_NIX);
+
+            // SYMLINKS.txt / EXECUTABLES.txt / BOOTSTRAP_INFO are handled
+            // by setupNixExecutables / setupNixSymlinks afterwards; still
+            // extract them so the flow matches the official installer.
+            File outFile = safeChildFile(context, destDir, name);
+            mkdirsOrThrow(context, outFile.getParentFile());
+            try (InputStream in = zip.getInputStream(entry); FileOutputStream out = new FileOutputStream(outFile)) {
+                FileUtils.copyStream(in, out);
+            }
+            reportExtractProgress(context, listener, entryCount, doneEntries + 1, lastPercent);
+        });
+        debugLog("extractNixBootstrapZipOfficial: done, total entries=" + totalEntries);
+    }
+
+    private interface ZipEntryVisitor {
+        /** Process one entry; {@code doneEntries} counts entries completed before this one. */
+        void visit(@NonNull ZipFile zip, @NonNull ZipEntry entry, @NonNull String name,
+                   int doneEntries, int totalEntries) throws IOException, BootstrapException;
+    }
+
+    /**
+     * Walk a bootstrap zip: open it, validate every entry name, log progress every 200 entries
+     * and count completed entries. The visitor owns the per-entry extraction rules.
+     */
+    private static int forEachZipEntry(@NonNull Context context, @NonNull File zipFile,
+            @NonNull File destDir, @NonNull String label, @NonNull String headerExtra,
+            @NonNull ZipEntryVisitor visitor) throws IOException, BootstrapException {
         ZipFile zip = null;
         try {
             zip = new ZipFile(zipFile);
             int totalEntries = zip.size();
             int doneEntries = 0;
-            long totalUncompressed = 0;
             Set<String> seenNames = new HashSet<>();
 
-            debugLog("extractNixBootstrapZipOfficial: " + zipFile.getName() + " -> "
-                + destDir.getAbsolutePath() + " | " + totalEntries + " entries");
-
-            final int[] lastPercent = {-1};
+            debugLog(label + ": " + zipFile.getName() + " -> " + destDir.getAbsolutePath()
+                + " | " + totalEntries + " entries" + headerExtra);
 
             Enumeration<? extends ZipEntry> entries = zip.entries();
             while (entries.hasMoreElements()) {
@@ -1668,33 +1681,14 @@ public final class TermuxInstaller {
                 String name = entry.getName();
 
                 if (doneEntries > 0 && doneEntries % 200 == 0) {
-                    debugLog("extractNixBootstrapZipOfficial: progress " + doneEntries + "/" + totalEntries);
+                    debugLog(label + ": progress " + doneEntries + "/" + totalEntries);
                 }
 
                 validateZipEntryName(context, name, seenNames);
-
-                if (entry.isDirectory()) {
-                    createZipEntryDirectory(context, destDir, name);
-                    doneEntries++;
-                    continue;
-                }
-
-                totalUncompressed = validateZipEntryLimits(context, name, entry,
-                    totalUncompressed, doneEntries, MAX_COMPRESSION_RATIO_NIX);
-
-                // SYMLINKS.txt / EXECUTABLES.txt / BOOTSTRAP_INFO are handled
-                // by setupNixExecutables / setupNixSymlinks afterwards; still
-                // extract them so the flow matches the official installer.
-                File outFile = safeChildFile(context, destDir, name);
-                mkdirsOrThrow(context, outFile.getParentFile());
-                try (InputStream in = zip.getInputStream(entry); FileOutputStream out = new FileOutputStream(outFile)) {
-                    copyStream(in, out);
-                }
+                visitor.visit(zip, entry, name, doneEntries, totalEntries);
                 doneEntries++;
-
-                reportExtractProgress(context, listener, totalEntries, doneEntries, lastPercent);
             }
-            debugLog("extractNixBootstrapZipOfficial: done, total entries=" + doneEntries);
+            return doneEntries;
         } finally {
             if (zip != null) {
                 try { zip.close(); } catch (IOException ignored) { /* Ignored. */ }
@@ -1717,41 +1711,33 @@ public final class TermuxInstaller {
     }
 
     /** EXECUTABLES.txt -> chmod 0700 (official flow), skipping symlinks. */
-    private static void setupNixExecutables(File destDir) throws IOException {
+    private static void setupNixExecutables(File destDir) throws IOException, BootstrapException {
         File executablesFile = new File(destDir, "EXECUTABLES.txt");
         if (!executablesFile.isFile()) {
             return;
         }
 
-        int count = 0;
-        try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(new FileInputStream(executablesFile), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                line = line.trim();
-                if (line.isEmpty()) {
-                    continue;
-                }
-                File file = new File(destDir, line);
-                if (!file.exists()) {
-                    continue;
-                }
-                try {
-                    StructStat st = Os.lstat(file.getAbsolutePath());
-                    if (OsConstants.S_ISLNK(st.st_mode)) {
-                        continue;
-                    }
-                } catch (ErrnoException e) {
-                    continue;
-                }
-                try {
-                    Os.chmod(file.getAbsolutePath(), 0700);
-                    count++;
-                } catch (ErrnoException e) {
-                    debugLog("setupNixExecutables: chmod failed for " + line + ": " + e.getMessage());
-                }
+        final int count = forEachTrimmedLine(executablesFile, line -> {
+            File file = new File(destDir, line);
+            if (!file.exists()) {
+                return false;
             }
-        }
+            try {
+                StructStat st = Os.lstat(file.getAbsolutePath());
+                if (OsConstants.S_ISLNK(st.st_mode)) {
+                    return false;
+                }
+            } catch (ErrnoException e) {
+                return false;
+            }
+            try {
+                Os.chmod(file.getAbsolutePath(), 0700);
+                return true;
+            } catch (ErrnoException e) {
+                debugLog("setupNixExecutables: chmod failed for " + line + ": " + e.getMessage());
+                return false;
+            }
+        });
 
         // Explicitly ensure the two launcher binaries are executable even if
         // EXECUTABLES.txt is missing or stale.
@@ -1767,20 +1753,37 @@ public final class TermuxInstaller {
         }
 
         String stagingPath = destDir.getCanonicalPath() + File.separator;
+        final int count = forEachTrimmedLine(symlinksFile, line -> {
+            createNixSymlink(destDir, stagingPath, line);
+            return true;
+        });
+        debugLog("setupNixSymlinks: " + count + " symlinks created");
+    }
+
+    @FunctionalInterface
+    private interface TrimmedLineVisitor {
+        /** @return true when the line counts toward the summary total. */
+        boolean visit(@NonNull String line) throws IOException, BootstrapException;
+    }
+
+    /** Read a UTF-8 text file, trimming lines and skipping empty ones. */
+    private static int forEachTrimmedLine(@NonNull File file, @NonNull TrimmedLineVisitor visitor)
+            throws IOException, BootstrapException {
         int count = 0;
         try (BufferedReader reader = new BufferedReader(
-                new InputStreamReader(new FileInputStream(symlinksFile), StandardCharsets.UTF_8))) {
+                new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
             String line;
             while ((line = reader.readLine()) != null) {
                 line = line.trim();
                 if (line.isEmpty()) {
                     continue;
                 }
-                createNixSymlink(destDir, stagingPath, line);
-                count++;
+                if (visitor.visit(line)) {
+                    count++;
+                }
             }
         }
-        debugLog("setupNixSymlinks: " + count + " symlinks created");
+        return count;
     }
 
     private static void createNixSymlink(File destDir, String stagingPath, String line)
@@ -1948,7 +1951,7 @@ public final class TermuxInstaller {
     private static void copyZipEntryToFile(ZipFile zip, ZipEntry entry, File outFile) throws IOException {
         try (InputStream in = new BufferedInputStream(zip.getInputStream(entry));
              OutputStream out = new BufferedOutputStream(new FileOutputStream(outFile))) {
-            copyStream(in, out);
+            FileUtils.copyStream(in, out);
             out.flush();
         }
     }
@@ -2060,163 +2063,157 @@ public final class TermuxInstaller {
                 return;
             }
             if (needsPackageSubstitution(activity) && !isBootstrapPathPatchApplied(activity)) {
-                final ProgressDialog patchProgress = ProgressDialog.show(activity, null,
-                    activity.getString(R.string.bootstrap_installer_body), true, false);
-                new Thread() {
-                    @Override
-                    public void run() {
-                        try {
-                            patchExistingBootstrapIfNeeded(activity);
-                            activity.runOnUiThread(whenDone);
-                        } catch (final Exception e) {
-                            debugLogError("Existing bootstrap patch FAILED", e);
-                            showBootstrapErrorDialog(activity, whenDone,
-                                Logger.getStackTracesMarkdownString(null, Logger.getStackTracesStringArray(e)));
-                        } finally {
-                            activity.runOnUiThread(() -> {
-                                try { patchProgress.dismiss(); } catch (RuntimeException ignored) { /* Ignored. */ }
-                            });
-                        }
-                    }
-                }.start();
+                runWithProgress(activity, whenDone, "Existing bootstrap patch FAILED", () -> {
+                    patchExistingBootstrapIfNeeded(activity);
+                    activity.runOnUiThread(whenDone);
+                });
             } else {
                 whenDone.run();
             }
             return;
         }
 
+        runWithProgress(activity, whenDone, "Embedded bootstrap install FAILED", () -> {
+            Logger.logInfo(LOG_TAG, "Installing " + TermuxConstants.TERMUX_APP_NAME + " bootstrap packages.");
+            debugLog("=== Embedded bootstrap install start ===");
+
+            final byte[] zipBytes = loadZipBytes(activity);
+            final TermuxBootstrapType embeddedType = detectBootstrapTypeFromZipBytes(zipBytes);
+            Logger.logInfo(LOG_TAG, "Embedded bootstrap type: " + embeddedType);
+
+            String runtimeFilesDir = activity.getFilesDir().getAbsolutePath();
+            final String targetDirName = embeddedType == TermuxBootstrapType.NIX ? "nix-root" : "usr";
+            final String stagingDirName = targetDirName + "-staging";
+            String runtimeStagingPrefixPath = runtimeFilesDir + "/" + stagingDirName;
+            String runtimePrefixPath = runtimeFilesDir + "/" + targetDirName;
+            File runtimeStagingPrefixDir = new File(runtimeStagingPrefixPath);
+            File runtimePrefixDir = new File(runtimePrefixPath);
+
+            Error error;
+
+            error = FileUtils.deleteFile("termux prefix staging directory", runtimeStagingPrefixPath, true);
+            if (reportBootstrapError(activity, whenDone, error)) {
+                return;
+            }
+
+            error = FileUtils.deleteFile("termux prefix directory", runtimePrefixPath, true);
+            if (reportBootstrapError(activity, whenDone, error)) {
+                return;
+            }
+
+            if (!new File(runtimeFilesDir).isDirectory() && !new File(runtimeFilesDir).mkdirs()) {
+                showBootstrapErrorDialog(activity, whenDone, "Failed to create files directory: " + runtimeFilesDir);
+                return;
+            }
+
+            Logger.logInfo(LOG_TAG, "Extracting bootstrap zip to prefix staging directory \"" + runtimeStagingPrefixPath + "\".");
+
+            final List<Pair<String, String>> symlinks = new ArrayList<>(50);
+            try (ZipInputStream zipInput = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
+                ZipEntry zipEntry;
+                while ((zipEntry = zipInput.getNextEntry()) != null) {
+                    if (zipEntry.getName().equals("SYMLINKS.txt")) {
+                        final boolean needsSub = needsPackageSubstitution(activity)
+                            && embeddedType == TermuxBootstrapType.TERMUX;
+                        final String embOldPref = getBootstrapPrefixPath();
+                        final String embNewPref = getActualPrefixPath(activity);
+                        final String embOldData = getBootstrapDataDirPath();
+                        final String embNewData = getActualDataDirPath(activity);
+                        BufferedReader r = new BufferedReader(new InputStreamReader(zipInput));
+                        String line;
+                        while ((line = r.readLine()) != null) {
+                            String[] parts = line.split("←");
+                            if (parts.length != 2) {
+                                throw new RuntimeException(activity.getString(com.termux.R.string.error_bootstrap_symlink_line, line));
+                            }
+                            String oldPath = parts[0];
+                            if (needsSub) {
+                                oldPath = replacePrefixInString(oldPath, embOldPref, embNewPref, embOldData, embNewData);
+                            }
+                            String newPath = runtimeStagingPrefixPath + "/" + parts[1];
+                            symlinks.add(Pair.create(oldPath, newPath));
+                            error = ensureDirectoryExists(new File(newPath).getParentFile());
+                            if (reportBootstrapError(activity, whenDone, error)) {
+                                return;
+                            }
+                        }
+                    } else {
+                        String zipEntryName = zipEntry.getName();
+                        File targetFile = new File(runtimeStagingPrefixPath, zipEntryName);
+                        boolean isDirectory = zipEntry.isDirectory();
+                        error = ensureDirectoryExists(isDirectory ? targetFile : targetFile.getParentFile());
+                        if (reportBootstrapError(activity, whenDone, error)) {
+                            return;
+                        }
+                        if (!isDirectory) {
+                            try (FileOutputStream outStream = new FileOutputStream(targetFile)) {
+                                FileUtils.copyStream(zipInput, outStream);
+                            }
+                            if (zipEntryName.startsWith("bin/") || zipEntryName.startsWith("libexec") ||
+                                zipEntryName.startsWith("lib/apt/apt-helper") || zipEntryName.startsWith("lib/apt/methods")) {
+                                Os.chmod(targetFile.getAbsolutePath(), 0700);
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (embeddedType == TermuxBootstrapType.TERMUX && symlinks.isEmpty()) {
+                throw new RuntimeException(activity.getString(com.termux.R.string.error_bootstrap_no_symlinks));
+            }
+            for (Pair<String, String> symlink : symlinks) {
+                Os.symlink(symlink.first, symlink.second);
+            }
+
+            if (embeddedType == TermuxBootstrapType.TERMUX && needsPackageSubstitution(activity)) {
+                PathPatchSpec spec = new PathPatchSpec(activity);
+                spec.prepareElfBytes();
+                Logger.logInfo(LOG_TAG, "Starting embedded bootstrap substitution in " + runtimeStagingPrefixDir.getAbsolutePath());
+                patchDirectoryTree(runtimeStagingPrefixDir, spec);
+                Logger.logInfo(LOG_TAG, "embedded bootstrap package-name substitution: " + BOOTSTRAP_TARGET_PKG + " -> " + activity.getPackageName());
+            } else if (embeddedType == TermuxBootstrapType.NIX) {
+                Logger.logInfo(LOG_TAG, "NIX embedded bootstrap: skipping path substitution");
+            }
+
+            Logger.logInfo(LOG_TAG, "Moving termux prefix staging to prefix directory.");
+            try {
+                renameOrMove(runtimeStagingPrefixDir, runtimePrefixDir);
+            } catch (Exception e) {
+                throw new RuntimeException(activity.getString(com.termux.R.string.error_bootstrap_move_prefix) + ": " + e.getMessage(), e);
+            }
+            Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
+            debugLog("Embedded bootstrap install SUCCESS");
+            ensureHomeDirectory(activity);
+            if (embeddedType == TermuxBootstrapType.NIX) {
+                ensureNixRuntimeDirs(activity);
+            }
+            if (embeddedType == TermuxBootstrapType.TERMUX && needsPackageSubstitution(activity)) {
+                applyCompatSymlinksAndPathPatchMarker(activity);
+            }
+            writeBootstrapTypeMarker(activity, embeddedType);
+            TermuxShellEnvironment.writeEnvironmentToFile(activity);
+            activity.runOnUiThread(whenDone);
+        });
+    }
+
+    @FunctionalInterface
+    private interface BackgroundTask {
+        void run() throws Exception;
+    }
+
+    /** Run a bootstrap step on a worker thread with the shared progress dialog and error dialog. */
+    private static void runWithProgress(@NonNull final Activity activity,
+            @NonNull final Runnable whenDone, @NonNull final String failureLabel,
+            @NonNull final BackgroundTask task) {
         final ProgressDialog progress = ProgressDialog.show(activity, null,
             activity.getString(R.string.bootstrap_installer_body), true, false);
         new Thread() {
             @Override
             public void run() {
                 try {
-                    Logger.logInfo(LOG_TAG, "Installing " + TermuxConstants.TERMUX_APP_NAME + " bootstrap packages.");
-                    debugLog("=== Embedded bootstrap install start ===");
-
-                    final byte[] zipBytes = loadZipBytes(activity);
-                    final TermuxBootstrapType embeddedType = detectBootstrapTypeFromZipBytes(zipBytes);
-                    Logger.logInfo(LOG_TAG, "Embedded bootstrap type: " + embeddedType);
-
-                    String runtimeFilesDir = activity.getFilesDir().getAbsolutePath();
-                    final String targetDirName = embeddedType == TermuxBootstrapType.NIX ? "nix-root" : "usr";
-                    final String stagingDirName = targetDirName + "-staging";
-                    String runtimeStagingPrefixPath = runtimeFilesDir + "/" + stagingDirName;
-                    String runtimePrefixPath = runtimeFilesDir + "/" + targetDirName;
-                    File runtimeStagingPrefixDir = new File(runtimeStagingPrefixPath);
-                    File runtimePrefixDir = new File(runtimePrefixPath);
-
-                    Error error;
-
-                    error = FileUtils.deleteFile("termux prefix staging directory", runtimeStagingPrefixPath, true);
-                    if (reportBootstrapError(activity, whenDone, error)) {
-                        return;
-                    }
-
-                    error = FileUtils.deleteFile("termux prefix directory", runtimePrefixPath, true);
-                    if (reportBootstrapError(activity, whenDone, error)) {
-                        return;
-                    }
-
-                    if (!new File(runtimeFilesDir).isDirectory() && !new File(runtimeFilesDir).mkdirs()) {
-                        showBootstrapErrorDialog(activity, whenDone, "Failed to create files directory: " + runtimeFilesDir);
-                        return;
-                    }
-
-                    Logger.logInfo(LOG_TAG, "Extracting bootstrap zip to prefix staging directory \"" + runtimeStagingPrefixPath + "\".");
-
-                    final List<Pair<String, String>> symlinks = new ArrayList<>(50);
-                    try (ZipInputStream zipInput = new ZipInputStream(new ByteArrayInputStream(zipBytes))) {
-                        ZipEntry zipEntry;
-                        while ((zipEntry = zipInput.getNextEntry()) != null) {
-                            if (zipEntry.getName().equals("SYMLINKS.txt")) {
-                                final boolean needsSub = needsPackageSubstitution(activity)
-                                    && embeddedType == TermuxBootstrapType.TERMUX;
-                                final String embOldPref = getBootstrapPrefixPath();
-                                final String embNewPref = getActualPrefixPath(activity);
-                                final String embOldData = getBootstrapDataDirPath();
-                                final String embNewData = getActualDataDirPath(activity);
-                                BufferedReader r = new BufferedReader(new InputStreamReader(zipInput));
-                                String line;
-                                while ((line = r.readLine()) != null) {
-                                    String[] parts = line.split("←");
-                                    if (parts.length != 2) {
-                                        throw new RuntimeException(activity.getString(com.termux.R.string.error_bootstrap_symlink_line, line));
-                                    }
-                                    String oldPath = parts[0];
-                                    if (needsSub) {
-                                        oldPath = replacePrefixInString(oldPath, embOldPref, embNewPref, embOldData, embNewData);
-                                    }
-                                    String newPath = runtimeStagingPrefixPath + "/" + parts[1];
-                                    symlinks.add(Pair.create(oldPath, newPath));
-                                    error = ensureDirectoryExists(new File(newPath).getParentFile());
-                                    if (reportBootstrapError(activity, whenDone, error)) {
-                                        return;
-                                    }
-                                }
-                            } else {
-                                String zipEntryName = zipEntry.getName();
-                                File targetFile = new File(runtimeStagingPrefixPath, zipEntryName);
-                                boolean isDirectory = zipEntry.isDirectory();
-                                error = ensureDirectoryExists(isDirectory ? targetFile : targetFile.getParentFile());
-                                if (reportBootstrapError(activity, whenDone, error)) {
-                                    return;
-                                }
-                                if (!isDirectory) {
-                                    try (FileOutputStream outStream = new FileOutputStream(targetFile)) {
-                                        copyStream(zipInput, outStream);
-                                    }
-                                    if (zipEntryName.startsWith("bin/") || zipEntryName.startsWith("libexec") ||
-                                        zipEntryName.startsWith("lib/apt/apt-helper") || zipEntryName.startsWith("lib/apt/methods")) {
-                                        Os.chmod(targetFile.getAbsolutePath(), 0700);
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (embeddedType == TermuxBootstrapType.TERMUX && symlinks.isEmpty()) {
-                        throw new RuntimeException(activity.getString(com.termux.R.string.error_bootstrap_no_symlinks));
-                    }
-                    for (Pair<String, String> symlink : symlinks) {
-                        Os.symlink(symlink.first, symlink.second);
-                    }
-
-                    if (embeddedType == TermuxBootstrapType.TERMUX && needsPackageSubstitution(activity)) {
-                        PathPatchSpec spec = new PathPatchSpec(activity);
-                        spec.prepareElfBytes();
-                        Logger.logInfo(LOG_TAG, "Starting embedded bootstrap substitution in " + runtimeStagingPrefixDir.getAbsolutePath());
-                        patchDirectoryTree(runtimeStagingPrefixDir, spec);
-                        Logger.logInfo(LOG_TAG, "embedded bootstrap package-name substitution: " + BOOTSTRAP_TARGET_PKG + " -> " + activity.getPackageName());
-                    } else if (embeddedType == TermuxBootstrapType.NIX) {
-                        Logger.logInfo(LOG_TAG, "NIX embedded bootstrap: skipping path substitution");
-                    }
-
-                    Logger.logInfo(LOG_TAG, "Moving termux prefix staging to prefix directory.");
-                    try {
-                        renameOrMove(runtimeStagingPrefixDir, runtimePrefixDir);
-                    } catch (Exception e) {
-                        throw new RuntimeException(activity.getString(com.termux.R.string.error_bootstrap_move_prefix) + ": " + e.getMessage(), e);
-                    }
-                    Logger.logInfo(LOG_TAG, "Bootstrap packages installed successfully.");
-                    debugLog("Embedded bootstrap install SUCCESS");
-                    ensureHomeDirectory(activity);
-                    if (embeddedType == TermuxBootstrapType.NIX) {
-                        ensureNixRuntimeDirs(activity);
-                    }
-                    if (embeddedType == TermuxBootstrapType.TERMUX && needsPackageSubstitution(activity)) {
-                        try {
-                            ensureCompatSymlinks(activity);
-                            writePathPatchMarker(activity);
-                        } catch (Exception e) {
-                            Logger.logError(LOG_TAG, "Failed to create compat symlinks/marker: " + e.getMessage());
-                        }
-                    }
-                    writeBootstrapTypeMarker(activity, embeddedType);
-                    TermuxShellEnvironment.writeEnvironmentToFile(activity);
-                    activity.runOnUiThread(whenDone);
+                    task.run();
                 } catch (final Exception e) {
-                    debugLogError("Embedded bootstrap install FAILED", e);
+                    debugLogError(failureLabel, e);
                     showBootstrapErrorDialog(activity, whenDone,
                         Logger.getStackTracesMarkdownString(null, Logger.getStackTracesStringArray(e)));
                 } finally {
@@ -2254,6 +2251,21 @@ public final class TermuxInstaller {
             true, false, TermuxUtils.AppInfoMode.TERMUX_AND_PLUGIN_PACKAGES, true);
     }
 
+    /** Link each present per-volume external dir into {@code storageDir} as {@code prefix + index}. */
+    private static void linkExternalDirs(@Nullable File[] dirs, @NonNull File storageDir,
+                                         @NonNull String prefix) throws ErrnoException {
+        if (dirs == null) {
+            return;
+        }
+        for (int i = 0; i < dirs.length; i++) {
+            if (dirs[i] == null) {
+                continue;
+            }
+            Os.symlink(dirs[i].getAbsolutePath(),
+                    new File(storageDir, prefix + i).getAbsolutePath());
+        }
+    }
+
     static void setupStorageSymlinks(final Context context) {
         final String tag = "termux-storage";
         new Thread() {
@@ -2284,24 +2296,8 @@ public final class TermuxInstaller {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                         Os.symlink(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_AUDIOBOOKS).getAbsolutePath(), new File(storageDir, "audiobooks").getAbsolutePath());
                     }
-                    File[] dirs = context.getExternalFilesDirs(null);
-                    if (dirs != null) {
-                        for (int i = 0; i < dirs.length; i++) {
-                            if (dirs[i] == null) {
-                                continue;
-                            }
-                            Os.symlink(dirs[i].getAbsolutePath(), new File(storageDir, "external-" + i).getAbsolutePath());
-                        }
-                    }
-                    dirs = context.getExternalMediaDirs();
-                    if (dirs != null) {
-                        for (int i = 0; i < dirs.length; i++) {
-                            if (dirs[i] == null) {
-                                continue;
-                            }
-                            Os.symlink(dirs[i].getAbsolutePath(), new File(storageDir, "media-" + i).getAbsolutePath());
-                        }
-                    }
+                    linkExternalDirs(context.getExternalFilesDirs(null), storageDir, "external-");
+                    linkExternalDirs(context.getExternalMediaDirs(), storageDir, "media-");
                     Logger.logInfo(tag, "Storage symlinks created successfully.");
                 } catch (Exception e) {
                     Logger.logErrorAndShowToast(context, tag, e.getMessage());
@@ -2381,11 +2377,7 @@ public final class TermuxInstaller {
         if (!dest.isDirectory() && !dest.mkdirs()) {
             throw new IOException("Failed to create directory: " + dest);
         }
-        File[] children = src.listFiles();
-        if (children == null) {
-            return;
-        }
-        for (File child : children) {
+        for (File child : FileUtils.listFilesOrEmpty(src)) {
             copyRecursive(child, new File(dest, child.getName()));
         }
     }
@@ -2395,10 +2387,7 @@ public final class TermuxInstaller {
         if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
             throw new IOException("Failed to create directory: " + parent);
         }
-        try (InputStream in = new BufferedInputStream(new FileInputStream(src));
-             OutputStream out = new BufferedOutputStream(new FileOutputStream(dest))) {
-            copyStream(in, out);
-        }
+        copyFile(src, dest);
         copyPermissions(src, dest);
     }
 
@@ -2424,11 +2413,8 @@ public final class TermuxInstaller {
             // Old installers left read-only dir modes (dr-xr-xr-x) which block
             // deleting children; make the dir owner-writable first.
             chmodQuietly(f, 0700);
-            File[] children = f.listFiles();
-            if (children != null) {
-                for (File child : children) {
-                    deleteRecursive(child);
-                }
+            for (File child : FileUtils.listFilesOrEmpty(f)) {
+                deleteRecursive(child);
             }
         }
         f.delete();

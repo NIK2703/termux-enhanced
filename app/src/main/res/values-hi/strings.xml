@@ -734,18 +734,6 @@
     <string name="termux_osc133_filter_save">सहेजें</string>
 
     <!-- स्क्रॉल कैशिंग स्विच और भारी कैश अक्षम रखने वाले टैब उपसर्ग अपवाद। -->
-    <string name="termux_scroll_cache_enabled_title">आउटपुट स्क्रॉल कैशिंग</string>
-    <string name="termux_scroll_cache_prefix_filters_title">उपसर्ग वाले टैबों के लिए स्क्रॉल कैशिंग बहिष्कृत करें</string>
-    <string name="termux_scroll_cache_summary">स्क्रॉल कैशिंग से ऊर्ध्वाधर जेस्चर द्वारा टर्मिनल स्क्रॉल करते समय प्रदर्शन बेहतर होता है, लेकिन जब टर्मिनल अपडेट पंक्तियों के ऊर्ध्वाधर स्थानांतरण से जुड़े नहीं होते हैं, तो अनावश्यक भार बढ़ता है।</string>
-    <string name="termux_scroll_cache_filters_dialog_title">स्क्रॉल कैशिंग से बहिष्कृत टैबों के उपसर्ग</string>
-    <string name="termux_scroll_cache_filters_close">बंद करें</string>
-    <string name="termux_scroll_cache_filters_empty">कोई फ़िल्टर नहीं</string>
-    <string name="termux_scroll_cache_filter_dialog_title">फ़िल्टर</string>
-    <string name="termux_scroll_cache_filter_prefix">उपसर्ग</string>
-    <string name="termux_scroll_cache_filter_prefix_required">उपसर्ग दर्ज करें</string>
-    <string name="termux_scroll_cache_filter_duplicate">यह फ़िल्टर पहले से मौजूद है</string>
-    <string name="termux_scroll_cache_filter_add">जोड़ें</string>
-    <string name="termux_scroll_cache_filter_save">सहेजें</string>
     <string name="command_notification_success">सफलता</string>
     <string name="command_notification_error">त्रुटि</string>
 </resources>

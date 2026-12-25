@@ -394,20 +394,20 @@ public final class TabStripDragController {
      * position and follows the finger.
      */
     private void applyNeighbourShifts(boolean animate) {
-        applyNeighbourTranslations(mTargetIndex, animate);
+        applyNeighbourTranslations(mHost.getTabCount(), mFromIndex, mTargetIndex, animate);
     }
 
-    private void applyNeighbourTranslations(int targetIndex, boolean animate) {
-        final int count = mHost.getTabCount();
+    private void applyNeighbourTranslations(int count, int fromIndex, int targetIndex,
+                                            boolean animate) {
         for (int i = 0; i < count; i++) {
-            if (i == mFromIndex) {
+            if (i == fromIndex) {
                 continue;
             }
             final View view = mHost.getTabAt(i);
             if (view == null) {
                 continue;
             }
-            final float shift = DragMath.neighborShift(i, mFromIndex, targetIndex, mDragWidth);
+            final float shift = DragMath.neighborShift(i, fromIndex, targetIndex, mDragWidth);
             applyNeighbourTranslation(view, shift, animate);
         }
     }
@@ -427,7 +427,7 @@ public final class TabStripDragController {
 
     /** Return every non-dragged tab to its base position. */
     private void clearNeighbourTranslations(boolean animate) {
-        applyNeighbourTranslations(mFromIndex, animate);
+        applyNeighbourTranslations(mHost.getTabCount(), mFromIndex, mFromIndex, animate);
     }
 
     private void updateAutoScroll(float rawX) {
@@ -512,7 +512,7 @@ public final class TabStripDragController {
 
         // After the child swap, each neighbour's base position moves by exactly its gap shift.
         // Snapping the shift now and clearing it after the swap keeps the strip visually still.
-        shiftNeighbourSlots(count, from, target);
+        applyNeighbourTranslations(count, from, target, false);
 
         final float oldLeft = tab.getLeft();
         LayoutTransition savedTransition = mContainer.getLayoutTransition();
@@ -524,7 +524,7 @@ public final class TabStripDragController {
             mContainer.addView(tab, target, lp);
         }
 
-        clearNeighbourSlots(count, target);
+        applyNeighbourTranslations(count, target, target, false);
 
         // Restore the transition after the reorder layout, not during it. A child swap does not
         // change the container's own bounds, so the global layout is the reliable hook.
@@ -566,32 +566,6 @@ public final class TabStripDragController {
         animateDown(tab);
         finishPagerReservation();
         resetGesture();
-    }
-
-    private void shiftNeighbourSlots(int count, int from, int target) {
-        for (int i = 0; i < count; i++) {
-            if (i == from) {
-                continue;
-            }
-            final View view = mHost.getTabAt(i);
-            if (view == null) {
-                continue;
-            }
-            view.animate().cancel();
-            view.setTranslationX(DragMath.neighborShift(i, from, target, mDragWidth));
-        }
-    }
-
-    private void clearNeighbourSlots(int count, int target) {
-        for (int i = 0; i < count; i++) {
-            if (i == target) {
-                continue;
-            }
-            final View view = mHost.getTabAt(i);
-            if (view != null) {
-                view.setTranslationX(0f);
-            }
-        }
     }
 
     private void animateSettle(View tab) {

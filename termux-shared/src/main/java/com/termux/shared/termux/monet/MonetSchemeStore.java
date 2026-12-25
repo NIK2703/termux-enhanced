@@ -342,25 +342,28 @@ public final class MonetSchemeStore {
         /** Register {@code WallpaperManager.OnColorsChangedListener}; no-op below API 31. */
         @MainThread
         public static void register(@NonNull Context context) {
-            if (!isSupported()) {
-                return;
-            }
-            try {
-                WallpaperListenerHolder.register(context.getApplicationContext());
-            } catch (Exception e) {
-                Logger.logWarn(LOG_TAG, "Failed to register the wallpaper listener: " + e.getMessage());
-            }
+            updateWallpaperListener(context, true);
         }
 
         @MainThread
         public static void unregister(@NonNull Context context) {
+            updateWallpaperListener(context, false);
+        }
+
+        private static void updateWallpaperListener(@NonNull Context context, boolean register) {
             if (!isSupported()) {
                 return;
             }
+            final Context appContext = context.getApplicationContext();
             try {
-                WallpaperListenerHolder.unregister(context.getApplicationContext());
+                if (register) {
+                    WallpaperListenerHolder.register(appContext);
+                } else {
+                    WallpaperListenerHolder.unregister(appContext);
+                }
             } catch (Exception e) {
-                Logger.logWarn(LOG_TAG, "Failed to unregister the wallpaper listener: " + e.getMessage());
+                Logger.logWarn(LOG_TAG, "Failed to " + (register ? "register" : "unregister")
+                    + " the wallpaper listener: " + e.getMessage());
             }
         }
     }

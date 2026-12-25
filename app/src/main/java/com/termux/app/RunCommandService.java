@@ -209,10 +209,7 @@ public class RunCommandService extends Service {
         Error error = FileUtils.validateRegularFileExistenceAndPermissions("executable", executionCommand.executable, null,
             FileUtils.APP_EXECUTABLE_FILE_PERMISSIONS, true, true,
             false);
-        if (error != null) {
-            return failAndStop(executionCommand, error);
-        }
-        return null;
+        return failAndStopIfError(executionCommand, error);
     }
 
     @Nullable
@@ -230,10 +227,12 @@ public class RunCommandService extends Service {
         Error error = TermuxFileUtils.validateDirectoryFileExistenceAndPermissions("working", executionCommand.workingDirectory,
             true, true, true,
             false, true);
-        if (error != null) {
-            return failAndStop(executionCommand, error);
-        }
-        return null;
+        return failAndStopIfError(executionCommand, error);
+    }
+
+    @Nullable
+    private Integer failAndStopIfError(ExecutionCommand executionCommand, @Nullable Error error) {
+        return error != null ? failAndStop(executionCommand, error) : null;
     }
 
     private void finalizeExecutable(ExecutionCommand executionCommand, String executableExtra) {
@@ -321,20 +320,15 @@ public class RunCommandService extends Service {
     }
 
     private Notification buildNotification() {
-        Notification.Builder builder =  NotificationUtils.geNotificationBuilder(this,
-            TermuxConstants.TERMUX_RUN_COMMAND_NOTIFICATION_CHANNEL_ID, Notification.PRIORITY_LOW,
-            TermuxConstants.TERMUX_RUN_COMMAND_NOTIFICATION_CHANNEL_NAME, null, null,
-            null, null, NotificationUtils.NOTIFICATION_MODE_SILENT);
+        Notification.Builder builder = NotificationUtils.configureServiceNotification(
+            NotificationUtils.geNotificationBuilder(this,
+                TermuxConstants.TERMUX_RUN_COMMAND_NOTIFICATION_CHANNEL_ID, Notification.PRIORITY_LOW,
+                TermuxConstants.TERMUX_RUN_COMMAND_NOTIFICATION_CHANNEL_NAME, null, null,
+                null, null, NotificationUtils.NOTIFICATION_MODE_SILENT),
+            R.drawable.ic_service_notification, 0xFF607D8B);
         if (builder == null)  {
             return null;
         }
-
-        // No need to show a timestamp:
-        builder.setShowWhen(false);
-
-        builder.setSmallIcon(R.drawable.ic_service_notification);
-
-        builder.setColor(0xFF607D8B);
 
         return builder.build();
     }

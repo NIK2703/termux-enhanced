@@ -1,14 +1,11 @@
 package com.termux.app.terminal.shared;
 
-import android.animation.Animator;
-import android.animation.AnimatorListenerAdapter;
 import android.animation.ValueAnimator;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Path;
-import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
@@ -22,6 +19,7 @@ import android.view.animation.PathInterpolator;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.view.support.AnimatorUtils;
 import com.termux.view.ColorBlend;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.ProgressTransition;
@@ -36,7 +34,7 @@ import com.termux.view.ProgressTransition;
  * two slices are composed inside one isolated layer; the fill replaces the tab tint underneath
  * instead of stacking on top of it, and the stroke is painted afterwards.</p>
  */
-public final class TabProgressDrawable extends Drawable {
+public final class TabProgressDrawable extends BaseColorDrawable {
 
     private static final PorterDuffXfermode SRC_XFERMODE =
         new PorterDuffXfermode(PorterDuff.Mode.SRC);
@@ -74,7 +72,6 @@ public final class TabProgressDrawable extends Drawable {
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path mClip = new Path();
 
-    private int mBaseColor = Color.TRANSPARENT;
     private int mStrokeWidth;
     private int mStrokeColor = Color.TRANSPARENT;
     private float mCornerRadius;
@@ -101,19 +98,10 @@ public final class TabProgressDrawable extends Drawable {
     @Nullable
     private Runnable mTabStatusFadeEndAction;
 
-    private int mAlpha = 255;
     @Nullable
     private ColorFilter mColorFilter;
 
     public TabProgressDrawable() {
-    }
-
-    public void setBaseColor(int color) {
-        if (mBaseColor == color) {
-            return;
-        }
-        mBaseColor = color;
-        invalidateSelf();
     }
 
     public void setStroke(int width, int color) {
@@ -164,8 +152,7 @@ public final class TabProgressDrawable extends Drawable {
             return;
         }
         mSelectionRatio = clamped;
-        updateTabStatusAnimation();
-        invalidateSelf();
+        refreshTabStatusAnimation();
     }
 
     @Override
@@ -179,6 +166,11 @@ public final class TabProgressDrawable extends Drawable {
      * Spin only while the working ink can actually be seen. A selected tab fades the status to
      * transparent, so its animator stays parked until the tab is deselected.
      */
+    private void refreshTabStatusAnimation() {
+        updateTabStatusAnimation();
+        invalidateSelf();
+    }
+
     private void updateTabStatusAnimation() {
         final boolean shouldSpin = mTabStatusRunning
             && Color.alpha(mTabStatusColor) > 0
@@ -243,8 +235,7 @@ public final class TabProgressDrawable extends Drawable {
         mTabStatusInset = clampedInset;
         mTabStatusRadius = clampedRadius;
         mTabStatusRunning = running;
-        updateTabStatusAnimation();
-        invalidateSelf();
+        refreshTabStatusAnimation();
     }
 
     /**
@@ -264,21 +255,17 @@ public final class TabProgressDrawable extends Drawable {
             mTabStatusFadeAlpha = (float) animation.getAnimatedValue();
             invalidateSelf();
         });
-        animator.addListener(new AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(Animator animation) {
-                if (mTabStatusFadeAnimator != animation) {
-                    return;
-                }
-                mTabStatusFadeAnimator = null;
-                mTabStatusFadeAlpha = 0f;
-                final Runnable action = mTabStatusFadeEndAction;
-                mTabStatusFadeEndAction = null;
-                updateTabStatusAnimation();
-                invalidateSelf();
-                if (action != null) {
-                    action.run();
-                }
+        AnimatorUtils.onEnd(animator, animation -> {
+            if (mTabStatusFadeAnimator != animation) {
+                return;
+            }
+            mTabStatusFadeAnimator = null;
+            mTabStatusFadeAlpha = 0f;
+            final Runnable action = mTabStatusFadeEndAction;
+            mTabStatusFadeEndAction = null;
+            refreshTabStatusAnimation();
+            if (action != null) {
+                action.run();
             }
         });
         mTabStatusFadeAnimator = animator;
@@ -296,8 +283,7 @@ public final class TabProgressDrawable extends Drawable {
         }
         if (Float.compare(mTabStatusFadeAlpha, 1f) != 0) {
             mTabStatusFadeAlpha = 1f;
-            updateTabStatusAnimation();
-            invalidateSelf();
+            refreshTabStatusAnimation();
         }
     }
 
@@ -351,12 +337,7 @@ public final class TabProgressDrawable extends Drawable {
     }
 
     @Override
-    public void draw(@NonNull Canvas canvas) {
-        final Rect bounds = getBounds();
-        if (bounds.isEmpty()) {
-            return;
-        }
-
+    protected void drawWithBounds(@NonNull Canvas canvas, @NonNull Rect bounds) {
         final float radius = effectiveRadius(bounds);
         final int baseAlpha = (Color.alpha(mBaseColor) * mAlpha + 127) / 255;
 
@@ -505,14 +486,8 @@ public final class TabProgressDrawable extends Drawable {
     }
 
     @Override
-    public void setAlpha(int alpha) {
-        final int clamped = Math.max(0, Math.min(255, alpha));
-        if (mAlpha == clamped) {
-            return;
-        }
-        mAlpha = clamped;
-        updateTabStatusAnimation();
-        invalidateSelf();
+    protected void onAlphaChanged() {
+        refreshTabStatusAnimation();
     }
 
     @Override
@@ -522,10 +497,5 @@ public final class TabProgressDrawable extends Drawable {
         }
         mColorFilter = colorFilter;
         invalidateSelf();
-    }
-
-    @Override
-    public int getOpacity() {
-        return PixelFormat.TRANSLUCENT;
     }
 }

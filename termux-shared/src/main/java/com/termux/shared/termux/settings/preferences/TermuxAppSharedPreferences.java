@@ -15,6 +15,7 @@ import com.termux.shared.data.DataUtils;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants.TERMUX_APP;
+import com.termux.view.FiniteMath;
 
 public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
@@ -90,17 +91,8 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     private void setFloatClamped(String key, float value, float min, float max) {
-        SharedPreferenceUtils.setFloat(mSharedPreferences, key, clampFloat(value, min, max), false);
-    }
-
-    private static float clampFloat(float value, float min, float max) {
-        if (value < min) {
-            return min;
-        }
-        if (value > max) {
-            return max;
-        }
-        return value;
+        SharedPreferenceUtils.setFloat(mSharedPreferences, key,
+            FiniteMath.clamp(value, min, max), false);
     }
 
     private static boolean isTablet(Context context) {
@@ -641,28 +633,6 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
 
     public void setOsc133PrefixFilters(String value) {
         setGenericString(TERMUX_APP.KEY_OSC133_PREFIX_FILTERS, value);
-    }
-
-    /** The JSON-encoded tab prefix rules that disable heavy scroll caches. */
-    public String getScrollCacheExcludedPrefixes(boolean readFromFile) {
-        return SharedPreferenceUtils.getString(getSharedPreferences(readFromFile),
-            TERMUX_APP.KEY_SCROLL_CACHE_EXCLUDED_PREFIXES,
-            TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_EXCLUDED_PREFIXES, false);
-    }
-
-    public void setScrollCacheExcludedPrefixes(String value) {
-        setGenericString(TERMUX_APP.KEY_SCROLL_CACHE_EXCLUDED_PREFIXES, value);
-    }
-
-    /** Whether heavy scroll caches may be enabled during vertical scrolling. */
-    public boolean isScrollCacheEnabled(boolean readFromFile) {
-        return SharedPreferenceUtils.getBoolean(getSharedPreferences(readFromFile),
-            TERMUX_APP.KEY_SCROLL_CACHE_ENABLED,
-            TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_ENABLED);
-    }
-
-    public void setScrollCacheEnabled(boolean value) {
-        setGenericBoolean(TERMUX_APP.KEY_SCROLL_CACHE_ENABLED, value);
     }
 
     /**
@@ -1301,19 +1271,20 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
      * back to the default status-bar mode.
      */
     public String getOsc94ProgressDisplayMode() {
-        return validOr(getStringByKey(TERMUX_APP.KEY_OSC94_PROGRESS_DISPLAY_MODE),
-            TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE,
-            TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR,
-            TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP,
-            TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY);
+        return normalizeOsc94ProgressDisplayMode(
+            getStringByKey(TERMUX_APP.KEY_OSC94_PROGRESS_DISPLAY_MODE));
     }
 
     public void setOsc94ProgressDisplayMode(String value) {
-        value = validOr(value, TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE,
+        setGenericString(TERMUX_APP.KEY_OSC94_PROGRESS_DISPLAY_MODE,
+            normalizeOsc94ProgressDisplayMode(value));
+    }
+
+    private static String normalizeOsc94ProgressDisplayMode(String value) {
+        return validOr(value, TERMUX_APP.DEFAULT_VALUE_OSC94_PROGRESS_DISPLAY_MODE,
             TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_STATUS_BAR,
             TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TERMINAL_TOP,
             TERMUX_APP.VALUE_OSC94_PROGRESS_DISPLAY_MODE_TAB_ONLY);
-        setGenericString(TERMUX_APP.KEY_OSC94_PROGRESS_DISPLAY_MODE, value);
     }
 
     /**
@@ -1365,7 +1336,7 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     public void setExtraKeysButtonMargin(float value) {
-        setGenericInt(TERMUX_APP.KEY_EXTRA_KEYS_BUTTON_MARGIN, Math.round(clampFloat(value, TERMUX_APP.MIN_EXTRA_KEYS_BUTTON_MARGIN, TERMUX_APP.MAX_EXTRA_KEYS_BUTTON_MARGIN) * 10f));
+        setGenericInt(TERMUX_APP.KEY_EXTRA_KEYS_BUTTON_MARGIN, Math.round(FiniteMath.clamp(value, TERMUX_APP.MIN_EXTRA_KEYS_BUTTON_MARGIN, TERMUX_APP.MAX_EXTRA_KEYS_BUTTON_MARGIN) * 10f));
     }
 
     /* int (extra keys base font size in sp) */

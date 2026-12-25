@@ -209,12 +209,8 @@ final class OverviewTabGhostBuilder {
         final TextView sourceTitle = source.tabView.findViewById(R.id.session_tab_title);
         final SessionOverviewTabGhostView ghost = new SessionOverviewTabGhostView(mContext);
         final SessionOverviewTabTitleView title = ghost.title();
-        title.setMaxLines(card.views.tab.getMaxLines());
-        title.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        // Match the strip title and the card title exactly. A different includeFontPadding
-        // shifts the baseline on the first and last frame, which reads as the tab jumping
-        // even though its bounds are continuous.
-        title.setIncludeFontPadding(true);
+        // Match the strip title and the card title exactly.
+        OverviewGhostStyle.applyTitleMetrics(title, card.views.tab);
         title.setFullTitle(card.model.fullTitle);
         title.setTextSize(TypedValue.COMPLEX_UNIT_PX, source.textSize);
         title.setTextColor(source.textColor);

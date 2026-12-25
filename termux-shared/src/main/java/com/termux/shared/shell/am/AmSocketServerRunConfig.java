@@ -6,7 +6,6 @@ import android.Manifest;
 
 import androidx.annotation.NonNull;
 
-import com.termux.shared.logger.Logger;
 import com.termux.shared.markdown.MarkdownUtils;
 import com.termux.shared.net.socket.local.ILocalSocketManager;
 import com.termux.shared.net.socket.local.LocalSocketRunConfig;
@@ -34,34 +33,18 @@ public class AmSocketServerRunConfig extends LocalSocketRunConfig implements Ser
         return mCheckDisplayOverAppsPermission != null ? mCheckDisplayOverAppsPermission : DEFAULT_CHECK_DISPLAY_OVER_APPS_PERMISSION;
     }
 
-    /** Get a log {@link String} for the {@link AmSocketServerRunConfig}. */
-    @NonNull
-    public String getLogString() {
-        StringBuilder logString = new StringBuilder();
-        logString.append(super.getLogString()).append(MarkdownUtils.SUBSECTION_SEPARATOR);
-
-        logString.append("Am Command:");
-        logString.append("\n").append(Logger.getSingleLineLogStringEntry("CheckDisplayOverAppsPermission", shouldCheckDisplayOverAppsPermission(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-
-        return logString.toString();
-    }
-
-    /** Get a markdown {@link String} for the {@link AmSocketServerRunConfig}. */
-    @NonNull
-    public String getMarkdownString() {
-        StringBuilder markdownString = new StringBuilder();
-        markdownString.append(super.getMarkdownString()).append(MarkdownUtils.SUBSECTION_SEPARATOR);
-
-        markdownString.append(MarkdownUtils.HEADING_PREFIX).append("Am Command");
-        markdownString.append("\n").append(MarkdownUtils.getSingleLineMarkdownStringEntry("CheckDisplayOverAppsPermission", shouldCheckDisplayOverAppsPermission(), CommonValues.EMPTY_VALUE_PLACEHOLDER));
-
-        return markdownString.toString();
-    }
-
     @NonNull
     @Override
-    public String toString() {
-        return getLogString();
+    public String formatString(boolean markdown) {
+        final StringBuilder string = new StringBuilder();
+        string.append(super.formatString(markdown))
+            .append(MarkdownUtils.SUBSECTION_SEPARATOR);
+        MarkdownUtils.appendHeading(string, markdown, "Am Command");
+        MarkdownUtils.appendSingleLineStringEntry(string, markdown,
+            "CheckDisplayOverAppsPermission", shouldCheckDisplayOverAppsPermission(),
+            CommonValues.EMPTY_VALUE_PLACEHOLDER);
+        return string.toString();
     }
+
 
 }

@@ -104,9 +104,13 @@ public class SignalPickerDialogFragment extends DialogFragment {
         args.putString(ARG_TARGET, target.name());
         args.putString(ARG_MODE, MODE_EXTRA_KEY);
         args.putStringArrayList(ARG_SIGNALS, currentSignals != null ? currentSignals : new ArrayList<>());
-        SignalPickerDialogFragment f = new SignalPickerDialogFragment();
-        f.setArguments(args);
-        return f;
+        return createWithArguments(args);
+    }
+
+    private static SignalPickerDialogFragment createWithArguments(Bundle args) {
+        SignalPickerDialogFragment fragment = new SignalPickerDialogFragment();
+        fragment.setArguments(args);
+        return fragment;
     }
 
     /**
@@ -126,9 +130,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
         args.putString(ARG_REQUEST_ID, requestId);
         args.putStringArrayList(ARG_SIGNALS,
             currentTokens != null ? new ArrayList<>(currentTokens) : new ArrayList<>());
-        SignalPickerDialogFragment f = new SignalPickerDialogFragment();
-        f.setArguments(args);
-        return f;
+        return createWithArguments(args);
     }
 
     /**
@@ -146,13 +148,11 @@ public class SignalPickerDialogFragment extends DialogFragment {
         input.setMaxLines(1);
         input.setText(currentLabel);
         input.setHint(hintPreview);
-        new MaterialAlertDialogBuilder(context)
+        TermuxActivityUtils.showCancelableDialog(new MaterialAlertDialogBuilder(context)
             .setTitle(R.string.extra_keys_editor_label_dialog_title)
             .setView(input)
             .setPositiveButton(android.R.string.ok,
-                (d, w) -> onApply.accept(input.getText().toString().trim()))
-            .setNegativeButton(android.R.string.cancel, null)
-            .show();
+                (d, w) -> onApply.accept(input.getText().toString().trim())));
     }
 
     /**
@@ -337,8 +337,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
         };
         grid.setAdapter(mAdapter);
 
-        rebuildChipsWithGrouping();
-        updateDoneButton();
+        refreshChips();
 
         return mDialog;
     }
@@ -407,25 +406,16 @@ public class SignalPickerDialogFragment extends DialogFragment {
 
         groupLayout.setPadding(dp4, dp4, dp4, dp4);
 
-        LinearLayout.LayoutParams groupLp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        );
+        LinearLayout.LayoutParams groupLp = wrapContentLayoutParams();
         groupLp.setMargins(dp4, 0, dp4, 0);
         groupLayout.setLayoutParams(groupLp);
 
         for (int j = start; j < end; j++) {
             final int index = j;
-            Chip chip = createStyledChip(getDisplayForToken(mSelected.get(j)), v -> {
-                mSelected.remove(index);
-                rebuildChipsWithGrouping();
-                updateDoneButton();
-            });
+            Chip chip = createStyledChip(getDisplayForToken(mSelected.get(j)),
+                v -> removeChip(index));
 
-            LinearLayout.LayoutParams chipLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            );
+            LinearLayout.LayoutParams chipLp = wrapContentLayoutParams();
             chipLp.setMargins(dp1, 0, dp1, 0);
             chip.setLayoutParams(chipLp);
 
@@ -445,16 +435,10 @@ public class SignalPickerDialogFragment extends DialogFragment {
         Context context = mChipsContainer.getContext();
         int dp4 = TermuxActivityUtils.dpToPx(context, 4);
 
-        Chip chip = createStyledChip(getDisplayForToken(mSelected.get(index)), v -> {
-            mSelected.remove(index);
-            rebuildChipsWithGrouping();
-            updateDoneButton();
-        });
+        Chip chip = createStyledChip(getDisplayForToken(mSelected.get(index)),
+            v -> removeChip(index));
 
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        );
+        LinearLayout.LayoutParams lp = wrapContentLayoutParams();
         lp.setMargins(dp4, 0, dp4, 0);
         chip.setLayoutParams(lp);
 
@@ -492,9 +476,25 @@ public class SignalPickerDialogFragment extends DialogFragment {
                 return;
             }
             mSelected.add(value);
-            rebuildChipsWithGrouping();
-            updateDoneButton();
+            refreshChips();
         }
+    }
+
+    /** Rebuild the selected-signal chips and refresh the grid's selection state. */
+    private void refreshChips() {
+        rebuildChipsWithGrouping();
+        updateDoneButton();
+    }
+
+    private void removeChip(int index) {
+        mSelected.remove(index);
+        refreshChips();
+    }
+
+    private static LinearLayout.LayoutParams wrapContentLayoutParams() {
+        return new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.WRAP_CONTENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT);
     }
 
     /**
@@ -645,8 +645,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
                     } else {
                         mSelected.add(delayToken);
                     }
-                    rebuildChipsWithGrouping();
-                    updateDoneButton();
+                    refreshChips();
                     return true;
                 } catch (NumberFormatException e) {
                     ToastUtils.showToast(context, getString(R.string.extra_keys_editor_delay_hint), false);
@@ -747,8 +746,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
             mEditingCustomIndex = -1;
             if (idx >= 0 && idx < mSelected.size()) {
                 mSelected.set(idx, text);
-                rebuildChipsWithGrouping();
-                updateDoneButton();
+                refreshChips();
             }
             return true;
         }
@@ -759,8 +757,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
         // Spaces are allowed: a custom binding such as "ls -la" is stored as a single
         // literal key, so the spaces are preserved and the text is sent verbatim.
         mSelected.add(text);
-        rebuildChipsWithGrouping();
-        updateDoneButton();
+        refreshChips();
         return true;
     }
     public SignalPickerDialogFragment() {}

@@ -290,6 +290,16 @@ public class ExecutionCommand {
         }
     }
 
+    @Nullable
+    private static StringBuilder createExecutionLogStringBuilder(final ExecutionCommand executionCommand) {
+        if (executionCommand == null) {
+            return null;
+        }
+        final StringBuilder logString = new StringBuilder();
+        logString.append(executionCommand.getCommandIdAndLabelLogString()).append(":");
+        return logString;
+    }
+
     /**
      * Get a log friendly {@link String} for {@link ExecutionCommand} execution input parameters.
      *
@@ -299,13 +309,10 @@ public class ExecutionCommand {
      * @return Returns the log friendly {@link String}.
      */
     public static String getExecutionInputLogString(final ExecutionCommand executionCommand, boolean ignoreNull, boolean logStdin) {
-        if (executionCommand == null) {
+        final StringBuilder logString = createExecutionLogStringBuilder(executionCommand);
+        if (logString == null) {
             return CommonValues.NULL_STRING;
         }
-
-        StringBuilder logString = new StringBuilder();
-
-        logString.append(executionCommand.getCommandIdAndLabelLogString()).append(":");
 
         if (executionCommand.mPid != -1)
         {
@@ -374,13 +381,10 @@ public class ExecutionCommand {
      * @return Returns the log friendly {@link String}.
      */
     public static String getExecutionOutputLogString(final ExecutionCommand executionCommand, boolean ignoreNull, boolean logResultData, boolean logStdoutAndStderr) {
-        if (executionCommand == null) {
+        final StringBuilder logString = createExecutionLogStringBuilder(executionCommand);
+        if (logString == null) {
             return CommonValues.NULL_STRING;
         }
-
-        StringBuilder logString = new StringBuilder();
-
-        logString.append(executionCommand.getCommandIdAndLabelLogString()).append(":");
 
         logString.append("\n").append(executionCommand.getPreviousStateLogString());
         logString.append("\n").append(executionCommand.getCurrentStateLogString());

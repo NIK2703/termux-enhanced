@@ -25,6 +25,7 @@ import androidx.fragment.app.DialogFragment;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
+import com.termux.shared.view.PositionIdAdapter;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -124,7 +125,7 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
             mFilters.addAll(mLoader.apply(mPrefs));
         }
 
-        mAdapter = new BaseAdapter() {
+        mAdapter = new PositionIdAdapter() {
             @Override
             public boolean areAllItemsEnabled() {
                 return false;
@@ -139,11 +140,6 @@ abstract class PrefixFilterListDialogFragment<T> extends DialogFragment {
             @Override
             public Object getItem(int position) {
                 return mFilters.isEmpty() ? null : mFilters.get(position);
-            }
-
-            @Override
-            public long getItemId(int position) {
-                return position;
             }
 
             @Override

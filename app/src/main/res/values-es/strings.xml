@@ -725,18 +725,6 @@
     <string name="termux_osc133_filter_save">Guardar</string>
 
     <!-- Almacenamiento en caché del desplazamiento y prefijos que lo excluyen. -->
-    <string name="termux_scroll_cache_enabled_title">Caché del desplazamiento de la salida</string>
-    <string name="termux_scroll_cache_prefix_filters_title">Excluir la caché de desplazamiento para pestañas con prefijos</string>
-    <string name="termux_scroll_cache_summary">La caché de desplazamiento mejora el rendimiento al desplazar el terminal con gestos verticales, pero cuando las actualizaciones del terminal no están vinculadas a desplazamientos verticales de filas, añade carga innecesaria.</string>
-    <string name="termux_scroll_cache_filters_dialog_title">Prefijos de pestañas excluidas de la caché de desplazamiento</string>
-    <string name="termux_scroll_cache_filters_close">Cerrar</string>
-    <string name="termux_scroll_cache_filters_empty">Sin filtros</string>
-    <string name="termux_scroll_cache_filter_dialog_title">Filtro</string>
-    <string name="termux_scroll_cache_filter_prefix">Prefijo</string>
-    <string name="termux_scroll_cache_filter_prefix_required">Introduzca un prefijo</string>
-    <string name="termux_scroll_cache_filter_duplicate">Este filtro ya existe</string>
-    <string name="termux_scroll_cache_filter_add">Añadir</string>
-    <string name="termux_scroll_cache_filter_save">Guardar</string>
     <string name="command_notification_success">Éxito</string>
     <string name="command_notification_error">Error</string>
 </resources>

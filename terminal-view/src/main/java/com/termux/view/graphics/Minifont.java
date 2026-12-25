@@ -123,9 +123,6 @@ public final class Minifont {
     public static void drawShadeRun(Canvas canvas, int codePoint,
                                     int left, int top, int right, int bottom,
                                     int color, boolean srcAtop) {
-        if (right <= left || bottom <= top) {
-            return;
-        }
         acquireDrawState().drawShade(canvas, codePoint, left, top, right, bottom, color, srcAtop);
     }
 
@@ -689,10 +686,7 @@ public final class Minifont {
                 path.lineTo(x + width, y + height);
                 break;
         }
-        path.close();
-        paint.setAntiAlias(true);
-        canvas.drawPath(path, paint);
-        paint.setAntiAlias(false);
+        drawClosedFilledPath(canvas, path, paint);
     }
 
     /**
@@ -703,39 +697,49 @@ public final class Minifont {
      * triangle interior. The triangle vertices stay exactly on the cell edges so the outline
      * joins its filled siblings without gaps.</p>
      */
-    private static void drawTriangleOutline(Canvas canvas, int codePoint, int x, int y,
-                                            int width, int height, int light, Paint paint) {
-        final Path path = new Path();
-        switch (codePoint) {
-            case 0x25F8: // upper left
+    /** Append a right triangle for corner 0=tl, 1=tr, 2=br, 3=bl. */
+    private static void appendCornerTriangle(Path path, int corner, int x, int y,
+                                             int width, int height) {
+        switch (corner) {
+            case 0: // upper left
                 path.moveTo(x, y);
                 path.lineTo(x, y + height);
                 path.lineTo(x + width, y);
                 break;
-            case 0x25F9: // upper right
+            case 1: // upper right
                 path.moveTo(x, y);
                 path.lineTo(x + width, y + height);
                 path.lineTo(x + width, y);
                 break;
-            case 0x25FA: // lower left
-                path.moveTo(x, y);
-                path.lineTo(x, y + height);
-                path.lineTo(x + width, y + height);
-                break;
-            default: // 0x25FF, lower right
+            case 2: // lower right
                 path.moveTo(x, y + height);
                 path.lineTo(x + width, y + height);
                 path.lineTo(x + width, y);
                 break;
+            default: // lower left
+                path.moveTo(x, y);
+                path.lineTo(x, y + height);
+                path.lineTo(x + width, y + height);
+                break;
         }
+    }
+
+    private static void drawTriangleOutline(Canvas canvas, int codePoint, int x, int y,
+                                            int width, int height, int light, Paint paint) {
+        final int corner;
+        switch (codePoint) {
+            case 0x25F8: corner = 0; break; // upper left
+            case 0x25F9: corner = 1; break; // upper right
+            case 0x25FA: corner = 3; break; // lower left
+            default: corner = 2; break; // 0x25FF, lower right
+        }
+        final Path path = new Path();
+        appendCornerTriangle(path, corner, x, y, width, height);
         path.close();
         canvas.save();
         canvas.clipPath(path);
-        paint.setAntiAlias(true);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.BUTT);
+        configureStrokePaint(paint, light * 2f);
         paint.setStrokeJoin(Paint.Join.MITER);
-        paint.setStrokeWidth(light * 2f);
         canvas.drawPath(path, paint);
         canvas.restore();
         paint.setStyle(Paint.Style.FILL);
@@ -907,10 +911,7 @@ public final class Minifont {
         if (!started) {
             return;
         }
-        path.close();
-        paint.setAntiAlias(true);
-        canvas.drawPath(path, paint);
-        paint.setAntiAlias(false);
+        drawClosedFilledPath(canvas, path, paint);
     }
 
     /** Fill an aligned block using Ghostty block.block()'s rounded width/height. */
@@ -1068,6 +1069,13 @@ public final class Minifont {
         }
     }
 
+    private static void configureStrokePaint(Paint paint, float strokeWidth) {
+        paint.setAntiAlias(true);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeCap(Paint.Cap.BUTT);
+        paint.setStrokeWidth(strokeWidth);
+    }
+
     /** U+1FB98/U+1FB99: diagonal hatch fills. */
     private static void drawLegacyDiagonalFill(Canvas canvas, boolean upperLeftToLowerRight,
                                                int x, int y, int width, int height,
@@ -1077,10 +1085,7 @@ public final class Minifont {
             lineCount = 1;
         }
         final float stride = Math.round(width / (double) lineCount);
-        paint.setAntiAlias(true);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.BUTT);
-        paint.setStrokeWidth(light);
+        configureStrokePaint(paint, light);
         for (int i = -lineCount; i <= lineCount; i++) {
             final float dx = i * stride;
             if (upperLeftToLowerRight) {
@@ -1106,30 +1111,8 @@ public final class Minifont {
                 drawLegacyEdgeTriangle(canvas, 2, false, x, y, width, height, paint);
                 break;
             default: {
-                final int corner = codePoint - 0x1FB9C;
                 final Path path = new Path();
-                switch (corner) {
-                    case 0: // tl
-                        path.moveTo(x, y);
-                        path.lineTo(x, y + height);
-                        path.lineTo(x + width, y);
-                        break;
-                    case 1: // tr
-                        path.moveTo(x, y);
-                        path.lineTo(x + width, y + height);
-                        path.lineTo(x + width, y);
-                        break;
-                    case 2: // br
-                        path.moveTo(x, y + height);
-                        path.lineTo(x + width, y + height);
-                        path.lineTo(x + width, y);
-                        break;
-                    default: // bl
-                        path.moveTo(x, y);
-                        path.lineTo(x, y + height);
-                        path.lineTo(x + width, y + height);
-                        break;
-                }
+                appendCornerTriangle(path, codePoint - 0x1FB9C, x, y, width, height);
                 path.close();
                 paint.setAlpha(SHADE_MEDIUM);
                 paint.setAntiAlias(true);
@@ -1165,10 +1148,7 @@ public final class Minifont {
         }
         final float centerX = x + (width / 2 + width % 2);
         final float centerY = y + (height / 2 + height % 2);
-        paint.setAntiAlias(true);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.BUTT);
-        paint.setStrokeWidth(light);
+        configureStrokePaint(paint, light);
         if (clear) {
             paint.setXfermode(CLEAR_XFERMODE);
         }
@@ -1198,10 +1178,7 @@ public final class Minifont {
         if (codePoint == 0x1FBBD) {
             final double slopeX = Math.min(1.0, width / (double) height);
             final double slopeY = Math.min(1.0, height / (double) width);
-            paint.setAntiAlias(true);
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.BUTT);
-            paint.setStrokeWidth(light);
+            configureStrokePaint(paint, light);
             paint.setXfermode(CLEAR_XFERMODE);
             canvas.drawLine((float) (x + width + 0.5 * slopeX), (float) (y - 0.5 * slopeY),
                 (float) (x - 0.5 * slopeX), (float) (y + height + 0.5 * slopeY), paint);
@@ -1230,10 +1207,7 @@ public final class Minifont {
         if (index < 0 || index >= LEGACY_CELL_DIAGONALS.length) {
             index = LEGACY_CELL_DIAGONALS.length - 1;
         }
-        paint.setAntiAlias(true);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.BUTT);
-        paint.setStrokeWidth(light);
+        configureStrokePaint(paint, light);
         final int[] segments = LEGACY_CELL_DIAGONALS[index];
         for (int i = 0; i < segments.length && segments[i] >= 0; i += 4) {
             canvas.drawLine(xs[segments[i]], ys[segments[i + 1]],
@@ -1904,16 +1878,12 @@ public final class Minifont {
 
     private static void drawPowerlinePath(Canvas canvas, Path path, Paint paint,
                                           boolean stroke, float strokeWidth) {
+        if (stroke) {
+            drawStrokedPath(canvas, path, strokeWidth, paint);
+            return;
+        }
         paint.setAntiAlias(true);
-        if (stroke) {
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeCap(Paint.Cap.BUTT);
-            paint.setStrokeWidth(strokeWidth);
-        }
         canvas.drawPath(path, paint);
-        if (stroke) {
-            paint.setStyle(Paint.Style.FILL);
-        }
         paint.setAntiAlias(false);
     }
 
@@ -2271,11 +2241,15 @@ public final class Minifont {
         drawStrokedPath(canvas, path, light, paint);
     }
 
-    private static void drawStrokedPath(Canvas canvas, Path path, float strokeWidth, Paint paint) {
+    private static void drawClosedFilledPath(Canvas canvas, Path path, Paint paint) {
+        path.close();
         paint.setAntiAlias(true);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeCap(Paint.Cap.BUTT);
-        paint.setStrokeWidth(strokeWidth);
+        canvas.drawPath(path, paint);
+        paint.setAntiAlias(false);
+    }
+
+    private static void drawStrokedPath(Canvas canvas, Path path, float strokeWidth, Paint paint) {
+        configureStrokePaint(paint, strokeWidth);
         canvas.drawPath(path, paint);
         paint.setStyle(Paint.Style.FILL);
         paint.setAntiAlias(false);

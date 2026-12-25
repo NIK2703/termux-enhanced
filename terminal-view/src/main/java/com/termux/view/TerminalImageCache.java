@@ -395,16 +395,20 @@ public final class TerminalImageCache {
     }
 
     /** Full-size bitmap for one placement, or {@code null} while its generation is not decoded. */
+    private void recordLookup(boolean hit) {
+        if (hit) {
+            mLookupHits++;
+        } else {
+            mLookupMisses++;
+        }
+    }
+
     @Nullable
     Bitmap bitmapFor(ScreenSnapshot.ImagePlacement placement) {
         Entry entry = mEntries.get(placement.imageId);
         Bitmap bitmap = entry != null && entry.generation == placement.imageGeneration
             ? entry.bitmapFor(0) : null;
-        if (bitmap != null) {
-            mLookupHits++;
-        } else {
-            mLookupMisses++;
-        }
+        recordLookup(bitmap != null);
         maybeLogMetrics();
         return bitmap;
     }
@@ -436,11 +440,7 @@ public final class TerminalImageCache {
             if (entry != null && entry.generation == placement.imageGeneration) {
                 bitmaps[i] = entry.bitmapFor(bucket);
             }
-            if (bitmaps[i] != null) {
-                mLookupHits++;
-            } else {
-                mLookupMisses++;
-            }
+            recordLookup(bitmaps[i] != null);
         }
         maybeLogMetrics();
         return new KittyImageFrame(placements, bitmaps, count, snapshot.getTopRow());
@@ -606,11 +606,7 @@ public final class TerminalImageCache {
         if (preview == null) {
             return;
         }
-        if (entry != null) {
-            mEntries.remove(imageId);
-        } else {
-            entry = new Entry(generation);
-        }
+        entry = entryForPut(entry, imageId, generation);
         entry.preview = preview;
         mEntries.put(imageId, entry);
     }
@@ -690,7 +686,7 @@ public final class TerminalImageCache {
             }
             // Re-put so the LRU re-measures the entry after the new bitmap is attached. The
             // preview (and other size variants) stay on the same entry.
-            mEntries.remove(imageId);
+            entry = entryForPut(entry, imageId, generation);
         } else {
             entry = new Entry(generation);
         }
@@ -705,6 +701,14 @@ public final class TerminalImageCache {
         if (notify) {
             notifyListeners();
         }
+    }
+
+    private Entry entryForPut(@Nullable Entry entry, int imageId, long generation) {
+        if (entry == null) {
+            return new Entry(generation);
+        }
+        mEntries.remove(imageId);
+        return entry;
     }
 
     private void notifyListeners() {

@@ -305,6 +305,10 @@ public final class TerminalFrameSource {
             return;
         }
         mDirty = true;
+        notifyInvalidationCallback();
+    }
+
+    private void notifyInvalidationCallback() {
         final Runnable callback = mInvalidationCallback;
         if (callback != null) {
             callback.run();
@@ -388,9 +392,7 @@ public final class TerminalFrameSource {
             return;
         }
         final int topRow = mTopRowProvider.getTopRow();
-        final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
-        final KittyImageFrame images =
-            mImageCache.snapshotFrame(imageSnapshot, Math.max(mWidth, mHeight));
+        final KittyImageFrame images = snapshotImages(emulator);
         try {
             TerminalPreviewRenderer.renderDpForFlight(emulator, mFront, mTextSizeDp,
                     mDensity, mTypeface, topRow, mBackgroundTransparencyPercent,
@@ -429,9 +431,7 @@ public final class TerminalFrameSource {
             return;
         }
         clearExpectedGrid();
-        final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
-        final KittyImageFrame images =
-            mImageCache.snapshotFrame(imageSnapshot, Math.max(mWidth, mHeight));
+        final KittyImageFrame images = snapshotImages(emulator);
         recordTransientState(emulator, topRow);
         mDirty = false;
         mInFlight = true;
@@ -534,10 +534,12 @@ public final class TerminalFrameSource {
         mBack = mSpare;
         mSpare = oldFront;
         mInFlight = false;
-        final Runnable callback = mInvalidationCallback;
-        if (callback != null) {
-            callback.run();
-        }
+        notifyInvalidationCallback();
+    }
+
+    private KittyImageFrame snapshotImages(@NonNull TerminalEmulator emulator) {
+        final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
+        return mImageCache.snapshotFrame(imageSnapshot, Math.max(mWidth, mHeight));
     }
 
     private void recordTransientState(@NonNull TerminalEmulator emulator, int topRow) {

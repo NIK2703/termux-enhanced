@@ -116,8 +116,8 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
             }
             if (row.mHasCellLayout) {
                 for (int i = 0; i < columns; i++) {
-                    if (entry.cellTextLength[i] != row.mCellTextLength[i]
-                            || entry.cellDisplayWidth[i] != row.mCellDisplayWidth[i]) {
+                    if (entry.cellTextLength[i] != row.mCellLayout.textLength[i]
+                            || entry.cellDisplayWidth[i] != row.mCellLayout.displayWidth[i]) {
                         return false;
                     }
                 }
@@ -154,8 +154,8 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
                     entry.cellDisplayWidth = new byte[columns];
                 }
                 if (columns > 0) {
-                    System.arraycopy(row.mCellTextLength, 0, entry.cellTextLength, 0, columns);
-                    System.arraycopy(row.mCellDisplayWidth, 0, entry.cellDisplayWidth, 0, columns);
+                    System.arraycopy(row.mCellLayout.textLength, 0, entry.cellTextLength, 0, columns);
+                    System.arraycopy(row.mCellLayout.displayWidth, 0, entry.cellDisplayWidth, 0, columns);
                 }
             }
         }
@@ -200,10 +200,6 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
     private RowSnapshot[] mRowsData = EMPTY_ROWS;
     private int[] mDirtyRows = EMPTY_INTS;
     private int mBacking = BACKING_NONE;
-    private int mTopRow;
-    private int mRows;
-    private int mColumns;
-    private int mRequiredBytes;
     private boolean mFullRebuild;
     private int mDirtyRowCount;
     private int mMetadataFlags;
@@ -265,15 +261,9 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         mRowsData = EMPTY_ROWS;
         mDirtyRows = EMPTY_INTS;
         mBacking = BACKING_NONE;
-        mTopRow = 0;
-        mRows = 0;
-        mColumns = 0;
-        mRequiredBytes = 0;
+        resetGridState();
         mFullRebuild = false;
-        mDirtyRowCount = 0;
-        mMetadataFlags = 0;
-        mFrameSequence = 0;
-        resetSelectionState();
+        resetRowMetadata();
         mSelectionStartCols = EMPTY_INTS;
         mSelectionEndCols = EMPTY_INTS;
         mImageCount = 0;
@@ -289,6 +279,13 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         mPayloadStore = null;
     }
 
+    private void resetRowMetadata() {
+        mDirtyRowCount = 0;
+        mMetadataFlags = 0;
+        mFrameSequence = 0;
+        resetSelectionState();
+    }
+
     private void resetSelectionState() {
         mSelectionRevision = 0;
         mSelectionFlags = 0;
@@ -301,24 +298,13 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
     }
 
     void beginJavaSnapshot(int topRow, int rows, int columns) {
-        if (rows < 0) {
-            throw new IllegalArgumentException("rows must be >= 0");
-        }
-        if (columns < 0) {
-            throw new IllegalArgumentException("columns must be >= 0");
-        }
+        requireGridDimensions(rows, columns);
 
         ensureRowCapacity(rows);
         mBacking = BACKING_JAVA;
-        mTopRow = topRow;
-        mRows = rows;
-        mColumns = columns;
-        mRequiredBytes = 0;
+        setGridState(topRow, rows, columns);
         mFullRebuild = true;
-        mDirtyRowCount = 0;
-        mMetadataFlags = 0;
-        mFrameSequence = 0;
-        resetSelectionState();
+        resetRowMetadata();
     }
 
     void finishJavaSnapshot() {
@@ -326,15 +312,10 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
     }
 
     void markNativeSnapshot(int requiredBytes) {
-        if (requiredBytes < 0) {
-            throw new IllegalArgumentException("requiredBytes must be >= 0");
-        }
-        if (requiredBytes > mBuffer.capacity()) {
-            throw new IllegalStateException("Native snapshot exceeds direct buffer capacity: required=" + requiredBytes + ", capacity=" + mBuffer.capacity());
-        }
+        requireNativeSnapshotSize(requiredBytes, "Native snapshot");
 
         mBacking = BACKING_NATIVE;
-        mRequiredBytes = requiredBytes;
+        setRequiredBytes(requiredBytes);
         parseNativeSnapshot();
     }
 
@@ -603,26 +584,11 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         return mBacking == BACKING_NATIVE;
     }
 
-    public int getTopRow() {
-        return mTopRow;
-    }
-
-    public int getRows() {
-        return mRows;
-    }
-
-    public int getColumns() {
-        return mColumns;
-    }
-
-    public int getRequiredBytes() {
-        return mRequiredBytes;
-    }
-
     @Override
     public int getCapacityBytes() {
         return super.getCapacityBytes();
     }
+
 
     public boolean isFullRebuild() {
         return mFullRebuild;
@@ -827,6 +793,22 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         }
     }
 
+    private static void copyNativeRowContent(RowSnapshot sourceRow, RowSnapshot targetRow,
+                                             boolean copyCellLayout) {
+        if (sourceRow.mCharsUsed > 0) {
+            System.arraycopy(sourceRow.mText, 0, targetRow.mText, 0, sourceRow.mCharsUsed);
+        }
+        if (sourceRow.mColumns > 0) {
+            System.arraycopy(sourceRow.mStyle, 0, targetRow.mStyle, 0, sourceRow.mColumns);
+            System.arraycopy(sourceRow.mUnderlineColor, 0, targetRow.mUnderlineColor, 0, sourceRow.mColumns);
+            if (copyCellLayout) {
+                System.arraycopy(sourceRow.mCellLayout.textStart, 0, targetRow.mCellLayout.textStart, 0, sourceRow.mColumns);
+                System.arraycopy(sourceRow.mCellLayout.textLength, 0, targetRow.mCellLayout.textLength, 0, sourceRow.mColumns);
+                System.arraycopy(sourceRow.mCellLayout.displayWidth, 0, targetRow.mCellLayout.displayWidth, 0, sourceRow.mColumns);
+            }
+        }
+    }
+
     void copyRowFrom(ScreenSnapshot source, int rowIndex) {
         copyRowFrom(source, rowIndex, rowIndex);
     }
@@ -852,16 +834,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         }
         if (sourceRow.mHasCellLayout) {
             targetRow.beginNative(sourceRow.mCharsUsed, sourceRow.mColumns, sourceRow.mLineWrap, true);
-            if (sourceRow.mCharsUsed > 0) {
-                System.arraycopy(sourceRow.mText, 0, targetRow.mText, 0, sourceRow.mCharsUsed);
-            }
-            if (sourceRow.mColumns > 0) {
-                System.arraycopy(sourceRow.mStyle, 0, targetRow.mStyle, 0, sourceRow.mColumns);
-                System.arraycopy(sourceRow.mUnderlineColor, 0, targetRow.mUnderlineColor, 0, sourceRow.mColumns);
-                System.arraycopy(sourceRow.mCellTextStart, 0, targetRow.mCellTextStart, 0, sourceRow.mColumns);
-                System.arraycopy(sourceRow.mCellTextLength, 0, targetRow.mCellTextLength, 0, sourceRow.mColumns);
-                System.arraycopy(sourceRow.mCellDisplayWidth, 0, targetRow.mCellDisplayWidth, 0, sourceRow.mColumns);
-            }
+            copyNativeRowContent(sourceRow, targetRow, true);
             targetRow.mContentGeneration = sourceRow.mContentGeneration;
             targetRow.mContentHash = sourceRow.mContentHash;
             targetRow.mComplexCellLayout = sourceRow.mComplexCellLayout;
@@ -873,13 +846,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
             // Simple native row: one character per column, so no cell-layout arrays travel or
             // need copying. The native summaries were computed during validation.
             targetRow.beginNative(sourceRow.mCharsUsed, sourceRow.mColumns, sourceRow.mLineWrap, false);
-            if (sourceRow.mCharsUsed > 0) {
-                System.arraycopy(sourceRow.mText, 0, targetRow.mText, 0, sourceRow.mCharsUsed);
-            }
-            if (sourceRow.mColumns > 0) {
-                System.arraycopy(sourceRow.mStyle, 0, targetRow.mStyle, 0, sourceRow.mColumns);
-                System.arraycopy(sourceRow.mUnderlineColor, 0, targetRow.mUnderlineColor, 0, sourceRow.mColumns);
-            }
+            copyNativeRowContent(sourceRow, targetRow, false);
             targetRow.mContentGeneration = sourceRow.mContentGeneration;
             targetRow.mContentHash = sourceRow.mContentHash;
             targetRow.mComplexCellLayout = false;
@@ -953,12 +920,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         int dirtyRowCount = buffer.getInt();
         int metadataFlags = buffer.getInt();
 
-        if (rows < 0) {
-            throw new IllegalStateException("rows must be >= 0");
-        }
-        if (columns < 0) {
-            throw new IllegalStateException("columns must be >= 0");
-        }
+        requireParsedGridDimensions(rows, columns);
         if (dirtyRowCount < 0 || dirtyRowCount > rows) {
             throw new IllegalStateException("Unexpected dirty row count: " + dirtyRowCount + " rows=" + rows);
         }
@@ -1041,10 +1003,10 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
                 // in the same pass that validates the ranges.
                 int lengthBytePos = buffer.position();
                 shortView.position(lengthBytePos >>> 1);
-                shortView.get(row.mCellTextLength, 0, columns);
+                shortView.get(row.mCellLayout.textLength, 0, columns);
                 buffer.position(lengthBytePos + columns * 2);
 
-                buffer.get(row.mCellDisplayWidth, 0, columns);
+                buffer.get(row.mCellLayout.displayWidth, 0, columns);
 
                 // Align buffer position to 8-byte boundary before the styles array.
                 buffer.position((buffer.position() + 7) & ~7);
@@ -1295,17 +1257,14 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
      * sequential cell lengths on the wire; never reads it from the snapshot bytes.
      */
     private void validateNativeRow(int rowIndex, int charsUsed, int columns, RowSnapshot row) {
-        final int[] cellTextStart = row.mCellTextStart;
-        final short[] cellTextLength = row.mCellTextLength;
-        final byte[] cellDisplayWidth = row.mCellDisplayWidth;
+        final int[] cellTextStart = row.mCellLayout.textStart;
+        final short[] cellTextLength = row.mCellLayout.textLength;
+        final byte[] cellDisplayWidth = row.mCellLayout.displayWidth;
         final char[] text = row.mText;
         final long[] style = row.mStyle;
         final int[] underlineColor = row.mUnderlineColor;
         boolean complex = false;
         boolean blankAndUniform = true;
-        int styleUniformFrom = 0;
-        long previousStyle = 0;
-        int previousUnderline = 0;
         int textStart = 0;
         for (int column = 0; column < columns; column++) {
             final int textLength = cellTextLength[column] & 0xFFFF;
@@ -1332,22 +1291,15 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
             } else if (!complex && blankAndUniform && text[textStart] != ' ') {
                 blankAndUniform = false;
             }
-            // Track the uniform style/underline suffix for every row, complex or not, so the
-            // renderer's row-wide style fast path is valid for native complex rows too.
-            final long currentStyle = style[column];
-            final int currentUnderline = underlineColor[column];
-            if (column > 0 && (currentStyle != previousStyle
-                    || currentUnderline != previousUnderline)) {
-                styleUniformFrom = column;
-            }
-            previousStyle = currentStyle;
-            previousUnderline = currentUnderline;
             textStart += textLength;
         }
         if (textStart != charsUsed) {
             throw new IllegalStateException("Native row " + rowIndex + " cell layout covers "
                 + textStart + " chars, expected " + charsUsed);
         }
+        // Track the uniform style/underline suffix for every row, complex or not, so the
+        // renderer's row-wide style fast path is valid for native complex rows too.
+        final int styleUniformFrom = styleUniformFrom(style, underlineColor, columns);
         row.mComplexCellLayout = complex;
         row.mBlankAndUniform = !complex && blankAndUniform && styleUniformFrom == 0;
         row.mStyleUniformFrom = styleUniformFrom;
@@ -1365,13 +1317,24 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         final long[] style = row.mStyle;
         final int[] underlineColor = row.mUnderlineColor;
         boolean blankAndUniform = true;
-        int styleUniformFrom = 0;
-        long previousStyle = 0;
-        int previousUnderline = 0;
         for (int column = 0; column < columns; column++) {
             if (blankAndUniform && text[column] != ' ') {
                 blankAndUniform = false;
             }
+        }
+        final int styleUniformFrom = styleUniformFrom(style, underlineColor, columns);
+        row.mComplexCellLayout = false;
+        row.mBlankAndUniform = blankAndUniform && styleUniformFrom == 0;
+        row.mStyleUniformFrom = styleUniformFrom;
+        row.mNativeSummariesValid = true;
+    }
+
+    /** First column where the style or underline colour differs from the previous column. */
+    private static int styleUniformFrom(long[] style, int[] underlineColor, int columns) {
+        int styleUniformFrom = 0;
+        long previousStyle = 0;
+        int previousUnderline = 0;
+        for (int column = 0; column < columns; column++) {
             final long currentStyle = style[column];
             final int currentUnderline = underlineColor[column];
             if (column > 0 && (currentStyle != previousStyle
@@ -1381,10 +1344,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
             previousStyle = currentStyle;
             previousUnderline = currentUnderline;
         }
-        row.mComplexCellLayout = false;
-        row.mBlankAndUniform = blankAndUniform && styleUniformFrom == 0;
-        row.mStyleUniformFrom = styleUniformFrom;
-        row.mNativeSummariesValid = true;
+        return styleUniformFrom;
     }
 
     public static final class RowSnapshot {
@@ -1396,9 +1356,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         private long[] mStyle = new long[0];
         /** Parallel underline colours (palette index or ARGB); meaningful only with the style bit. */
         private int[] mUnderlineColor = new int[0];
-        private int[] mCellTextStart = new int[0];
-        private short[] mCellTextLength = new short[0];
-        private byte[] mCellDisplayWidth = new byte[0];
+        private final CellLayoutArrays mCellLayout = new CellLayoutArrays();
         private int mCharsUsed;
         private int mColumns;
         private boolean mLineWrap;
@@ -1465,7 +1423,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
             ensureStyleCapacity(columns);
             ensureUnderlineColorCapacity(columns);
             if (hasCellLayout) {
-                ensureCellLayoutCapacity(columns);
+                mCellLayout.ensureCapacity(columns);
             }
             mCharsUsed = charsUsed;
             mColumns = columns;
@@ -1505,15 +1463,15 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         }
 
         int[] getCellTextStartArray() {
-            return mCellTextStart;
+            return mCellLayout.textStart;
         }
 
         short[] getCellTextLengthArray() {
-            return mCellTextLength;
+            return mCellLayout.textLength;
         }
 
         byte[] getCellDisplayWidthArray() {
-            return mCellDisplayWidth;
+            return mCellLayout.displayWidth;
         }
 
         public int getUnderlineColor(int column) {
@@ -1558,7 +1516,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
                 throw new IllegalArgumentException("column out of range: " + column);
             }
 
-            return mCellTextStart[column];
+            return mCellLayout.textStart[column];
         }
 
         public int getCellTextLength(int column) {
@@ -1566,7 +1524,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
                 throw new IllegalArgumentException("column out of range: " + column);
             }
 
-            return mCellTextLength[column] & 0xFFFF;
+            return mCellLayout.textLength[column] & 0xFFFF;
         }
 
         public int getCellDisplayWidth(int column) {
@@ -1574,7 +1532,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
                 throw new IllegalArgumentException("column out of range: " + column);
             }
 
-            return mCellDisplayWidth[column] & 0xFF;
+            return mCellLayout.displayWidth[column] & 0xFF;
         }
 
         public boolean isLineWrap() {
@@ -1611,18 +1569,6 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
             }
 
             mUnderlineColor = new int[size];
-        }
-
-        private void ensureCellLayoutCapacity(int size) {
-            if (mCellTextStart.length < size) {
-                mCellTextStart = new int[size];
-            }
-            if (mCellTextLength.length < size) {
-                mCellTextLength = new short[size];
-            }
-            if (mCellDisplayWidth.length < size) {
-                mCellDisplayWidth = new byte[size];
-            }
         }
 
         private void markMutated() {

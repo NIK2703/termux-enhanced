@@ -219,12 +219,8 @@ public final class TerminalPreviewRenderer {
         if (viewWidth <= 0 || viewHeight <= 0) {
             return null;
         }
-        final TerminalMetrics metrics = TerminalMetrics.fromPx(textSizePx, typeface);
-        if (metrics == null) {
-            return null;
-        }
-        return fromViewport(viewWidth, viewHeight, metrics.fontWidthPx,
-                metrics.lineSpacingPx, metrics.lineSpacingAndAscentPx);
+        return gridFromMetrics(viewWidth, viewHeight,
+                TerminalMetrics.fromPx(textSizePx, typeface));
     }
 
     /**
@@ -240,12 +236,8 @@ public final class TerminalPreviewRenderer {
         if (viewWidth <= 0 || viewHeight <= 0) {
             return null;
         }
-        final TerminalMetrics metrics = TerminalMetrics.fromDp(textSizeDp, density, typeface);
-        if (metrics == null) {
-            return null;
-        }
-        return fromViewport(viewWidth, viewHeight, metrics.fontWidthPx,
-                metrics.lineSpacingPx, metrics.lineSpacingAndAscentPx);
+        return gridFromMetrics(viewWidth, viewHeight,
+                TerminalMetrics.fromDp(textSizeDp, density, typeface));
     }
 
     @Nullable
@@ -254,12 +246,8 @@ public final class TerminalPreviewRenderer {
         if (source.getColumns() <= 0 || source.getRows() <= 0) {
             return null;
         }
-        final TerminalMetrics metrics = TerminalMetrics.fromPx(textSizePx, typeface);
-        if (metrics == null) {
-            return null;
-        }
-        return fromGrid(source.getColumns(), source.getRows(),
-                metrics.fontWidthPx, metrics.lineSpacingPx);
+        return gridFromMetrics(source.getColumns(), source.getRows(),
+                TerminalMetrics.fromPx(textSizePx, typeface));
     }
 
     /** Density-independent variant of {@link #emulatorGrid(TerminalRenderSource, int, Typeface)}. */
@@ -270,12 +258,18 @@ public final class TerminalPreviewRenderer {
         if (source.getColumns() <= 0 || source.getRows() <= 0) {
             return null;
         }
-        final TerminalMetrics metrics = TerminalMetrics.fromDp(textSizeDp, density, typeface);
+        return gridFromMetrics(source.getColumns(), source.getRows(),
+                TerminalMetrics.fromDp(textSizeDp, density, typeface));
+    }
+
+    @Nullable
+    private static ViewportGrid gridFromMetrics(int viewWidth, int viewHeight,
+                                                @Nullable TerminalMetrics metrics) {
         if (metrics == null) {
             return null;
         }
-        return fromGrid(source.getColumns(), source.getRows(),
-                metrics.fontWidthPx, metrics.lineSpacingPx);
+        return fromViewport(viewWidth, viewHeight, metrics.fontWidthPx,
+                metrics.lineSpacingPx, metrics.lineSpacingAndAscentPx);
     }
 
     @Nullable

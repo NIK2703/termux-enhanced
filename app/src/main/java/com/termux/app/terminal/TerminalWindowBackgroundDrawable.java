@@ -2,17 +2,13 @@ package com.termux.app.terminal;
 
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
 import android.graphics.Paint;
-import android.graphics.PixelFormat;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
-import android.graphics.drawable.Drawable;
-
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
+import com.termux.app.terminal.shared.BaseColorDrawable;
 import com.termux.view.ColorBlend;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.ProgressTransition;
@@ -31,14 +27,12 @@ import com.termux.view.ProgressTransition;
  * <p>When the status bar is not visible (fullscreen in the current orientation), the activity
  * passes a zero height and the terminal keeps its own top-edge strip.</p>
  */
-public final class TerminalWindowBackgroundDrawable extends Drawable {
+public final class TerminalWindowBackgroundDrawable extends BaseColorDrawable {
 
     private static final PorterDuffXfermode SRC_XFERMODE =
         new PorterDuffXfermode(PorterDuff.Mode.SRC);
 
     private final Paint mPaint = new Paint();
-
-    private int mBaseColor;
 
     private ProgressTransition mProgress = new ProgressTransition(this::invalidateSelf);
     private ProgressTransition mNextProgress = new ProgressTransition(this::invalidateSelf);
@@ -64,18 +58,6 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
         mPaint.setAntiAlias(false);
         mPaint.setStyle(Paint.Style.FILL);
         mPaint.setXfermode(SRC_XFERMODE);
-    }
-
-    public void setBaseColor(int color) {
-        if (mBaseColor == color) {
-            return;
-        }
-        mBaseColor = color;
-        invalidateSelf();
-    }
-
-    public int getBaseColor() {
-        return mBaseColor;
     }
 
     /**
@@ -215,12 +197,7 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
     }
 
     @Override
-    public void draw(@NonNull Canvas canvas) {
-        final Rect bounds = getBounds();
-        if (bounds.isEmpty()) {
-            return;
-        }
-
+    protected void drawWithBounds(@NonNull Canvas canvas, @NonNull Rect bounds) {
         // SRC replaces the surface instead of compositing onto it. The decor background is the
         // first layer of the window, and the terminal renderer uses SRC for its own base fill for
         // the same reason: a translucent colour drawn with SRC_OVER would accumulate alpha.
@@ -283,15 +260,5 @@ public final class TerminalWindowBackgroundDrawable extends Drawable {
     public void setAlpha(int alpha) {
         // The window surface alpha is carried by the base colour; the activity animates it
         // through setBaseColor() so both the base and the fill stay in step.
-    }
-
-    @Override
-    public void setColorFilter(@Nullable ColorFilter colorFilter) {
-        // No colour filter is used for the window surface.
-    }
-
-    @Override
-    public int getOpacity() {
-        return PixelFormat.TRANSLUCENT;
     }
 }

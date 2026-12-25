@@ -172,6 +172,11 @@ public final class SessionOverviewGridMath {
         }
     }
 
+    private static Layout degenerateLayout(int sessionCount, int columns, GridMetrics metrics) {
+        return buildLayout(sessionCount, columns, metrics.gap, metrics.outerGap,
+                metrics.sideGap, metrics.safeWidth, metrics.safeHeight, 0, 0);
+    }
+
     /**
      * Place already-sized cards. Both public overloads end here so the gap rules cannot drift
      * apart. The only row arithmetic is local to slot generation; nothing downstream reads it.
@@ -309,16 +314,13 @@ public final class SessionOverviewGridMath {
      */
     public static int[] fillCardSize(int availableWidth, int availableHeight,
                                      int gap, int outerGap, int sideGap) {
-        final int safeWidth = Math.max(0, availableWidth);
-        final int safeHeight = Math.max(0, availableHeight);
-        final int effectiveGap = Math.max(1, gap);
-        final int effectiveSideGap = Math.max(0, sideGap);
-        final int effectiveOuter = Math.max(0, outerGap);
-        final int minVisibleHeight = verticalInset(effectiveGap, effectiveOuter);
+        final GridMetrics metrics = new GridMetrics(availableWidth, availableHeight,
+                gap, outerGap, sideGap);
+        final int minVisibleHeight = verticalInset(metrics.gap, metrics.outerGap);
         final int totalHorizontalInset =
-                horizontalInset(COLUMNS, effectiveGap, effectiveSideGap);
-        final int cardWidth = (safeWidth - totalHorizontalInset) / COLUMNS;
-        final int cardHeight = (safeHeight - minVisibleHeight) / VISIBLE_ROWS;
+                horizontalInset(COLUMNS, metrics.gap, metrics.sideGap);
+        final int cardWidth = (metrics.safeWidth - totalHorizontalInset) / COLUMNS;
+        final int cardHeight = (metrics.safeHeight - minVisibleHeight) / VISIBLE_ROWS;
         return new int[]{Math.max(0, cardWidth), Math.max(0, cardHeight)};
     }
 
@@ -358,26 +360,21 @@ public final class SessionOverviewGridMath {
     public static Layout compute(int sessionCount, int availableWidth, int availableHeight,
                                  int gap, int outerGap, int sideGap,
                                  int cardWidth, int cardHeight) {
-        final int safeWidth = Math.max(0, availableWidth);
-        final int safeHeight = Math.max(0, availableHeight);
-        final int effectiveGap = Math.max(1, gap);
-        final int effectiveSideGap = Math.max(0, sideGap);
-        final int effectiveOuter = Math.max(0, outerGap);
+        final GridMetrics metrics = new GridMetrics(availableWidth, availableHeight,
+                gap, outerGap, sideGap);
         final int columns = COLUMNS;
         final int totalHorizontalInset =
-                horizontalInset(columns, effectiveGap, effectiveSideGap);
-        final int minVisibleHeight = verticalInset(effectiveGap, effectiveOuter);
-        if (sessionCount <= 0 || safeWidth <= totalHorizontalInset
-                || safeHeight <= minVisibleHeight || cardWidth <= 0 || cardHeight <= 0) {
-            return buildLayout(sessionCount, columns, effectiveGap, effectiveOuter,
-                    effectiveSideGap, safeWidth, safeHeight, 0, 0);
+                horizontalInset(columns, metrics.gap, metrics.sideGap);
+        final int minVisibleHeight = verticalInset(metrics.gap, metrics.outerGap);
+        if (sessionCount <= 0 || metrics.safeWidth <= totalHorizontalInset
+                || metrics.safeHeight <= minVisibleHeight || cardWidth <= 0 || cardHeight <= 0) {
+            return degenerateLayout(sessionCount, columns, metrics);
         }
         // Trim an oversized exact card instead of shrinking the gutters. Both axes shrink by the
         // same factor so the preview keeps its aspect.
-        final int maxCardWidth = (safeWidth - totalHorizontalInset) / columns;
+        final int maxCardWidth = (metrics.safeWidth - totalHorizontalInset) / columns;
         if (maxCardWidth < 1) {
-            return buildLayout(sessionCount, columns, effectiveGap, effectiveOuter,
-                    effectiveSideGap, safeWidth, safeHeight, 0, 0);
+            return degenerateLayout(sessionCount, columns, metrics);
         }
         int width = cardWidth;
         int height = cardHeight;
@@ -386,8 +383,8 @@ public final class SessionOverviewGridMath {
             height = Math.max(1, (int) Math.floor(height * trim));
             width = maxCardWidth;
         }
-        return buildLayout(sessionCount, columns, effectiveGap, effectiveOuter,
-                effectiveSideGap, safeWidth, safeHeight, width, height);
+        return buildLayout(sessionCount, columns, metrics.gap, metrics.outerGap,
+                metrics.sideGap, metrics.safeWidth, metrics.safeHeight, width, height);
     }
 
     /** Compute card size and placement from a content-area aspect ratio. */
@@ -408,28 +405,23 @@ public final class SessionOverviewGridMath {
 
     public static Layout compute(int sessionCount, int availableWidth, int availableHeight,
                                  int gap, int outerGap, int sideGap, double cardAspect) {
-        final int safeWidth = Math.max(0, availableWidth);
-        final int safeHeight = Math.max(0, availableHeight);
-        final int effectiveGap = Math.max(1, gap);
-        final int effectiveSideGap = Math.max(0, sideGap);
-        final int effectiveOuter = Math.max(0, outerGap);
+        final GridMetrics metrics = new GridMetrics(availableWidth, availableHeight,
+                gap, outerGap, sideGap);
         final int columns = COLUMNS;
-        if (isDegenerate(sessionCount, safeWidth, safeHeight)) {
-            return buildLayout(sessionCount, columns, effectiveGap, effectiveOuter,
-                    effectiveSideGap, safeWidth, safeHeight, 0, 0);
+        if (isDegenerate(sessionCount, metrics.safeWidth, metrics.safeHeight)) {
+            return degenerateLayout(sessionCount, columns, metrics);
         }
         final double aspect = isValidAspect(cardAspect)
                 ? cardAspect
-                : (double) safeWidth / safeHeight;
-        final int totalGapX = horizontalInset(columns, effectiveGap, effectiveSideGap);
-        final int totalGapYVisible = verticalInset(effectiveGap, effectiveOuter);
-        if (safeWidth <= totalGapX || safeHeight <= totalGapYVisible) {
-            return buildLayout(sessionCount, columns, effectiveGap, effectiveOuter,
-                    effectiveSideGap, safeWidth, safeHeight, 0, 0);
+                : (double) metrics.safeWidth / metrics.safeHeight;
+        final int totalGapX = horizontalInset(columns, metrics.gap, metrics.sideGap);
+        final int totalGapYVisible = verticalInset(metrics.gap, metrics.outerGap);
+        if (metrics.safeWidth <= totalGapX || metrics.safeHeight <= totalGapYVisible) {
+            return degenerateLayout(sessionCount, columns, metrics);
         }
-        final double maxCardWidthByWidth = (safeWidth - totalGapX) / (double) columns;
+        final double maxCardWidthByWidth = (metrics.safeWidth - totalGapX) / (double) columns;
         final double maxCardWidthByHeight =
-                ((safeHeight - totalGapYVisible) / (double) VISIBLE_ROWS) * aspect;
+                ((metrics.safeHeight - totalGapYVisible) / (double) VISIBLE_ROWS) * aspect;
         int cardWidth = Math.max(0,
                 (int) Math.floor(Math.min(maxCardWidthByWidth, maxCardWidthByHeight)));
         int cardHeight = (int) Math.floor(cardWidth / aspect);
@@ -437,12 +429,29 @@ public final class SessionOverviewGridMath {
             cardHeight = 1;
             cardWidth = Math.min(cardWidth, Math.max(1, (int) Math.floor(aspect)));
         }
-        if (safeWidth - columns * cardWidth < totalGapX) {
-            cardWidth = Math.max(1, (safeWidth - totalGapX) / columns);
+        if (metrics.safeWidth - columns * cardWidth < totalGapX) {
+            cardWidth = Math.max(1, (metrics.safeWidth - totalGapX) / columns);
             cardHeight = Math.max(1, (int) Math.floor(cardWidth / aspect));
         }
-        return buildLayout(sessionCount, columns, effectiveGap, effectiveOuter,
-                effectiveSideGap, safeWidth, safeHeight, cardWidth, cardHeight);
+        return buildLayout(sessionCount, columns, metrics.gap, metrics.outerGap,
+                metrics.sideGap, metrics.safeWidth, metrics.safeHeight, cardWidth, cardHeight);
+    }
+
+    /** Clamped frame and gutter inputs shared by the card-size and layout formulas. */
+    private static final class GridMetrics {
+        final int safeWidth;
+        final int safeHeight;
+        final int gap;
+        final int sideGap;
+        final int outerGap;
+
+        GridMetrics(int availableWidth, int availableHeight, int gap, int outerGap, int sideGap) {
+            this.safeWidth = Math.max(0, availableWidth);
+            this.safeHeight = Math.max(0, availableHeight);
+            this.gap = Math.max(1, gap);
+            this.sideGap = Math.max(0, sideGap);
+            this.outerGap = Math.max(0, outerGap);
+        }
     }
 
     /** Horizontal room consumed by both screen-edge insets and the gaps between columns. */

@@ -1,5 +1,7 @@
 package com.termux.app.terminal.pager;
 
+import android.content.Context;
+
 import com.termux.view.ElasticOverdrag;
 import com.termux.view.FiniteMath;
 
@@ -23,9 +25,6 @@ public final class ElasticOverscrollState {
         /** The extent along the drag axis, at least 1px. */
         float extentPx();
 
-        /** The display density, used only to threshold and cap a fling impulse. */
-        float density();
-
         /** The displacement currently applied, in pixels. */
         float translationPx();
 
@@ -40,6 +39,7 @@ public final class ElasticOverscrollState {
     }
 
     private final Surface mSurface;
+    private final Context mContext;
     private final ElasticOverscrollAnimator mAnimator =
             new ElasticOverscrollAnimator(new AnimatorHost());
 
@@ -47,8 +47,9 @@ public final class ElasticOverscrollState {
     private float mFirstRawPx;
     private float mSecondRawPx;
 
-    public ElasticOverscrollState(Surface surface) {
+    public ElasticOverscrollState(Surface surface, Context context) {
         mSurface = surface;
+        mContext = context;
     }
 
     // ---- gesture input ----
@@ -150,8 +151,9 @@ public final class ElasticOverscrollState {
             return;
         }
         mAnimator.cancelAnimators();
-        final ElasticOverdrag.Impact impact =
-                ElasticOverdrag.impact(velocityPxPerSec, mSurface.extentPx(), 0f, mSurface.density());
+        final ElasticOverdrag.Impact impact = ElasticOverdrag.impact(
+                velocityPxPerSec, mSurface.extentPx(), 0f,
+                mContext.getResources().getDisplayMetrics().density);
         final float base = firstEdge ? mFirstRawPx : mSecondRawPx;
         mAnimator.startImpact(firstEdge, base, impact);
     }
@@ -195,6 +197,11 @@ public final class ElasticOverscrollState {
     }
 
     // ---- displacement ----
+
+    /** The displacement currently held by the surface, in pixels. */
+    public float translationPx() {
+        return mSurface.translationPx();
+    }
 
     private void apply() {
         apply(mSurface.extentPx());

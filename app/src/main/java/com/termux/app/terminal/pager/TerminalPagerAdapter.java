@@ -429,6 +429,13 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         return mDirectoryPicker;
     }
 
+    private void removeActivePlaceholder() {
+        if (mPlaceholderActive) {
+            mPlaceholderActive = false;
+            notifyItemRemoved(mSessions.size());
+        }
+    }
+
     /**
      * Sync the adapter with the live service session list using incremental notifications
      * instead of {@link #notifyDataSetChanged()}: a full invalidation clears every pending
@@ -438,11 +445,8 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     public void syncWithServiceList(@NonNull List<TermuxSession> serviceSessions) {
         // If a placeholder page was present, drop it first so the diff below operates on a clean
         // real-session list (getItemCount() must reflect only the real sessions during the diff).
-        if (mPlaceholderActive) {
-            mPlaceholderActive = false;
-            // The placeholder has no session, so no mSessionViews entry — nothing to drop.
-            notifyItemRemoved(mSessions.size());
-        }
+        // The placeholder has no session, so no mSessionViews entry — nothing to drop.
+        removeActivePlaceholder();
 
         int oldSize = mSessions.size();
         int newSize = serviceSessions.size();
@@ -724,9 +728,7 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
             // Only this holder's own rebind may drop the placeholder bookkeeping — any other real
             // page being bound has nothing to do with a placeholder that may still be cached off
             // screen.
-            mPlaceholderHintContent = null;
-            mPlaceholderHolder = null;
-            mDirectoryPicker.unbind();
+            clearPlaceholderBinding(false);
         }
 
         TermuxSession termuxSession = mSessions.get(position);
@@ -857,12 +859,24 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
             return;
         }
 
-        if (mPlaceholderActive) {
-            mPlaceholderActive = false;
-            notifyItemRemoved(mSessions.size());
-        }
+        removeActivePlaceholder();
         mSessions = new java.util.ArrayList<>(serviceSessions);
         notifyItemMoved(fromIndex, toIndex);
+    }
+
+    private void clearPlaceholderBinding(boolean hidePicker) {
+        mPlaceholderHintContent = null;
+        mPlaceholderHolder = null;
+        if (hidePicker) {
+            mDirectoryPicker.hide();
+        }
+        mDirectoryPicker.unbind();
+    }
+
+    private void resetPlaceholderFadeState() {
+        mPlaceholderFadingOut = false;
+        mFadingPage = -1;
+        mFadingHintContent = null;
     }
 
     @Override
@@ -873,9 +887,7 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
         // to be rebound to a different page.
         if (holder.mHintContainer != null && holder.mHintContainer == mPlaceholderHintContainer) {
             holder.mHintContainer.animate().cancel();
-            mPlaceholderFadingOut = false;
-            mFadingPage = -1;
-            mFadingHintContent = null;
+            resetPlaceholderFadeState();
             mPlaceholderHintContainer = null;
             mDirectoryPicker.endFadeOut();
         }
@@ -891,12 +903,10 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
             }
         }
         if (holder == mPlaceholderHolder) {
-            mPlaceholderHintContent = null;
-            mPlaceholderHolder = null;
             // The placeholder page is going away: drop the picker's view references so a recycled
             // holder can never be written to. The computed geometry is kept — a gesture in flight
             // must still resolve its directory off the stored layout (see DirectoryPickerController).
-            mDirectoryPicker.unbind();
+            clearPlaceholderBinding(false);
         }
         // Detach the emulator but keep the session alive. The view may be reused for a different
         // position; re-attaching on the next bind restores the correct emulator from the session.
@@ -1162,9 +1172,7 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
                 .setDuration(PLACEHOLDER_FADE_OUT_MS)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator())
                 .withEndAction(() -> {
-                    mPlaceholderFadingOut = false;
-                    mFadingPage = -1;
-                    mFadingHintContent = null;
+                    resetPlaceholderFadeState();
                     mDirectoryPicker.endFadeOut();
                     // The trailing slot is re-armed one frame after the commit, so by the time this
                     // runs a NEW placeholder page may already be bound — to a different ViewHolder,
@@ -1176,10 +1184,7 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
                         mPlaceholderHintContainer = null;
                         // The bind path deliberately left these in place for the fade (see
                         // onBindViewHolder); the overlay is gone now, so drop them.
-                        mPlaceholderHintContent = null;
-                        mPlaceholderHolder = null;
-                        mDirectoryPicker.hide();
-                        mDirectoryPicker.unbind();
+                        clearPlaceholderBinding(true);
                     }
                     // INVISIBLE, never GONE (see the layout note): this end action is the last frame
                     // of the commit fade, so it runs inside the settle animation — the one moment a

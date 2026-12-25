@@ -213,27 +213,16 @@ public abstract class ArgumentTokenizer {
             char c = s.charAt(i);
             if (c == '\\' || c == '"') {
                 buf.insert(i, '\\');
-            }
-            // Replace any special characters with escaped versions
-            else if (c == '\n') {
-                buf.deleteCharAt(i);
-                buf.insert(i, "\\n");
-            }
-            else if (c == '\t') {
-                buf.deleteCharAt(i);
-                buf.insert(i, "\\t");
-            }
-            else if (c == '\r') {
-                buf.deleteCharAt(i);
-                buf.insert(i, "\\r");
-            }
-            else if (c == '\b') {
-                buf.deleteCharAt(i);
-                buf.insert(i, "\\b");
-            }
-            else if (c == '\f') {
-                buf.deleteCharAt(i);
-                buf.insert(i, "\\f");
+            } else {
+                // Replace any special characters with escaped versions
+                switch (c) {
+                    case '\n': buf.replace(i, i + 1, "\\n"); break;
+                    case '\t': buf.replace(i, i + 1, "\\t"); break;
+                    case '\r': buf.replace(i, i + 1, "\\r"); break;
+                    case '\b': buf.replace(i, i + 1, "\\b"); break;
+                    case '\f': buf.replace(i, i + 1, "\\f"); break;
+                    default: break;
+                }
             }
         }
         return buf.toString();

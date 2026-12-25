@@ -13,12 +13,7 @@ import com.termux.shared.termux.settings.preferences.TermuxWidgetAppSharedPrefer
 public class TermuxWidgetPreferencesFragment extends TermuxPreferenceFragmentBase {
 
     @Override
-    public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-        Context context = getContext();
-        if (context == null) {
-            return;
-        }
-
+    protected void onCreatePreferencesWithContext(Bundle savedInstanceState, String rootKey, Context context) {
         setupPreferences(TermuxWidgetPreferencesDataStore.getInstance(context), R.xml.termux_widget_preferences, rootKey);
     }
 

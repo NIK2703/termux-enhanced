@@ -9,6 +9,7 @@ import androidx.annotation.Nullable;
 
 import com.termux.installer.TermuxBootstrapState;
 import com.termux.shared.errors.Error;
+import com.termux.shared.file.FileUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxConstants;
 
@@ -71,13 +72,15 @@ public final class TermuxSettingsBackupUtils {
                                       ProgressCallback progress,
                                       AtomicBoolean cancelled) {
         try (ZipOutputStream zos = new ZipOutputStream(new BufferedOutputStream(out))) {
-            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
-                return; }
+            if (abortIfCancelled(listener, cancelled)) {
+                return;
+            }
             report(progress, "manifest");
             writeManifest(zos);
 
-            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
-                return; }
+            if (abortIfCancelled(listener, cancelled)) {
+                return;
+            }
             report(progress, "preferences");
             writePrefsEntry(zos, PREFERENCES_APP, prefsForName(context, PREFERENCES_APP),
                 EXCLUDED_APP_KEYS);
@@ -85,8 +88,9 @@ public final class TermuxSettingsBackupUtils {
             writePrefsEntry(zos, PREFERENCES_BOOTSTRAP, prefsForName(context, PREFERENCES_BOOTSTRAP),
                 null);
 
-            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
-                return; }
+            if (abortIfCancelled(listener, cancelled)) {
+                return;
+            }
             report(progress, "config files");
             FileEntryIo.writeFileEntry(zos, "config/colors.properties", TermuxConstants.TERMUX_COLOR_PROPERTIES_FILE_PATH);
             FileEntryIo.writeFileEntry(zos, "config/colors.light.properties", TermuxConstants.TERMUX_COLOR_LIGHT_PROPERTIES_FILE_PATH);
@@ -94,8 +98,9 @@ public final class TermuxSettingsBackupUtils {
             FileEntryIo.writeFileEntry(zos, "config/font.ttf", TermuxConstants.TERMUX_FONT_FILE_PATH);
             FileEntryIo.writeFileEntry(zos, "config/termux.float.properties", TermuxConstants.TERMUX_FLOAT_PROPERTIES_PRIMARY_FILE_PATH);
 
-            if (isCancelled(cancelled)) { listener.onResult(CANCELLED_ERROR);
-                return; }
+            if (abortIfCancelled(listener, cancelled)) {
+                return;
+            }
             report(progress, "bootstrap marker");
             FileEntryIo.writeFileEntry(zos, "marker/bootstrap_variant",
                 TermuxConstants.TERMUX_CONFIG_PREFIX_DIR_PATH + "/bootstrap_variant");
@@ -348,21 +353,7 @@ public final class TermuxSettingsBackupUtils {
             Logger.logWarn(LOG_TAG, "Skipping empty config entry: \"" + rawName + "\"");
             return false;
         }
-        String destPath = configDestPath(fileName);
-        if (destPath == null) {
-            Logger.logWarn(LOG_TAG, "Rejected config file entry: \"" + rawName + "\"");
-            return false;
-        }
-        FileEntryIo.writeFileFromStream(destPath, zis);
-        return true;
-    }
-
-    private static void copyStream(InputStream in, OutputStream out) throws IOException {
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) >= 0) {
-            out.write(buf, 0, n);
-        }
+        return writeConfigEntry(fileName, rawName, zis);
     }
 
     /** Read a single-line bootstrap_variant marker and write it; null empty message means success. */
@@ -404,8 +395,16 @@ public final class TermuxSettingsBackupUtils {
     }
 
     private static boolean handleConfigBasenameEntry(String basename, ZipInputStream zis) throws IOException {
-        String destPath = configDestPath(basename);
+        return writeConfigEntry(basename, null, zis);
+    }
+
+    private static boolean writeConfigEntry(String fileName, @Nullable String rawName,
+                                            ZipInputStream zis) throws IOException {
+        String destPath = configDestPath(fileName);
         if (destPath == null) {
+            if (rawName != null) {
+                Logger.logWarn(LOG_TAG, "Rejected config file entry: \"" + rawName + "\"");
+            }
             return false;
         }
         FileEntryIo.writeFileFromStream(destPath, zis);
@@ -433,7 +432,7 @@ public final class TermuxSettingsBackupUtils {
         byte[] data;
         try {
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            copyStream(zis, baos);
+            FileUtils.copyStream(zis, baos);
             data = baos.toByteArray();
         } catch (IOException e) {
             Logger.logWarn(LOG_TAG, "Failed to read XML entry \"" + basename + "\": " + e.getMessage());
@@ -767,6 +766,14 @@ public final class TermuxSettingsBackupUtils {
         }
     }
 
+    private static boolean abortIfCancelled(ResultListener listener, AtomicBoolean cancelled) {
+        if (!isCancelled(cancelled)) {
+            return false;
+        }
+        listener.onResult(CANCELLED_ERROR);
+        return true;
+    }
+
     private static boolean isCancelled(AtomicBoolean cancelled) {
         return cancelled != null && cancelled.get();
     }
@@ -799,7 +806,7 @@ public final class TermuxSettingsBackupUtils {
             }
             zos.putNextEntry(new ZipEntry(entryName));
             try (FileInputStream fis = new FileInputStream(f)) {
-                copyStream(fis, zos);
+                FileUtils.copyStream(fis, zos);
             } finally {
                 zos.closeEntry();
             }
@@ -812,7 +819,7 @@ public final class TermuxSettingsBackupUtils {
                 throw new IOException("Failed to create directory: " + parent);
             }
             try (FileOutputStream fos = new FileOutputStream(f)) {
-                copyStream(in, fos);
+                FileUtils.copyStream(in, fos);
             }
         }
     }

@@ -242,9 +242,7 @@ final class TabStripPagerCoupler {
         final ViewPager2 pager = mHost.pager();
         final boolean hadFakeDrag = mFakeDragging && pager != null && pager.isFakeDragging();
         final boolean movedStrip = mStripMoved;
-        mStripTouchActive = false;
-        mStripFlingActive = false;
-        mStripMoved = false;
+        clearStripDriveFlags();
         endFakeDrag();
         finishDriveIfSuspended();
         if (movedStrip && !hadFakeDrag) {
@@ -382,11 +380,15 @@ final class TabStripPagerCoupler {
         return Math.max(0, Math.min(tabCount - 1, page));
     }
 
-    /** Abort any strip-driven pager gesture and restore the pager's placeholder. */
-    void cancelDrive() {
+    private void clearStripDriveFlags() {
         mStripTouchActive = false;
         mStripFlingActive = false;
         mStripMoved = false;
+    }
+
+    /** Abort any strip-driven pager gesture and restore the pager's placeholder. */
+    void cancelDrive() {
+        clearStripDriveFlags();
         mHapticPage = -1;
         mHapticRearmAnchorX = -1;
         mOverscrollMirrorArmed = false;

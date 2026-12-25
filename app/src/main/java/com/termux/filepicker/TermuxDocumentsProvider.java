@@ -17,6 +17,7 @@ import android.provider.DocumentsProvider;
 import android.webkit.MimeTypeMap;
 
 import com.termux.R;
+import com.termux.shared.file.FileUtils;
 import com.termux.shared.termux.TermuxConstants;
 
 import java.io.File;
@@ -93,13 +94,10 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
     public Cursor queryChildDocuments(String parentDocumentId, String[] projection, String sortOrder) throws FileNotFoundException {
         final MatrixCursor result = newCursor(projection, DEFAULT_DOCUMENT_PROJECTION);
         final File parent = getFileForDocId(parentDocumentId);
-        final File[] children = parent.listFiles();
-        if (children != null) {
-            // Hoisted out of the loop: it is the same directory for every row.
-            final Boolean parentWritable = parent.canWrite();
-            for (File file : children) {
-                includeFile(result, null, file, parentWritable);
-            }
+        // Hoisted out of the loop: it is the same directory for every row.
+        final Boolean parentWritable = parent.canWrite();
+        for (File file : FileUtils.listFilesOrEmpty(parent)) {
+            includeFile(result, null, file, parentWritable);
         }
         return result;
     }
@@ -187,10 +185,7 @@ public class TermuxDocumentsProvider extends DocumentsProvider {
             }
             if (isInsideHome) {
                 if (file.isDirectory()) {
-                    final File[] children = file.listFiles();
-                    if (children != null) {
-                        Collections.addAll(pending, children);
-                    }
+                    Collections.addAll(pending, FileUtils.listFilesOrEmpty(file));
                 } else {
                     if (file.getName().toLowerCase().contains(query)) {
                         includeFile(result, null, file);

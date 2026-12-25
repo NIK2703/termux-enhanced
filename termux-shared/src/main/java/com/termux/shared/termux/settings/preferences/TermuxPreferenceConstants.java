@@ -319,14 +319,6 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_OSC133_PREFIX_FILTERS = "osc133_prefix_filters";
         public static final String DEFAULT_VALUE_OSC133_PREFIX_FILTERS = "[]";
 
-        /** JSON list of tab-name prefix rules that keep heavy scroll caches disabled. */
-        public static final String KEY_SCROLL_CACHE_EXCLUDED_PREFIXES = "scroll_cache_excluded_prefixes";
-        public static final String DEFAULT_VALUE_SCROLL_CACHE_EXCLUDED_PREFIXES = "[]";
-
-        /** Whether vertical scrolling may use the heavy renderer scroll caches. */
-        public static final String KEY_SCROLL_CACHE_ENABLED = "scroll_cache_enabled";
-        public static final boolean DEFAULT_VALUE_SCROLL_CACHE_ENABLED = true;
-
         /**
          * Defines how a terminal notification (kitty OSC 99) is delivered: as an Android system
          * notification, or as a system toast drawn over whatever is on screen. No extra
@@ -734,12 +726,12 @@ public final class TermuxPreferenceConstants {
 
         /* Integer (session shortcuts, may be null/0) */
 
-        public static final String KEY_SHORTCUT_CREATE_SESSION = "shortcut.create-session";
-        public static final String KEY_SHORTCUT_NEXT_SESSION = "shortcut.next-session";
-        public static final String KEY_SHORTCUT_PREVIOUS_SESSION = "shortcut.previous-session";
-        public static final String KEY_SHORTCUT_RENAME_SESSION = "shortcut.rename-session";
-        public static final String KEY_SHORTCUT_PREVIOUS_PROMPT = "shortcut.previous-prompt";
-        public static final String KEY_SHORTCUT_NEXT_PROMPT = "shortcut.next-prompt";
+        public static final String KEY_SHORTCUT_CREATE_SESSION = TermuxPropertyConstants.KEY_SHORTCUT_CREATE_SESSION;
+        public static final String KEY_SHORTCUT_NEXT_SESSION = TermuxPropertyConstants.KEY_SHORTCUT_NEXT_SESSION;
+        public static final String KEY_SHORTCUT_PREVIOUS_SESSION = TermuxPropertyConstants.KEY_SHORTCUT_PREVIOUS_SESSION;
+        public static final String KEY_SHORTCUT_RENAME_SESSION = TermuxPropertyConstants.KEY_SHORTCUT_RENAME_SESSION;
+        public static final String KEY_SHORTCUT_PREVIOUS_PROMPT = TermuxPropertyConstants.KEY_SHORTCUT_PREVIOUS_PROMPT;
+        public static final String KEY_SHORTCUT_NEXT_PROMPT = TermuxPropertyConstants.KEY_SHORTCUT_NEXT_PROMPT;
 
         /* String */
 

@@ -24,7 +24,7 @@ import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.file.FileUtils;
 import com.termux.shared.models.ReportInfo;
-import com.termux.app.models.UserAction;
+import com.termux.shared.termux.models.UserAction;
 import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.android.PackageUtils;
 import com.termux.shared.android.AndroidUtils;
@@ -160,14 +160,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         DisplayCutoutUtils.allowWindowIntoCutout(getWindow());
 
-        if (fullScreen)
-        {
-            getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        }
-        else
-        {
-            getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
-        }
+        TermuxActivityUtils.setFullScreenFlag(getWindow(), fullScreen);
 
         int visibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
         // In light theme the header is light, so force dark status-bar text/icons (API 23+); in
@@ -212,12 +205,7 @@ public class SettingsActivity extends AppCompatActivity {
 
     public static class RootPreferencesFragment extends TermuxPreferenceFragmentBase {
         @Override
-        public void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
-            Context context = getContext();
-            if (context == null) {
-                return;
-            }
-
+        protected void onCreatePreferencesWithContext(Bundle savedInstanceState, String rootKey, Context context) {
             setPreferencesFromResource(R.xml.root_preferences, rootKey);
 
             new Thread() {

@@ -38,6 +38,7 @@ import com.termux.shared.logger.Logger;
 import com.termux.shared.errors.Error;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.markdown.MarkdownUtils;
+import com.termux.shared.receiver.SafeBroadcastReceiver;
 import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.models.ReportAction;
 import com.termux.shared.models.ReportInfo;
@@ -122,10 +123,7 @@ public class ReportActivity extends AppCompatActivity {
 
         setContentView(R.layout.activity_report);
 
-        Toolbar toolbar = findViewById(R.id.toolbar);
-        if (toolbar != null) {
-            setSupportActionBar(toolbar);
-        }
+        AppCompatActivityUtils.setToolbar(this, R.id.toolbar);
 
         // Chrome follows the app day/night theme (not the terminal colour scheme) so the report
         // stays readable in light mode: surface background + on-surface text/icons.
@@ -786,15 +784,11 @@ public class ReportActivity extends AppCompatActivity {
      * The {@link BroadcastReceiver} for {@link ReportActivity} that currently does cleanup when
      * {@link android.app.Notification#deleteIntent} is called. It must be registered in `AndroidManifest.xml`.
      */
-    public static class ReportActivityBroadcastReceiver extends BroadcastReceiver {
+    public static class ReportActivityBroadcastReceiver extends SafeBroadcastReceiver {
         private static final String LOG_TAG = "ReportActivityBroadcastReceiver";
 
         @Override
-        public void onReceive(Context context, Intent intent) {
-            if (intent == null) {
-                return;
-            }
-
+        protected void onReceiveNonNull(Context context, @NonNull Intent intent) {
             String action = intent.getAction();
             Logger.logVerbose(LOG_TAG, "onReceive: \"" + action + "\" action");
 

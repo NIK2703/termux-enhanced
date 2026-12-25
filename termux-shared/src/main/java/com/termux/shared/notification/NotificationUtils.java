@@ -46,6 +46,22 @@ public class NotificationUtils {
     }
 
     /**
+     * Configure a service notification builder with its small icon and accent color, hiding the
+     * timestamp. Returns {@code null} if {@code builder} is null.
+     */
+    @Nullable
+    public static Notification.Builder configureServiceNotification(
+        @Nullable Notification.Builder builder, final int smallIconResId, final int color) {
+        if (builder == null) {
+            return null;
+        }
+        builder.setShowWhen(false);
+        builder.setSmallIcon(smallIconResId);
+        builder.setColor(color);
+        return builder;
+    }
+
+    /**
      * Build a {@link Notification.Builder} for the given channel, priority and content.
      *
      * @param notificationMode one of {@code NOTIFICATION_MODE_*}; {@link #NOTIFICATION_MODE_NONE}

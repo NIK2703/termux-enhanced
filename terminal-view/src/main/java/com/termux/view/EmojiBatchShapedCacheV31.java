@@ -46,8 +46,8 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
      */
     private static final int BUCKET_COUNT = 4096;
     private static final int BUCKET_SIZE = 8;
-    private static final int BUCKET_MASK = BUCKET_COUNT - 1;
-    private static final int SLOT_COUNT = BUCKET_COUNT * BUCKET_SIZE;
+    private static final ShapedBucketTable<Entry> TABLE =
+        new ShapedBucketTable<>(BUCKET_COUNT, BUCKET_SIZE);
 
     /**
      * Immutable shaped fragment data, published through {@link Entry#data}. Once non-null it is
@@ -107,14 +107,14 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
      * dropped; that job sees {@link #cancelled} and skips publication, and the entry is reclaimed
      * by the garbage collector.
      */
-    private static final class Entry {
+    private static final class Entry implements ShapedBucketTable.Hashed {
         final long configHash;
         final long hash;
         final int mode;
         final int textLength;
         final char[] text;
         final ShapingProfile profile;
-        /** Guarded by {@link #TABLE_LOCK}: a background shape request was accepted. */
+        /** Guarded by the shaped cache table lock: a background shape request was accepted. */
         volatile boolean requested;
         /** Set by the caller that evicts or clears the entry. */
         volatile boolean cancelled;
@@ -131,6 +131,11 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             System.arraycopy(source, start, this.text, 0, count);
             this.profile = profile;
         }
+
+        @Override
+        public long cacheHash() {
+            return hash;
+        }
     }
 
     /**
@@ -141,12 +146,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     private static final ShapedData PENDING_SHAPE = new ShapedData(false, 0, null, null, 0f, 0,
         null, null, null);
 
-    /** Guards every mutation and lookup of the process-wide shaped fragment table. */
-    private static final Object TABLE_LOCK = new Object();
-    /** Guarded by {@link #TABLE_LOCK}; null until the first insertion after a trim. */
-    private static Entry[] sBuckets;
-    private static byte[] sLengths;
-
     private final ShapingProfile mShapeProfile;
     /** Batch-sized scratch arrays, reused by one renderer across lookups and replays. */
     private final Entry[] mLookupEntries = new Entry[MAX_FRAGMENTS];
@@ -154,10 +153,40 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     private final long[] mLookupHashes = new long[MAX_FRAGMENTS];
     private final float[] mScratchPositions = new float[MAX_GLYPHS * 2];
     private final int[] mScratchGlyphIds = new int[MAX_GLYPHS];
+    private final BatchTotals mBatchTotals = new BatchTotals();
+    private Font mFlushFont;
+    private int mFlushStart;
+
+    /** Per-batch aggregate counts and rejection flag, reset before each hand-off. */
+    private static final class BatchTotals {
+        int glyphs;
+        int segments;
+        boolean rejected;
+
+        void reset() {
+            glyphs = 0;
+            segments = 0;
+            rejected = false;
+        }
+
+        void add(ShapedData data) {
+            if (data.rejected) {
+                rejected = true;
+            }
+            glyphs += data.glyphCount;
+            segments += data.segmentCount;
+        }
+    }
+
+    private BatchTotals beginLookup() {
+        final BatchTotals totals = mBatchTotals;
+        totals.reset();
+        return totals;
+    }
     /**
      * Direct-mapped front cache for resolved fragment entries. Shared by the view's renderers;
      * matching the full key still serves immutable glyph data without taking
-     * {@link #TABLE_LOCK}. Direct-mapped and bounded; a collision falls through to the shared
+     * the shaped cache table lock. Direct-mapped and bounded; a collision falls through to the shared
      * table.
      */
     private final ShapedGlyphFrontCache mFrontCache;
@@ -222,11 +251,6 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             final ShapedData data = shapeEntry(entry);
             publishShapeResult(entry, data);
         }
-    }
-
-    private static int bucketIndex(long hash) {
-        final long mixed = hash ^ (hash >>> 32);
-        return (int) mixed & BUCKET_MASK;
     }
 
     /** Return an equal shared Font instance when one is known, bounded by MAX_CANONICAL_FONTS. */
@@ -326,40 +350,10 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
 
     private static boolean matches(Entry entry, long configHash, int mode, char[] text,
                                    int start, int count) {
-        if (entry.configHash != configHash || entry.mode != mode
-                || entry.textLength != count) {
-            return false;
-        }
-        final char[] cached = entry.text;
-        for (int i = 0; i < count; i++) {
-            if (cached[i] != text[start + i]) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    /** Search and touch one bucket. Caller must hold {@link #TABLE_LOCK}. */
-    private static Entry findEntryLocked(int bucket, long hash, long configHash, int mode,
-                                         char[] text, int start, int count) {
-        if (sBuckets == null) {
-            return null;
-        }
-        final int base = bucket * BUCKET_SIZE;
-        final int length = sLengths[bucket];
-        for (int i = length - 1; i >= 0; i--) {
-            final int slot = base + i;
-            final Entry entry = sBuckets[slot];
-            if (entry.hash != hash || !matches(entry, configHash, mode, text, start, count)) {
-                continue;
-            }
-            if (i != length - 1) {
-                System.arraycopy(sBuckets, slot + 1, sBuckets, slot, length - 1 - i);
-                sBuckets[base + length - 1] = entry;
-            }
-            return entry;
-        }
-        return null;
+        return entry.configHash == configHash
+            && entry.mode == mode
+            && entry.textLength == count
+            && ShapedBucketTable.textMatches(entry.text, text, start, count);
     }
 
     /**
@@ -369,12 +363,13 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     private Entry getOrCreateEntryLocked(int bucket, long hash, int mode, char[] text,
                                          int start, int count) {
         final long config = configHash;
-        final Entry existing = findEntryLocked(bucket, hash, config, mode, text, start, count);
+        final Entry existing = TABLE.findLocked(bucket, hash,
+            entry -> matches(entry, config, mode, text, start, count));
         if (existing != null) {
             return existing;
         }
         final Entry created = new Entry(config, hash, mode, mShapeProfile, text, start, count);
-        insertLocked(bucket, created);
+        TABLE.insertLocked(bucket, created, entry -> entry.cancelled = true);
         return created;
     }
 
@@ -406,7 +401,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         }
         ensureWorkerStarted();
         int accepted = 0;
-        synchronized (TABLE_LOCK) {
+        synchronized (TABLE.lock()) {
             for (int i = 0; i < count; i++) {
                 final Entry entry = pending[i];
                 if (!entry.cancelled && entry.data == null && !entry.requested) {
@@ -422,7 +417,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 continue;
             }
             if (!WORKER_QUEUE.offer(entry)) {
-                synchronized (TABLE_LOCK) {
+                synchronized (TABLE.lock()) {
                     entry.requested = false;
                 }
             }
@@ -439,41 +434,9 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
      * and the worker-owned canonical-font map is not touched from this thread.
      */
     static void trimSharedCache() {
-        synchronized (TABLE_LOCK) {
-            final Entry[] buckets = sBuckets;
-            if (buckets != null) {
-                for (int i = 0; i < SLOT_COUNT; i++) {
-                    final Entry entry = buckets[i];
-                    if (entry != null) {
-                        entry.cancelled = true;
-                    }
-                }
-            }
-            sBuckets = null;
-            sLengths = null;
+        synchronized (TABLE.lock()) {
+            TABLE.clearLocked(entry -> entry.cancelled = true);
         }
-    }
-
-    /** Insert into one bucket of the shared table. Caller must hold {@link #TABLE_LOCK}. */
-    private static void insertLocked(int bucket, Entry entry) {
-        if (sBuckets == null) {
-            sBuckets = new Entry[SLOT_COUNT];
-            sLengths = new byte[BUCKET_COUNT];
-        }
-        final int base = bucket * BUCKET_SIZE;
-        final int length = sLengths[bucket];
-        if (length < BUCKET_SIZE) {
-            sBuckets[base + length] = entry;
-            sLengths[bucket] = (byte) (length + 1);
-            return;
-        }
-        final Entry evicted = sBuckets[base];
-        if (evicted != null) {
-            // A queued job for the evicted entry is no longer useful; the worker skips it.
-            evicted.cancelled = true;
-        }
-        System.arraycopy(sBuckets, base + 1, sBuckets, base, BUCKET_SIZE - 1);
-        sBuckets[base + BUCKET_SIZE - 1] = entry;
     }
 
     private boolean shapePropertiesMatch(int skewBits, int scaleXBits, int textSizeBits,
@@ -484,6 +447,85 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             && !fakeBold
             && scaleXBits == mShapeProfile.scaleXBits
             && textSizeBits == mShapeProfile.textSizeBits;
+    }
+
+    /**
+     * Validate the inputs shared by the batch and prepared visual entry points.
+     *
+     * @return zero when the batch can be processed, else the result code to return.
+     */
+    private int validateBatchShape(BatchState b) {
+        final int textCount = b.textCount;
+        final int fragmentCount = b.fragmentCount;
+        if (b.text == null || textCount <= 0 || fragmentCount <= 0
+                || textCount > MAX_CHARS || fragmentCount > MAX_FRAGMENTS
+                || b.paint == null) {
+            return RESULT_REJECTED;
+        }
+        if (!shapePropertiesMatch(b.skewBits, b.scaleXBits, b.textSizeBits, b.fakeBold)) {
+            return RESULT_LEGACY;
+        }
+        return 0;
+    }
+
+    /** Check the lock-free front cache for one fragment and return its shaped data, or null. */
+    private ShapedData probeFrontCache(long hash, int mode, char[] text, int start, int count) {
+        final Entry front = (Entry) mFrontCache.get(mFrontCache.indexFor(hash));
+        if (front != null && front.hash == hash) {
+            final ShapedData data = front.data;
+            if (data != null && matches(front, configHash, mode, text, start, count)) {
+                return data;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Resolve fragments that missed the lock-free front cache under one shared table lock,
+     * appending unresolved entries to {@code pendingEntries} after the existing
+     * {@code pendingCount} entries and returning the new pending count. Creating a missing entry
+     * happens under the same lock, without the old unlock/allocate/relock double lookup.
+     */
+    private int resolveMissingFragmentsLocked(boolean anyUnresolved, int pendingCount,
+                                              int fragmentCount, int mode, char[] text,
+                                              int textStart,
+                                              int[] starts, int startBase, int startStride,
+                                              int[] charCounts, int countBase, int countStride,
+                                              long[] hashes, int hashBase, int hashStride,
+                                              ShapedData[] shapes, BatchTotals totals,
+                                              Entry[] pendingEntries,
+                                              Object[] resolvedFragments, int resolvedBase,
+                                              boolean trackResolved) {
+        if (!anyUnresolved) {
+            return pendingCount;
+        }
+        synchronized (TABLE.lock()) {
+            for (int f = 0; f < fragmentCount; f++) {
+                if (shapes[f] != null) {
+                    continue;
+                }
+                final int start = textStart + starts[startBase + f * startStride];
+                final int count = charCounts[countBase + f * countStride];
+                final long hash = hashes[hashBase + f * hashStride];
+                final Entry entry = getOrCreateEntryLocked(TABLE.bucketFor(hash), hash,
+                    mode, text, start, count);
+                final ShapedData data = entry.data;
+                if (data == null) {
+                    pendingEntries[pendingCount++] = entry;
+                    if (trackResolved) {
+                        resolvedFragments[resolvedBase + f] = entry;
+                    }
+                } else {
+                    mFrontCache.put(mFrontCache.indexFor(hash), entry);
+                    shapes[f] = data;
+                    totals.add(data);
+                    if (trackResolved) {
+                        resolvedFragments[resolvedBase + f] = data;
+                    }
+                }
+            }
+        }
+        return pendingCount;
     }
 
     @Override
@@ -518,13 +560,12 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 || b.fragmentHashes == null || b.fragmentOffset < 0
                 || b.fragmentOffset % FRAGMENT_STRIDE != 0
                 || b.fragments.length < b.fragmentOffset + fragmentCount * FRAGMENT_STRIDE
-                || b.fragmentHashes.length < b.fragmentOffset / FRAGMENT_STRIDE + fragmentCount
-                || textCount > MAX_CHARS || fragmentCount > MAX_FRAGMENTS
-                || b.paint == null) {
+                || b.fragmentHashes.length < b.fragmentOffset / FRAGMENT_STRIDE + fragmentCount) {
             return RESULT_REJECTED;
         }
-        if (!shapePropertiesMatch(b.skewBits, b.scaleXBits, b.textSizeBits, b.fakeBold)) {
-            return RESULT_LEGACY;
+        final int shapeCheck = validateBatchShape(b);
+        if (shapeCheck != 0) {
+            return shapeCheck;
         }
         final int[] fragments = b.fragments;
         final int fragmentOffset = b.fragmentOffset;
@@ -552,12 +593,9 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         }
         final Entry[] pendingEntries = mLookupEntries;
         final ShapedData[] shapes = mLookupShapes;
-        int requestCount = 0;
-        int totalGlyphs = 0;
-        int totalSegments = 0;
-        boolean anyRejected = false;
+        final BatchTotals totals = beginLookup();
+        int pendingCount = 0;
         boolean anyUnresolved = false;
-        boolean anyPending = false;
         // Fast path: the row plan remembers the immutable shaped data of every fragment it has
         // already resolved. A steady-state replay reads those references directly instead of
         // probing the process-wide table and comparing every fragment's text under its lock.
@@ -569,12 +607,8 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 final Object token = resolvedFragments[resolvedIndex];
                 if (token instanceof ShapedData) {
                     final ShapedData data = (ShapedData) token;
-                    if (data.rejected) {
-                        anyRejected = true;
-                    }
                     shapes[f] = data;
-                    totalGlyphs += data.glyphCount;
-                    totalSegments += data.segmentCount;
+                    totals.add(data);
                     continue;
                 }
                 if (token instanceof Entry) {
@@ -591,21 +625,14 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                             mFrontCache.put(mFrontCache.indexFor(pending.hash), pending);
                         }
                         shapes[f] = data;
-                        if (data.rejected) {
-                            anyRejected = true;
-                        }
-                        totalGlyphs += data.glyphCount;
-                        totalSegments += data.segmentCount;
+                        totals.add(data);
                         continue;
                     }
                     if (pending.cancelled) {
                         resolvedFragments[resolvedIndex] = null;
                     } else {
                         shapes[f] = PENDING_SHAPE;
-                        anyPending = true;
-                        if (!pending.requested) {
-                            pendingEntries[requestCount++] = pending;
-                        }
+                        pendingEntries[pendingCount++] = pending;
                         continue;
                     }
                 }
@@ -616,20 +643,12 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 final int start = b.textStart + fragments[offset + FRAGMENT_START];
                 final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
                 final long hash = b.fragmentHashes[fragmentBase + f];
-                final Entry front = (Entry) mFrontCache.get(mFrontCache.indexFor(hash));
-                if (front != null && front.hash == hash) {
-                    final ShapedData data = front.data;
-                    if (data != null
-                            && matches(front, configHash, MODE_VISUAL, b.text, start, count)) {
-                        shapes[f] = data;
-                        if (data.rejected) {
-                            anyRejected = true;
-                        }
-                        totalGlyphs += data.glyphCount;
-                        totalSegments += data.segmentCount;
-                        resolvedFragments[resolvedIndex] = data;
-                        continue;
-                    }
+                final ShapedData data = probeFrontCache(hash, MODE_VISUAL, b.text, start, count);
+                if (data != null) {
+                    shapes[f] = data;
+                    totals.add(data);
+                    resolvedFragments[resolvedIndex] = data;
+                    continue;
                 }
                 shapes[f] = null;
                 anyUnresolved = true;
@@ -640,66 +659,35 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             }
             anyUnresolved = true;
         }
-        if (anyUnresolved) {
-            // One table lock covers the whole batch instead of one lock acquisition per
-            // fragment; creating a missing entry happens under the same lock, without the
-            // old unlock/allocate/relock double lookup. Reading the published result in
-            // the same pass avoids a second walk over every hit fragment.
-            synchronized (TABLE_LOCK) {
-                for (int f = 0; f < fragmentCount; f++) {
-                    if (shapes[f] != null) {
-                        continue;
-                    }
-                    final int offset = fragmentOffset + f * FRAGMENT_STRIDE;
-                    final int relativeStart = fragments[offset + FRAGMENT_START];
-                    final int count = fragments[offset + FRAGMENT_CHAR_COUNT];
-                    final int start = b.textStart + relativeStart;
-                    final long hash = b.fragmentHashes[fragmentBase + f];
-                    final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash,
-                        MODE_VISUAL, b.text, start, count);
-                    final ShapedData data = entry.data;
-                    if (data == null) {
-                        anyPending = true;
-                        if (!entry.requested) {
-                            pendingEntries[requestCount++] = entry;
-                        }
-                        if (hasResolved) {
-                            resolvedFragments[fragmentBase + f] = entry;
-                        }
-                    } else {
-                        mFrontCache.put(mFrontCache.indexFor(hash), entry);
-                        if (data.rejected) {
-                            anyRejected = true;
-                        }
-                        shapes[f] = data;
-                        totalGlyphs += data.glyphCount;
-                        totalSegments += data.segmentCount;
-                        if (hasResolved) {
-                            resolvedFragments[fragmentBase + f] = data;
-                        }
-                    }
-                }
-            }
+        // One table lock covers the whole batch instead of one lock acquisition per
+        // fragment; creating a missing entry happens under the same lock, without the
+        // old unlock/allocate/relock double lookup. Reading the published result in
+        // the same pass avoids a second walk over every hit fragment.
+        pendingCount = resolveMissingFragmentsLocked(anyUnresolved, pendingCount,
+            fragmentCount, MODE_VISUAL, b.text, b.textStart,
+            fragments, fragmentOffset + FRAGMENT_START, FRAGMENT_STRIDE,
+            fragments, fragmentOffset + FRAGMENT_CHAR_COUNT, FRAGMENT_STRIDE,
+            b.fragmentHashes, fragmentBase, 1,
+            shapes, totals, pendingEntries, resolvedFragments, fragmentBase, hasResolved);
+        if (pendingCount > 0) {
+            requestPendingShapes(pendingEntries, pendingCount);
         }
-        if (requestCount > 0) {
-            requestPendingShapes(pendingEntries, requestCount);
-        }
-        if (!anyPending && hasResolved) {
+        if (pendingCount == 0 && hasResolved) {
             // Publish the aggregate back to the renderer so subsequent frames skip this walk.
-            b.resolvedGlyphTotal = anyRejected ? PREPARED_REJECTED : totalGlyphs;
-            b.resolvedSegmentTotal = totalSegments;
+            b.resolvedGlyphTotal = totals.rejected ? PREPARED_REJECTED : totals.glyphs;
+            b.resolvedSegmentTotal = totals.segments;
         }
-        if (anyRejected) {
+        if (totals.rejected) {
             return RESULT_REJECTED;
         }
-        if (anyPending) {
+        if (pendingCount > 0) {
             return RESULT_SEEN;
         }
         final boolean drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount,
             shapes, 0, b.batchOriginX, b.cellWidth,
             fragments, fragmentOffset + FRAGMENT_COLUMN, FRAGMENT_STRIDE,
             fragments, fragmentOffset + FRAGMENT_SPAN_COLUMNS, FRAGMENT_STRIDE,
-            totalGlyphs, totalSegments);
+            totals.glyphs, totals.segments);
         if (!drawn) {
             if (hasResolved) {
                 b.resolvedGlyphTotal = PREPARED_REJECTED;
@@ -710,15 +698,10 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
     }
 
     private int drawOrShapeBatchInner(Canvas canvas, Batch b) {
-        final int textCount = b.textCount;
         final int fragmentCount = b.fragmentCount;
-        if (b.text == null || textCount <= 0 || fragmentCount <= 0
-                || textCount > MAX_CHARS || fragmentCount > MAX_FRAGMENTS
-                || b.paint == null) {
-            return RESULT_REJECTED;
-        }
-        if (!shapePropertiesMatch(b.skewBits, b.scaleXBits, b.textSizeBits, b.fakeBold)) {
-            return RESULT_LEGACY;
+        final int shapeCheck = validateBatchShape(b);
+        if (shapeCheck != 0) {
+            return shapeCheck;
         }
         final int mode = b.mode;
         // Hash outside the table lock so only lookup, LRU touch and insertion are serialized.
@@ -731,11 +714,9 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         }
         final Entry[] pendingEntries = mLookupEntries;
         final ShapedData[] shapes = mLookupShapes;
+        final BatchTotals totals = beginLookup();
         final boolean visualMode = mode == MODE_VISUAL;
         int pendingCount = 0;
-        int totalGlyphs = 0;
-        int totalSegments = 0;
-        boolean anyRejected = false;
         boolean anyUnresolved = false;
         // Probe the lock-free front cache before taking the shared table lock. A resolved batch
         // that repeats on later frames (natural emoji rows and legacy fallbacks) can replay
@@ -744,56 +725,27 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             final int start = b.fragmentStarts[f];
             final int count = b.fragmentCharCounts[f];
             final long hash = hashes[f];
-            final Entry front = (Entry) mFrontCache.get(mFrontCache.indexFor(hash));
-            if (front != null && front.hash == hash) {
-                final ShapedData data = front.data;
-                if (data != null && matches(front, configHash, mode, b.text, start, count)) {
-                    if (data.rejected) {
-                        anyRejected = true;
-                    }
-                    shapes[f] = data;
-                    if (visualMode) {
-                        totalGlyphs += data.glyphCount;
-                        totalSegments += data.segmentCount;
-                    }
-                    continue;
-                }
+            final ShapedData data = probeFrontCache(hash, mode, b.text, start, count);
+            if (data != null) {
+                shapes[f] = data;
+                totals.add(data);
+                continue;
             }
             shapes[f] = null;
             anyUnresolved = true;
         }
-        if (anyUnresolved) {
-            // One table lock covers the whole batch instead of one lock acquisition per
-            // fragment; fragments already served by the front cache are skipped.
-            synchronized (TABLE_LOCK) {
-                for (int f = 0; f < fragmentCount; f++) {
-                    if (shapes[f] != null) {
-                        continue;
-                    }
-                    final int start = b.fragmentStarts[f];
-                    final int count = b.fragmentCharCounts[f];
-                    final long hash = hashes[f];
-                    final Entry entry = getOrCreateEntryLocked(bucketIndex(hash), hash, mode,
-                        b.text, start, count);
-                    final ShapedData data = entry.data;
-                    if (data == null) {
-                        pendingEntries[pendingCount++] = entry;
-                    } else {
-                        mFrontCache.put(mFrontCache.indexFor(hash), entry);
-                        if (data.rejected) {
-                            anyRejected = true;
-                        }
-                        shapes[f] = data;
-                        if (visualMode) {
-                            totalGlyphs += data.glyphCount;
-                            totalSegments += data.segmentCount;
-                        }
-                    }
-                }
-            }
+        // One table lock covers the whole batch instead of one lock acquisition per
+        // fragment; fragments already served by the front cache are skipped.
+        pendingCount = resolveMissingFragmentsLocked(anyUnresolved, pendingCount,
+            fragmentCount, mode, b.text, 0,
+            b.fragmentStarts, 0, 1,
+            b.fragmentCharCounts, 0, 1,
+            hashes, 0, 1,
+            shapes, totals, pendingEntries, null, 0, false);
+        if (pendingCount > 0) {
+            requestPendingShapes(pendingEntries, pendingCount);
         }
-        requestPendingShapes(pendingEntries, pendingCount);
-        if (anyRejected) {
+        if (totals.rejected) {
             return RESULT_REJECTED;
         }
         if (pendingCount != 0) {
@@ -804,7 +756,7 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             drawn = replayVisual(canvas, b.paint, b.baselineY, fragmentCount,
                 mLookupShapes, 0, b.batchOriginX, b.cellWidth,
                 b.fragmentColumns, 0, 1, b.fragmentSpanColumns, 0, 1,
-                totalGlyphs, totalSegments);
+                totals.glyphs, totals.segments);
         } else {
             drawn = replayNatural(canvas, b, fragmentCount);
         }
@@ -825,9 +777,9 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
         }
         final float[] scratchPositions = mScratchPositions;
         final int[] scratchGlyphIds = mScratchGlyphIds;
+        mFlushFont = null;
+        mFlushStart = 0;
         int glyphTotal = 0;
-        int flushStart = 0;
-        Font flushFont = null;
         int shapeIndex = shapeBase;
         int columnIndex = columnOffset;
         int spanIndex = spanOffset;
@@ -841,22 +793,8 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
             if (data.segmentCount == 1) {
                 // A single-font fragment is the common case and needs no segment-index
                 // indirection; the glyph values and arithmetic stay exactly the same.
-                final Font font = data.segmentFonts[0];
-                if (flushFont == null) {
-                    flushFont = font;
-                    flushStart = glyphTotal;
-                } else if (flushFont != font) {
-                    // shapeEntry() canonicalizes fonts on the shaping worker, so equal fonts
-                    // share one instance and a reference mismatch is a real font change. If the
-                    // bounded canonical table was full, equal distinct instances only split the
-                    // draw into an extra segment, keeping the same glyph order and pixels.
-                    if (glyphTotal > flushStart) {
-                        drawVisualGlyphs(canvas, paint, scratchGlyphIds, scratchPositions,
-                            flushStart, flushStart * 2, glyphTotal - flushStart, flushFont);
-                    }
-                    flushFont = font;
-                    flushStart = glyphTotal;
-                }
+                selectFlushFont(canvas, paint, scratchGlyphIds, scratchPositions, glyphTotal,
+                    data.segmentFonts[0]);
                 final int glyphCount = data.glyphCount;
                 int glyph = glyphTotal;
                 int positionIndex = glyph * 2;
@@ -877,18 +815,8 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 continue;
             }
             for (int s = 0; s < data.segmentCount; s++) {
-                final Font font = data.segmentFonts[s];
-                if (flushFont == null) {
-                    flushFont = font;
-                    flushStart = glyphTotal;
-                } else if (flushFont != font) {
-                    if (glyphTotal > flushStart) {
-                        drawVisualGlyphs(canvas, paint, scratchGlyphIds, scratchPositions,
-                            flushStart, flushStart * 2, glyphTotal - flushStart, flushFont);
-                    }
-                    flushFont = font;
-                    flushStart = glyphTotal;
-                }
+                selectFlushFont(canvas, paint, scratchGlyphIds, scratchPositions, glyphTotal,
+                    data.segmentFonts[s]);
                 final int segmentStart = data.segmentGlyphStarts[s];
                 final int segmentCount = data.segmentGlyphCounts[s];
                 int glyph = glyphTotal;
@@ -904,11 +832,32 @@ final class EmojiBatchShapedCacheV31 extends EmojiBatchShapedCache {
                 glyphTotal = glyph;
             }
         }
-        if (flushFont != null && glyphTotal > flushStart) {
-            drawVisualGlyphs(canvas, paint, scratchGlyphIds, scratchPositions, flushStart,
-                flushStart * 2, glyphTotal - flushStart, flushFont);
+        if (mFlushFont != null && glyphTotal > mFlushStart) {
+            drawVisualGlyphs(canvas, paint, scratchGlyphIds, scratchPositions, mFlushStart,
+                mFlushStart * 2, glyphTotal - mFlushStart, mFlushFont);
         }
+        mFlushFont = null;
         return true;
+    }
+
+    /**
+     * Start or switch the pending glyph batch for one font. Fonts are canonicalized on the
+     * shaping worker, so a reference mismatch is a real font change; a flush emits the glyphs
+     * accumulated for the previous font.
+     */
+    private void selectFlushFont(Canvas canvas, Paint paint, int[] scratchGlyphIds,
+                                 float[] scratchPositions, int glyphTotal, Font font) {
+        if (mFlushFont == null) {
+            mFlushFont = font;
+            mFlushStart = glyphTotal;
+        } else if (mFlushFont != font) {
+            if (glyphTotal > mFlushStart) {
+                drawVisualGlyphs(canvas, paint, scratchGlyphIds, scratchPositions,
+                    mFlushStart, mFlushStart * 2, glyphTotal - mFlushStart, mFlushFont);
+            }
+            mFlushFont = font;
+            mFlushStart = glyphTotal;
+        }
     }
 
     private void drawVisualGlyphs(Canvas canvas, Paint paint, int[] glyphIds,

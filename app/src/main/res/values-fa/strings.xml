@@ -894,19 +894,6 @@
     <string name="termux_osc133_filter_add">افزودن</string>
     <string name="termux_osc133_filter_save">ذخیره</string>
 
-    <!-- Scroll caching switch and tab prefix exclusions that keep the heavy caches disabled. -->
-    <string name="termux_scroll_cache_enabled_title">ذخیره‌سازی موقت اسکرول خروجی</string>
-    <string name="termux_scroll_cache_prefix_filters_title">استثنا کردن ذخیره‌سازی موقت اسکرول برای برگه‌های دارای پیشوند</string>
-    <string name="termux_scroll_cache_summary">ذخیره‌سازی موقت اسکرول هنگام اسکرول کردن ترمینال با حرکات عمودی عملکرد را بهبود می‌بخشد، اما وقتی به‌روزرسانی‌های ترمینال به جابه‌جایی عمودی سطرها مربوط نیستند، بار اضافی ایجاد می‌کند.</string>
-    <string name="termux_scroll_cache_filters_dialog_title">پیشوندهای برگه‌های مستثنی‌شده از ذخیره‌سازی موقت اسکرول</string>
-    <string name="termux_scroll_cache_filters_close">بستن</string>
-    <string name="termux_scroll_cache_filters_empty">هیچ فیلتری وجود ندارد</string>
-    <string name="termux_scroll_cache_filter_dialog_title">فیلتر</string>
-    <string name="termux_scroll_cache_filter_prefix">پیشوند</string>
-    <string name="termux_scroll_cache_filter_prefix_required">یک پیشوند وارد کنید</string>
-    <string name="termux_scroll_cache_filter_duplicate">این فیلتر از قبل وجود دارد</string>
-    <string name="termux_scroll_cache_filter_add">افزودن</string>
-    <string name="termux_scroll_cache_filter_save">ذخیره</string>
     <string name="command_notification_success">موفقیت</string>
     <string name="command_notification_error">خطا</string>
 </resources>

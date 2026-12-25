@@ -763,18 +763,6 @@
     <string name="termux_osc133_filter_duplicate">此篩選條件已存在</string>
     <string name="termux_osc133_filter_add">新增</string>
     <string name="termux_osc133_filter_save">儲存</string>
-    <string name="termux_scroll_cache_enabled_title">終端機輸出捲動快取</string>
-    <string name="termux_scroll_cache_prefix_filters_title">對具有前綴的分頁停用捲動快取</string>
-    <string name="termux_scroll_cache_summary">捲動快取可提升使用垂直手勢捲動終端機時的效能，但若終端機更新與行的垂直位移無關，則會增加不必要的負載。</string>
-    <string name="termux_scroll_cache_filters_dialog_title">已排除捲動快取的分頁前綴</string>
-    <string name="termux_scroll_cache_filters_close">關閉</string>
-    <string name="termux_scroll_cache_filters_empty">沒有篩選條件</string>
-    <string name="termux_scroll_cache_filter_dialog_title">篩選條件</string>
-    <string name="termux_scroll_cache_filter_prefix">前綴</string>
-    <string name="termux_scroll_cache_filter_prefix_required">請輸入前綴</string>
-    <string name="termux_scroll_cache_filter_duplicate">此篩選條件已存在</string>
-    <string name="termux_scroll_cache_filter_add">新增</string>
-    <string name="termux_scroll_cache_filter_save">儲存</string>
     <string name="command_notification_success">成功</string>
     <string name="command_notification_error">錯誤</string>
 </resources>

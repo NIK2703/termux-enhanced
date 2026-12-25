@@ -201,7 +201,9 @@ final class HistoryJsonCodec {
     static HistoryDocument decodeLegacy(@Nullable String globalJson,
             @Nullable String perDirectoryJson) {
         IdAllocator ids = new IdAllocator(1);
-        ArrayList<HistoryEntry> global = decodeLegacyList(parseArray(globalJson), ids);
+        JSONArray globalArray = parseArray(globalJson);
+        ArrayList<HistoryEntry> global = globalArray == null
+                ? new ArrayList<>() : decodeLegacyList(globalArray, ids);
 
         LinkedHashMap<String, ArrayList<HistoryEntry>> dirs = new LinkedHashMap<>();
         JSONObject perDirectory = parseObject(perDirectoryJson);
@@ -240,34 +242,48 @@ final class HistoryJsonCodec {
      *         A valid record with a missing/duplicate id is repaired, not rejected.
      */
     @Nullable
-    private static ArrayList<HistoryEntry> decodeList(@Nullable JSONArray array,
+    private static ArrayList<HistoryEntry> decodeList(@NonNull JSONArray array,
             @NonNull IdAllocator ids) {
+        return decodeEntries(array, ids, true);
+    }
+
+    @Nullable
+    private static ArrayList<HistoryEntry> decodeEntries(@NonNull JSONArray array,
+            @NonNull IdAllocator ids, boolean strict) {
         ArrayList<HistoryEntry> out = new ArrayList<>();
-        if (array == null) {
-            return out;
-        }
         HashSet<String> seen = new HashSet<>();
         for (int i = 0; i < array.length(); i++) {
             Object raw = array.opt(i);
-            if (!(raw instanceof JSONObject)) {
-                return null;
+            long id = 0;
+            String text;
+            if (strict) {
+                if (!(raw instanceof JSONObject)) {
+                    return null;
+                }
+                JSONObject object = (JSONObject) raw;
+                Object rawId = object.opt("id");
+                Object rawText = object.opt("text");
+                if (rawId != null && !(rawId instanceof Number)
+                        || !(rawText instanceof String)) {
+                    return null;
+                }
+                id = rawId == null ? 0 : ((Number) rawId).longValue();
+                text = HistoryText.trim((String) rawText);
+            } else {
+                if (!(raw instanceof String)) {
+                    continue;
+                }
+                text = HistoryText.trim((String) raw);
             }
-            JSONObject object = (JSONObject) raw;
-            Object rawId = object.opt("id");
-            Object rawText = object.opt("text");
-            if (rawId != null && !(rawId instanceof Number)
-                    || !(rawText instanceof String)) {
-                return null;
-            }
-            long id = rawId == null ? 0 : ((Number) rawId).longValue();
-            String text = HistoryText.trim((String) rawText);
             if (text.isEmpty() || !seen.add(text)) {
-                // Keep the id reserved even when the record is dropped, so a later
+                // Keep the id reserved even when a strict record is dropped, so a later
                 // record cannot inherit its dismissals.
-                ids.reserve(id);
+                if (strict) {
+                    ids.reserve(id);
+                }
                 continue;
             }
-            out.add(new HistoryEntry(ids.use(id), text));
+            out.add(new HistoryEntry(strict ? ids.use(id) : ids.allocate(), text));
         }
         return out;
     }
@@ -299,25 +315,9 @@ final class HistoryJsonCodec {
     }
 
     @NonNull
-    private static ArrayList<HistoryEntry> decodeLegacyList(@Nullable JSONArray array,
+    private static ArrayList<HistoryEntry> decodeLegacyList(@NonNull JSONArray array,
             @NonNull IdAllocator ids) {
-        ArrayList<HistoryEntry> out = new ArrayList<>();
-        if (array == null) {
-            return out;
-        }
-        HashSet<String> seen = new HashSet<>();
-        for (int i = 0; i < array.length(); i++) {
-            Object raw = array.opt(i);
-            if (!(raw instanceof String)) {
-                continue;
-            }
-            String text = HistoryText.trim((String) raw);
-            if (text.isEmpty() || !seen.add(text)) {
-                continue;
-            }
-            out.add(new HistoryEntry(ids.allocate(), text));
-        }
-        return out;
+        return decodeEntries(array, ids, false);
     }
 
     @NonNull

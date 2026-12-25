@@ -246,6 +246,16 @@ public class LocalSocketManager {
         return mIsRunning;
     }
 
+    /** Log a socket close error when requested and return it unchanged. */
+    @NonNull
+    static Error logSocketCloseErrorIfNeeded(@NonNull Error error, boolean logErrorMessage,
+                                             @NonNull String logTag) {
+        if (logErrorMessage) {
+            Logger.logErrorExtended(logTag, error.getErrorLogString());
+        }
+        return error;
+    }
+
     /** Get an error log {@link String} for the {@link LocalSocketManager}. */
     public static String getErrorLogString(@NonNull Error error,
                                            @NonNull LocalSocketRunConfig localSocketRunConfig,

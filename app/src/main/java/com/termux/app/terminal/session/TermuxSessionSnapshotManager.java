@@ -91,15 +91,11 @@ public class TermuxSessionSnapshotManager {
             clearSnapshot(prefs);
             return;
         }
-        final TermuxService service = mActivity.getTermuxService();
         // While the service is shutting down (e.g. the notification Exit action kills sessions
         // one-by-one, each firing termuxSessionListNotifyUpdated which calls this method) skip
         // saving so the last full snapshot (taken while all tabs were alive) is preserved
         // instead of being shrunk to the last surviving tab.
-        if (service == null || service.isWantsToStop()) {
-            return;
-        }
-        final List<TermuxSession> sessions = service.getTermuxSessions();
+        final List<TermuxSession> sessions = activeSessionsOrNull();
         // An empty list means the sessions were already killed (e.g. the Exit notification
         // action fires before onStop). Do NOT wipe the snapshot in that case: keep the last
         // non-empty snapshot so it can be restored.
@@ -131,11 +127,19 @@ public class TermuxSessionSnapshotManager {
             TerminalStateSnapshotStore.shared().clear();
             return;
         }
+        captureStateSnapshots(activeSessionsOrNull());
+    }
+
+    @Nullable
+    private List<TermuxSession> activeSessionsOrNull() {
+        final TermuxService service = activeServiceOrNull();
+        return service != null ? service.getTermuxSessions() : null;
+    }
+
+    @Nullable
+    private TermuxService activeServiceOrNull() {
         final TermuxService service = mActivity.getTermuxService();
-        if (service == null || service.isWantsToStop()) {
-            return;
-        }
-        captureStateSnapshots(service.getTermuxSessions());
+        return service != null && !service.isWantsToStop() ? service : null;
     }
 
     private void captureStateSnapshots(@Nullable List<TermuxSession> sessions) {
@@ -144,12 +148,17 @@ public class TermuxSessionSnapshotManager {
         }
         final TerminalStateSnapshotStore store = TerminalStateSnapshotStore.shared();
         for (int i = 0; i < sessions.size(); i++) {
-            final TermuxSession ts = sessions.get(i);
-            final TerminalSession terminal = ts != null ? ts.getTerminalSession() : null;
+            final TerminalSession terminal = terminalAt(sessions, i);
             if (terminal != null) {
                 store.capture(terminal);
             }
         }
+    }
+
+    @Nullable
+    private static TerminalSession terminalAt(@NonNull List<TermuxSession> sessions, int i) {
+        final TermuxSession ts = sessions.get(i);
+        return ts != null ? ts.getTerminalSession() : null;
     }
 
     private void clearSnapshot(SharedPreferences prefs) {
@@ -276,8 +285,7 @@ public class TermuxSessionSnapshotManager {
         }
         final String[] tokens = new String[sessions.size()];
         for (int i = 0; i < sessions.size(); i++) {
-            final TermuxSession ts = sessions.get(i);
-            final TerminalSession terminal = ts != null ? ts.getTerminalSession() : null;
+            final TerminalSession terminal = terminalAt(sessions, i);
             if (terminal != null) {
                 tokens[i] = mPendingStateRestoreTokens.remove(terminal.mHandle);
             }

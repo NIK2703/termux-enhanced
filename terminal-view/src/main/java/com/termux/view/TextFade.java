@@ -35,24 +35,21 @@ public final class TextFade {
         view.setHorizontallyScrolling(false);
     }
 
+    private static final int[] TAIL_ALPHA = {255, 64, 128, 191}; // 25%, 50%, 75% from the edge
+    private static final int[] HEAD_ALPHA = {255, 38, 77, 115};  // 15%, 30%, 45% from the edge
+
     /** Alpha for a character {@code step} code points from the tail cut (1 = outermost). */
     public static int alphaForStep(int step) {
-        switch (step) {
-            case 1: return 64;   // 25%
-            case 2: return 128;  // 50%
-            case 3: return 191;  // 75%
-            default: return 255;
-        }
+        return alphaForTable(TAIL_ALPHA, step);
     }
 
     /** Alpha for a character {@code step} code points from the head cut (1 = outermost). */
     public static int headAlphaForStep(int step) {
-        switch (step) {
-            case 1: return 38;   // 15%
-            case 2: return 77;   // 30%
-            case 3: return 115;  // 45%
-            default: return 255;
-        }
+        return alphaForTable(HEAD_ALPHA, step);
+    }
+
+    private static int alphaForTable(int[] alpha, int step) {
+        return step >= 1 && step <= FADE_CHARS ? alpha[step] : 255;
     }
 
     /**
@@ -144,10 +141,14 @@ public final class TextFade {
     }
 
     /** Multiplies paint alpha so the text colour and its other styles remain intact. */
-    private static final class AlphaSpan extends CharacterStyle {
-        private final int mAlpha;
+    public static final class AlphaSpan extends CharacterStyle {
+        private int mAlpha;
 
-        AlphaSpan(int alpha) {
+        public AlphaSpan(int alpha) {
+            mAlpha = alpha;
+        }
+
+        public void setAlpha(int alpha) {
             mAlpha = alpha;
         }
 

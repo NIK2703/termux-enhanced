@@ -786,19 +786,6 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="termux_osc133_filter_add">Hinzufügen</string>
     <string name="termux_osc133_filter_save">Speichern</string>
 
-    <!-- Scroll-Caching und Präfixe, die es ausschließen. -->
-    <string name="termux_scroll_cache_enabled_title">Scroll-Caching der Ausgabe</string>
-    <string name="termux_scroll_cache_prefix_filters_title">Scroll-Caching für Tabs mit Präfixen ausschließen</string>
-    <string name="termux_scroll_cache_summary">Scroll-Caching verbessert die Leistung beim Scrollen des Terminals mit vertikalen Gesten, aber wenn Terminal-Aktualisierungen nicht an vertikale Zeilenverschiebungen gekoppelt sind, fügt es unnötige Last hinzu.</string>
-    <string name="termux_scroll_cache_filters_dialog_title">Präfixe der vom Scroll-Caching ausgeschlossenen Tabs</string>
-    <string name="termux_scroll_cache_filters_close">Schließen</string>
-    <string name="termux_scroll_cache_filters_empty">Keine Filter</string>
-    <string name="termux_scroll_cache_filter_dialog_title">Filter</string>
-    <string name="termux_scroll_cache_filter_prefix">Präfix</string>
-    <string name="termux_scroll_cache_filter_prefix_required">Präfix eingeben</string>
-    <string name="termux_scroll_cache_filter_duplicate">Dieser Filter existiert bereits</string>
-    <string name="termux_scroll_cache_filter_add">Hinzufügen</string>
-    <string name="termux_scroll_cache_filter_save">Speichern</string>
     <string name="command_notification_success">Erfolg</string>
     <string name="command_notification_error">Fehler</string>
 </resources>

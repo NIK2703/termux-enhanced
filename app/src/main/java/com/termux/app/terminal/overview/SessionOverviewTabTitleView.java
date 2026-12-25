@@ -7,6 +7,7 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
+import com.termux.app.terminal.shared.FadeTextViewBase;
 import com.termux.app.terminal.shared.TabTitleRenderer;
 import com.termux.app.terminal.shared.TextFade;
 
@@ -19,7 +20,7 @@ import com.termux.app.terminal.shared.TextFade;
  * rendered title from the view it stands in for, which keeps its line breaks identical even when
  * the ghost's own padding would have produced a different soft break.</p>
  */
-public class SessionOverviewTabTitleView extends TextView {
+public class SessionOverviewTabTitleView extends FadeTextViewBase {
 
     private String mFullTitle = "";
     /**
@@ -28,8 +29,6 @@ public class SessionOverviewTabTitleView extends TextView {
      * re-wrapping the full title for their own width.
      */
     private boolean mPreRendered;
-    /** False until the super constructor and this view's own setup have finished. */
-    private boolean mReady;
 
     public SessionOverviewTabTitleView(Context context) {
         this(context, null);
@@ -47,7 +46,7 @@ public class SessionOverviewTabTitleView extends TextView {
         // it above the terminal snapshot, but the default background outline would make that
         // offset cast a shadow. A title never needs an outline.
         setOutlineProvider(null);
-        mReady = true;
+        markReady();
     }
 
     /** Sets the full title. The visible faded prefix is derived from the current width. */
@@ -85,21 +84,17 @@ public class SessionOverviewTabTitleView extends TextView {
     }
 
     @Override
-    public void setMaxLines(int maxLines) {
-        final boolean changed = getMaxLines() != maxLines;
-        super.setMaxLines(maxLines);
+    protected void onMaxLinesChanged() {
         // A line-count change alters the wrapping and the fade point. The overview applies
         // maxLines before its first layout, so this is also what keeps the single/double-line
         // preference from leaving a one-line render in a two-line pill.
-        if (mReady && changed && !mPreRendered) {
-            renderTitle();
-        }
+        renderTitle();
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
         super.onSizeChanged(w, h, oldw, oldh);
-        if (w != oldw && !mPreRendered) {
+        if (w != oldw) {
             renderTitle();
         }
     }

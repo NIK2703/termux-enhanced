@@ -709,18 +709,6 @@
     <string name="termux_osc133_filter_save">Salvar</string>
 
     <!-- Cache de rolagem e prefixos que o excluem. -->
-    <string name="termux_scroll_cache_enabled_title">Cache de rolagem da saída</string>
-    <string name="termux_scroll_cache_prefix_filters_title">Excluir o cache de rolagem para abas com prefixos</string>
-    <string name="termux_scroll_cache_summary">O cache de rolagem melhora o desempenho ao rolar o terminal com gestos verticais, mas quando as atualizações do terminal não estão vinculadas a deslocamentos verticais das linhas, ele adiciona sobrecarga desnecessária.</string>
-    <string name="termux_scroll_cache_filters_dialog_title">Prefixos de abas excluídas do cache de rolagem</string>
-    <string name="termux_scroll_cache_filters_close">Fechar</string>
-    <string name="termux_scroll_cache_filters_empty">Nenhum filtro</string>
-    <string name="termux_scroll_cache_filter_dialog_title">Filtro</string>
-    <string name="termux_scroll_cache_filter_prefix">Prefixo</string>
-    <string name="termux_scroll_cache_filter_prefix_required">Digite um prefixo</string>
-    <string name="termux_scroll_cache_filter_duplicate">Este filtro já existe</string>
-    <string name="termux_scroll_cache_filter_add">Adicionar</string>
-    <string name="termux_scroll_cache_filter_save">Salvar</string>
     <string name="command_notification_success">Sucesso</string>
     <string name="command_notification_error">Erro</string>
 </resources>

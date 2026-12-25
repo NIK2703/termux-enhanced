@@ -1,8 +1,13 @@
 const std = @import("std");
 const ghostty_log = @import("android_log.zig");
+const crash_reporter = @import("crash_reporter.zig");
 const core = @import("termux_ghostty.zig");
 const ssh = @import("ssh_native_session.zig");
 const ssh_shell_exit = @import("ssh_shell_exit.zig");
+
+/// Route Zig panics (including safety panics in Ghostty core) to the Termux
+/// crash log through the native crash reporter instead of only stderr.
+pub const panic: type = std.debug.FullPanic(crash_reporter.panic);
 // Shared C module (ssh_c): one translated copy, so JNIEnv/JavaVM/etc. passed
 // to ssh are the same type here and there.
 const c = ssh.c;
@@ -34,6 +39,29 @@ fn ptrFromHandle(handle: jlong) usize {
 
 const transcript_flag_join_lines: jint = 1;
 const transcript_flag_trim: jint = 1 << 1;
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetCrashLogFilePath(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    path: c.jstring,
+) void {
+    _ = clazz;
+
+    const jni = env orelse {
+        crash_reporter.install();
+        return;
+    };
+    if (path == null) {
+        crash_reporter.setLogPath(null);
+        return;
+    }
+    const chars = jni.*.*.GetStringUTFChars.?(jni, path, null) orelse {
+        crash_reporter.install();
+        return;
+    };
+    defer jni.*.*.ReleaseStringUTFChars.?(jni, path, chars);
+    crash_reporter.setLogPath(std.mem.span(chars));
+}
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeCreate(
     env: ?*c.JNIEnv,

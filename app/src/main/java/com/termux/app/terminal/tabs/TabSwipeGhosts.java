@@ -144,13 +144,7 @@ public final class TabSwipeGhosts {
 
     /** Drop ghosts when the pager moves to a different page pair without a clean settle. */
     public void discardAll() {
-        for (int i = 0, n = mHost.tabCount(); i < n; i++) {
-            final View child = mHost.tabAt(i);
-            if (child == null) {
-                continue;
-            }
-            remove(TabStripRenderer.State.forView(child));
-        }
+        forEachTabState((child, state) -> remove(state));
     }
 
     /**
@@ -159,35 +153,46 @@ public final class TabSwipeGhosts {
      * in again after the pager settles.
      */
     public void finish() {
+        forEachTabState(this::finishTab);
+    }
+
+    private void finishTab(View child, TabStripRenderer.State state) {
+        if (state.swipeCloseGhost == null) {
+            return;
+        }
+        if (Boolean.TRUE.equals(child.getTag(R.id.session_tab_closing_tag))) {
+            remove(state);
+            return;
+        }
+        final float alpha = state.swipeCloseAlpha;
+        remove(state);
+        final ImageButton close = state.closeButton;
+        if (close == null) {
+            return;
+        }
+        if (alpha > 0.001f) {
+            close.setVisibility(View.VISIBLE);
+            close.setAlpha(alpha);
+            TabTitleLayoutRenderer.setCloseClickable(close,
+                    alpha >= TabTitleLayoutRenderer.CLOSE_CLICK_ALPHA);
+        } else {
+            close.setVisibility(View.GONE);
+            close.setAlpha(0f);
+            TabTitleLayoutRenderer.setCloseClickable(close, false);
+        }
+    }
+
+    private void forEachTabState(TabStateVisitor visitor) {
         for (int i = 0, n = mHost.tabCount(); i < n; i++) {
             final View child = mHost.tabAt(i);
             if (child == null) {
                 continue;
             }
-            final TabStripRenderer.State state = TabStripRenderer.State.forView(child);
-            if (state.swipeCloseGhost == null) {
-                continue;
-            }
-            if (Boolean.TRUE.equals(child.getTag(R.id.session_tab_closing_tag))) {
-                remove(state);
-                continue;
-            }
-            final float alpha = state.swipeCloseAlpha;
-            remove(state);
-            final ImageButton close = state.closeButton;
-            if (close == null) {
-                continue;
-            }
-            if (alpha > 0.001f) {
-                close.setVisibility(View.VISIBLE);
-                close.setAlpha(alpha);
-                TabTitleLayoutRenderer.setCloseClickable(close,
-                        alpha >= TabTitleLayoutRenderer.CLOSE_CLICK_ALPHA);
-            } else {
-                close.setVisibility(View.GONE);
-                close.setAlpha(0f);
-                TabTitleLayoutRenderer.setCloseClickable(close, false);
-            }
+            visitor.visit(child, TabStripRenderer.State.forView(child));
         }
+    }
+
+    private interface TabStateVisitor {
+        void visit(View child, TabStripRenderer.State state);
     }
 }
