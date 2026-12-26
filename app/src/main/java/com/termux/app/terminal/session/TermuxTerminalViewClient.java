@@ -225,13 +225,12 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
 
         mTerminalCursorBlinkerStateAlreadySet = false;
 
-        TerminalView terminalView = mActivity.getTerminalView();
+        TerminalView terminalView = mActivity.getActiveTerminalView();
         if (terminalView != null && terminalView.mEmulator != null) {
             // Start cursor blinking if the emulator is already set; otherwise wait for
             // onEmulatorSet(). Needed because after resume via double-tap (not the power button)
             // onEmulatorSet() may not fire.
-            setTerminalCursorBlinkerState(true);
-            mTerminalCursorBlinkerStateAlreadySet = true;
+            mTerminalCursorBlinkerStateAlreadySet = setTerminalCursorBlinkerState(true);
         }
     }
 
@@ -331,8 +330,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             // Wait for the first session attach (onServiceConnected) and the last updateSize() that
             // sets mEmulator — otherwise the blinker never restarts when TermuxActivity is reopened
             // after a double-back exit. See TerminalView.setTerminalCursorBlinkerState().
-            setTerminalCursorBlinkerState(true);
-            mTerminalCursorBlinkerStateAlreadySet = true;
+            // Only latch the flag when the blinker actually started: on a cold start the active
+            // view or its emulator may not be ready yet, and the next onEmulatorSet() must retry.
+            mTerminalCursorBlinkerStateAlreadySet = setTerminalCursorBlinkerState(true);
         }
     }
 
@@ -1525,26 +1525,28 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         }
     }
 
-    public void setTerminalCursorBlinkerState(boolean start) {
-        setTerminalCursorBlinkerState(start, true);
+    public boolean setTerminalCursorBlinkerState(boolean start) {
+        return setTerminalCursorBlinkerState(start, true);
     }
 
-    public void setTerminalCursorBlinkerState(boolean start, boolean startOnlyIfCursorEnabled) {
-        TerminalView terminalView = mActivity.getTerminalView();
+    public boolean setTerminalCursorBlinkerState(boolean start, boolean startOnlyIfCursorEnabled) {
+        TerminalView terminalView = mActivity.getActiveTerminalView();
         if (terminalView == null) {
-            return;
+            return false;
         } // page not selected yet; onEmulatorSet() will set it later
         if (start && mActivity.getProperties().getTerminalCursorBlinkEnabled()) {
             if (terminalView.setTerminalCursorBlinkerRate(mActivity.getProperties().getTerminalCursorBlinkRate()))
             {
-                terminalView.setTerminalCursorBlinkerState(true, startOnlyIfCursorEnabled);
+                return terminalView.setTerminalCursorBlinkerState(true, startOnlyIfCursorEnabled);
             }
             else
             {
                 Logger.logError(LOG_TAG,"Failed to start cursor blinker");
+                return false;
             }
         } else {
             terminalView.setTerminalCursorBlinkerState(false, true);
+            return false;
         }
     }
 

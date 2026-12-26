@@ -5898,18 +5898,18 @@ public final class TerminalView extends View {
         return result;
     }
 
-    public synchronized void setTerminalCursorBlinkerState(boolean start, boolean startOnlyIfCursorEnabled) {
+    public synchronized boolean setTerminalCursorBlinkerState(boolean start, boolean startOnlyIfCursorEnabled) {
         stopTerminalCursorBlinker();
         if (this.mEmulator == null) {
-            return;
+            return false;
         }
         this.mEmulator.setCursorBlinkingEnabled(false);
         invalidateCursorCell();
         if (!start || this.mTerminalCursorBlinkerRate < 100 || this.mTerminalCursorBlinkerRate > 2000) {
-            return;
+            return false;
         }
         if (startOnlyIfCursorEnabled && !this.mEmulator.isCursorEnabled()) {
-            return;
+            return false;
         }
         if (this.mTerminalCursorBlinkerHandler == null) {
             this.mTerminalCursorBlinkerHandler = new Handler(Looper.getMainLooper());
@@ -5917,6 +5917,7 @@ public final class TerminalView extends View {
         this.mTerminalCursorBlinkerRunnable = new TerminalCursorBlinkerRunnable(this.mEmulator, this.mTerminalCursorBlinkerRate);
         this.mEmulator.setCursorBlinkingEnabled(true);
         this.mTerminalCursorBlinkerRunnable.run();
+        return true;
     }
 
     private void stopTerminalCursorBlinker() {
