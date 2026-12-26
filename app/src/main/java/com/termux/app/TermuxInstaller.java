@@ -29,6 +29,7 @@ import com.termux.shared.android.PackageUtils;
 import com.termux.shared.termux.TermuxBootstrapType;
 import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxUtils;
+import com.termux.shared.termux.shell.TermuxPrefixRemap;
 import com.termux.shared.termux.shell.command.environment.TermuxShellEnvironment;
 import com.termux.installer.AbiUtils;
 import com.termux.installer.BootstrapManifest;
@@ -89,7 +90,7 @@ public final class TermuxInstaller {
     }
 
     private static void debugLogError(String msg, Throwable t) {
-        debugLog(msg + ": " + android.util.Log.getStackTraceString(t));
+        debugLog(msg + ": " + Logger.getStackTraceString(t));
     }
 
     private static final long MAX_TOTAL_UNCOMPRESSED_SIZE = 512L * 1024 * 1024;
@@ -462,20 +463,7 @@ public final class TermuxInstaller {
     }
 
     private static String sha1Hex(File file) throws IOException {
-        java.security.MessageDigest md;
-        try {
-            md = java.security.MessageDigest.getInstance("SHA-1");
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IOException("SHA-1 not available", e);
-        }
-        try (java.io.FileInputStream in = new java.io.FileInputStream(file)) {
-            byte[] buf = new byte[65536];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                md.update(buf, 0, n);
-            }
-        }
-        return Sha256.bytesToHex(md.digest());
+        return Sha256.hexOfFile(file, "SHA-1", "SHA-1 not available");
     }
 
     private static void copyFile(File from, File to) throws IOException {
@@ -616,11 +604,6 @@ public final class TermuxInstaller {
     /** The package name that the bootstrap zip expects (from termux-packages). */
     static final String BOOTSTRAP_TARGET_PKG = TermuxConstants.TERMUX_BOOTSTRAP_TARGET_PACKAGE_NAME;
 
-    /** Whether the actual app package differs from the bootstrap target package. */
-    private static boolean needsPackageSubstitution(Context context) {
-        return !BOOTSTRAP_TARGET_PKG.equals(context.getPackageName());
-    }
-
     /** Prefix path inside the bootstrap zip (always points to the target package). */
     private static String getBootstrapPrefixPath() {
         return "/data/data/" + BOOTSTRAP_TARGET_PKG + "/files/usr";
@@ -648,7 +631,7 @@ public final class TermuxInstaller {
 
     /** Actual files dir, normalized to /data/data/<pkg>/files. */
     private static String getActualFilesDirPath(Context context) {
-        return context.getFilesDir().getAbsolutePath().replaceFirst("^/data/user/0/", "/data/data/");
+        return TermuxPrefixRemap.toDataDataPath(context.getFilesDir().getAbsolutePath());
     }
 
     /**
@@ -923,16 +906,10 @@ public final class TermuxInstaller {
     private static byte[] readFileContent(File file, long fileLen) {
         try (FileInputStream in = new FileInputStream(file);
              ByteArrayOutputStream bout = new ByteArrayOutputStream((int) Math.min(fileLen, Integer.MAX_VALUE))) {
-            byte[] buf = new byte[8192];
-            int n;
-            long totalRead = 0;
-            while ((n = in.read(buf)) != -1) {
-                bout.write(buf, 0, n);
-                totalRead += n;
-            }
+            FileUtils.copyStream(in, bout);
             if (Logger.isLoggable(Log.DEBUG))
             {
-                Logger.logDebug(LOG_TAG, "patchFile: read " + totalRead + " bytes from " + file.getAbsolutePath());
+                Logger.logDebug(LOG_TAG, "patchFile: read " + bout.size() + " bytes from " + file.getAbsolutePath());
             }
             return bout.toByteArray();
         } catch (Exception e) {
@@ -1023,7 +1000,7 @@ public final class TermuxInstaller {
      *   /data/data/com.termux.debug/apps -> /data/data/com.termux.debug/files/apps
      */
     public static void ensureCompatSymlinks(Context context) throws IOException {
-        if (!needsPackageSubstitution(context)) {
+        if (!TermuxPrefixRemap.needsSubstitution(context)) {
             return;
         }
         String compatRootPath = getCompatFilesDirPath(context);
@@ -1184,7 +1161,7 @@ public final class TermuxInstaller {
 
     /** Retroactively patch an already-installed bootstrap. */
     public static void patchExistingBootstrapIfNeeded(Context context) throws IOException {
-        if (!needsPackageSubstitution(context)) {
+        if (!TermuxPrefixRemap.needsSubstitution(context)) {
             return;
         }
         if (!isBootstrapInstalled(context)) {
@@ -1413,7 +1390,7 @@ public final class TermuxInstaller {
                 debugLog("extractZipFile done");
             }
 
-            if (bootstrapType == TermuxBootstrapType.TERMUX && !BOOTSTRAP_TARGET_PKG.equals(context.getPackageName())) {
+            if (bootstrapType == TermuxBootstrapType.TERMUX && TermuxPrefixRemap.needsSubstitution(context)) {
                 reportInstallProgress(context, listener, com.termux.R.string.bootstrap_install_progress_finalize, 85);
                 PathPatchSpec spec = new PathPatchSpec(context);
                 spec.prepareElfBytes();
@@ -1488,7 +1465,7 @@ public final class TermuxInstaller {
 
         } catch (Exception e) {
             debugLogError("installBootstrapFromZipFile FAILED", e);
-            Logger.logError(LOG_TAG, "installBootstrapFromZipFile failed: " + Log.getStackTraceString(e));
+            Logger.logError(LOG_TAG, "installBootstrapFromZipFile failed: " + Logger.getStackTraceString(e));
             deleteRecursive(tempDir);
             if (backupDir != null) {
                 deleteRecursive(backupDir);
@@ -1500,7 +1477,7 @@ public final class TermuxInstaller {
     private static void extractZipFile(Context context, File zipFile, File destDir,
             InstallProgressListener listener, TermuxBootstrapType bootstrapType)
             throws IOException, BootstrapException {
-        boolean needsSubstitution = !BOOTSTRAP_TARGET_PKG.equals(context.getPackageName());
+        boolean needsSubstitution = TermuxPrefixRemap.needsSubstitution(context);
         String oldPref = getBootstrapPrefixPath();
         String newPref = getActualPrefixPath(context);
         String oldDataDir = getBootstrapDataDirPath();
@@ -1537,18 +1514,11 @@ public final class TermuxInstaller {
             int unixMode = getUnixModeReflective(entry);
             int fileType = unixMode & android.system.OsConstants.S_IFMT;
             if (fileType == android.system.OsConstants.S_IFLNK) {
-                InputStream in = zip.getInputStream(entry);
                 String target;
-                try {
-                    byte[] buf = new byte[4096];
+                try (InputStream in = zip.getInputStream(entry)) {
                     ByteArrayOutputStream bout = new ByteArrayOutputStream();
-                    int n;
-                    while ((n = in.read(buf)) != -1) {
-                        bout.write(buf, 0, n);
-                    }
+                    FileUtils.copyStream(in, bout);
                     target = new String(bout.toByteArray(), "UTF-8").trim();
-                } finally {
-                    in.close();
                 }
                 if (needsSubstitution && bootstrapType == TermuxBootstrapType.TERMUX) {
                     target = replacePrefixInString(target, oldPref, newPref, oldDataDir, newDataDir);
@@ -2043,7 +2013,7 @@ public final class TermuxInstaller {
         if (!isFilesDirectoryAccessible) {
             bootstrapErrorMessage = Error.getMinimalErrorString(filesDirectoryAccessibleError);
             if (PackageUtils.isAppInstalledOnExternalStorage(activity) &&
-                !TermuxConstants.TERMUX_FILES_DIR_PATH.equals(activity.getFilesDir().getAbsolutePath().replaceAll("^/data/user/0/", "/data/data/"))) {
+                !TermuxConstants.TERMUX_FILES_DIR_PATH.equals(TermuxPrefixRemap.toDataDataPath(activity.getFilesDir().getAbsolutePath()))) {
                 bootstrapErrorMessage += MarkdownUtils.SECTION_SEPARATOR + activity.getString(R.string.bootstrap_error_installed_on_portable_sd,
                     MarkdownUtils.getMarkdownCodeForString(TERMUX_PREFIX_DIR_PATH, false));
             }
@@ -2062,7 +2032,7 @@ public final class TermuxInstaller {
                 whenDone.run();
                 return;
             }
-            if (needsPackageSubstitution(activity) && !isBootstrapPathPatchApplied(activity)) {
+            if (TermuxPrefixRemap.needsSubstitution(activity) && !isBootstrapPathPatchApplied(activity)) {
                 runWithProgress(activity, whenDone, "Existing bootstrap patch FAILED", () -> {
                     patchExistingBootstrapIfNeeded(activity);
                     activity.runOnUiThread(whenDone);
@@ -2113,7 +2083,7 @@ public final class TermuxInstaller {
                 ZipEntry zipEntry;
                 while ((zipEntry = zipInput.getNextEntry()) != null) {
                     if (zipEntry.getName().equals("SYMLINKS.txt")) {
-                        final boolean needsSub = needsPackageSubstitution(activity)
+                        final boolean needsSub = TermuxPrefixRemap.needsSubstitution(activity)
                             && embeddedType == TermuxBootstrapType.TERMUX;
                         final String embOldPref = getBootstrapPrefixPath();
                         final String embNewPref = getActualPrefixPath(activity);
@@ -2165,7 +2135,7 @@ public final class TermuxInstaller {
                 Os.symlink(symlink.first, symlink.second);
             }
 
-            if (embeddedType == TermuxBootstrapType.TERMUX && needsPackageSubstitution(activity)) {
+            if (embeddedType == TermuxBootstrapType.TERMUX && TermuxPrefixRemap.needsSubstitution(activity)) {
                 PathPatchSpec spec = new PathPatchSpec(activity);
                 spec.prepareElfBytes();
                 Logger.logInfo(LOG_TAG, "Starting embedded bootstrap substitution in " + runtimeStagingPrefixDir.getAbsolutePath());
@@ -2187,7 +2157,7 @@ public final class TermuxInstaller {
             if (embeddedType == TermuxBootstrapType.NIX) {
                 ensureNixRuntimeDirs(activity);
             }
-            if (embeddedType == TermuxBootstrapType.TERMUX && needsPackageSubstitution(activity)) {
+            if (embeddedType == TermuxBootstrapType.TERMUX && TermuxPrefixRemap.needsSubstitution(activity)) {
                 applyCompatSymlinksAndPathPatchMarker(activity);
             }
             writeBootstrapTypeMarker(activity, embeddedType);
@@ -2234,7 +2204,7 @@ public final class TermuxInstaller {
                     .setTitle(R.string.bootstrap_error_title)
                     .setMessage(R.string.bootstrap_error_body)
                     .setNegativeButton(R.string.bootstrap_error_abort, (d, which) -> { d.dismiss();
-                        activity.finish(); })
+                        TermuxActivityUtils.finishActivityIfNotFinishing(activity); })
                     .setPositiveButton(R.string.bootstrap_error_try_again, (d, which) -> {
                         d.dismiss();
                         FileUtils.deleteFile("termux prefix directory", TERMUX_PREFIX_DIR_PATH, true);

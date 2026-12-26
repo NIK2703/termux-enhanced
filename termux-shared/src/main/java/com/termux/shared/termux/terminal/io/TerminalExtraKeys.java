@@ -14,7 +14,6 @@ import com.termux.shared.termux.extrakeys.SpecialButton;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.TerminalView;
 
-import java.util.List;
 import androidx.annotation.Nullable;
 
 import static com.termux.shared.termux.extrakeys.ExtraKeysConstants.primaryKeyCodesForStrings;
@@ -56,36 +55,11 @@ public class TerminalExtraKeys implements ExtraKeysView.IExtraKeysView {
 
     @Override
     public void onExtraKeyButtonClick(View view, ExtraKeyButton buttonInfo, MaterialButton button) {
-        if (buttonInfo.hasDelay()) {
-            // Reset modifier state for new macro
+        if (buttonInfo.hasDelay() || buttonInfo.isMacro()) {
+            // Route every macro through the single-flight runner: non-delay bindings execute
+            // synchronously inside start(), while delayed ones post their remainder.
             resetMacroModifiers();
-            // Use asynchronous macro runner for bindings with delays
-            List<String> tokens = buttonInfo.getParsedTokens();
-            mMacroRunner.start(tokens);
-        } else if (buttonInfo.isMacro()) {
-            boolean ctrlDown = false;
-            boolean altDown = false;
-            boolean shiftDown = false;
-            boolean fnDown = false;
-            // Use the tokens parsed by ExtraKeyButton: a literal token may itself contain spaces
-            // (a quoted custom binding such as "ls -la"), so the joined key must not be re-split.
-            for (String key : buttonInfo.getParsedTokens()) {
-                if (SpecialButton.CTRL.getKey().equals(key)) {
-                    ctrlDown = true;
-                } else if (SpecialButton.ALT.getKey().equals(key)) {
-                    altDown = true;
-                } else if (SpecialButton.SHIFT.getKey().equals(key)) {
-                    shiftDown = true;
-                } else if (SpecialButton.FN.getKey().equals(key)) {
-                    fnDown = true;
-                } else {
-                    onTerminalExtraKeyButtonClick(view, key, ctrlDown, altDown, shiftDown, fnDown);
-                    ctrlDown = false;
-                    altDown = false;
-                    shiftDown = false;
-                    fnDown = false;
-                }
-            }
+            mMacroRunner.start(buttonInfo.getParsedTokens());
         } else {
             String k = buttonInfo.getKey();
             // Guard: simple-key modifiers (e.g. {key: "CTRL"}) must not be sent

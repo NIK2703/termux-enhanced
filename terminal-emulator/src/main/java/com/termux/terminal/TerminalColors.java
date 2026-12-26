@@ -164,6 +164,16 @@ public final class TerminalColors {
     }
 
     /**
+     * Resolve the OSC 9;4 progress ink from a live session's palette, falling back to the active
+     * scheme when the session or its emulator is unavailable.
+     */
+    public static int getProgressColorForSession(int state, @Nullable TerminalSession session) {
+        final TerminalColors colors = session == null || session.getEmulator() == null
+            ? null : session.getEmulator().mColors;
+        return getProgressColor(state, colors);
+    }
+
+    /**
      * Resolve the shared tab-status ink from the live terminal palette.
      *
      * <p>Both OSC 133 command status and OSC 7501 program status use this one colour mapping:

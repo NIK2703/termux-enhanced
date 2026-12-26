@@ -320,8 +320,8 @@ public final class TermuxBackupUtils {
         if (TermuxPrefixRemap.needsSubstitution(context)
             && TermuxPrefixRemap.isRemapLibAvailable(libDir)) {
             String oldFilesDir = TermuxConstants.TERMUX_FILES_DIR_PATH;
-            String newFilesDir = context.getFilesDir().getAbsolutePath()
-                .replaceFirst("^/data/user/0/", "/data/data/");
+            String newFilesDir = TermuxPrefixRemap.toDataDataPath(
+                context.getFilesDir().getAbsolutePath());
             pb.environment().put(TermuxPrefixRemap.ENV_LD_PRELOAD,
                 TermuxPrefixRemap.getRemapLibPath(libDir));
             pb.environment().put(TermuxPrefixRemap.ENV_REMAP_OLD_FILES_DIR, oldFilesDir);

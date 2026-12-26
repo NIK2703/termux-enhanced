@@ -588,24 +588,22 @@ public final class SessionOverviewDragController {
             final float progress = (float) animation.getAnimatedValue();
             for (int oldIndex = 0; oldIndex < count; oldIndex++) {
                 final View child = children[oldIndex];
-                child.setTranslationX(startTx[oldIndex]
-                        + (endTx[oldIndex] - startTx[oldIndex]) * progress);
-                child.setTranslationY(startTy[oldIndex]
-                        + (endTy[oldIndex] - startTy[oldIndex]) * progress);
+                child.setTranslationX(SessionOverviewTransitionMath.lerp(
+                        startTx[oldIndex], endTx[oldIndex], progress));
+                child.setTranslationY(SessionOverviewTransitionMath.lerp(
+                        startTy[oldIndex], endTy[oldIndex], progress));
             }
-            final float inverse = 1f - progress;
-            card.setScaleX(1f + (fromScale - 1f) * inverse);
-            card.setScaleY(1f + (fromScale - 1f) * inverse);
-            card.setAlpha(1f + (fromAlpha - 1f) * inverse);
-            card.setTranslationZ(fromZ * inverse);
-            card.setShadowAlphaFraction(fromShadow * inverse);
+            final float scale = SessionOverviewTransitionMath.lerp(fromScale, 1f, progress);
+            card.setScaleX(scale);
+            card.setScaleY(scale);
+            card.setAlpha(SessionOverviewTransitionMath.lerp(fromAlpha, 1f, progress));
+            card.setTranslationZ(SessionOverviewTransitionMath.lerp(fromZ, 0f, progress));
+            card.setShadowAlphaFraction(SessionOverviewTransitionMath.lerp(
+                    fromShadow, 0f, progress));
         });
-        animator.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(android.animation.Animator animation) {
-                mDropAnimator = null;
-                finishDrop(count, order);
-            }
+        SessionOverviewMotion.onEnd(animator, () -> {
+            mDropAnimator = null;
+            finishDrop(count, order);
         });
         mDropAnimator = animator;
         animator.start();

@@ -915,30 +915,21 @@ final class GhosttySessionWorker extends Thread {
     private void updateCachedState() {
         int previousModeBits = mSession.mGhosttyModeBits;
         boolean previousCursorVisible = mSession.mGhosttyCursorVisible;
-        mSession.mLastKnownGhosttyTranscriptRows = mContent.getActiveTranscriptRows();
-        mSession.mLastKnownActiveRows = mContent.getActiveRows();
+        long previousCommandGeneration = mSession.mGhosttyLastCommandGeneration;
+        long previousStartGeneration = mSession.mGhosttyCommandStartGeneration;
+        mSession.syncGhosttyContentState(mContent);
         int modeBits = mContent.getModeBits();
         mSession.mGhosttyModeBits = modeBits;
         mSession.mGhosttyKittyKeyboardFlags = mContent.getKittyKeyboardFlags();
         mSession.mGhosttyKittyKeyboardExplicit = mContent.isKittyKeyboardExplicit();
         mSession.mGhosttyAlternateBufferActive = mContent.isAlternateBufferActive();
         mSession.mGhosttyReverseVideo = mContent.isReverseVideo();
-        final boolean cursorVisible = mContent.isCursorEnabled();
-        mSession.mGhosttyCursorVisible = cursorVisible;
-        mSession.mGhosttyCursorRow = mContent.getCursorRow();
-        mSession.mGhosttyCursorCol = mContent.getCursorCol();
-        mSession.mGhosttyCursorStyle = mContent.getCursorStyle();
-        mSession.mGhosttyCursorOverrideColor = mContent.getCursorOverrideColor();
-        mSession.mGhosttyPromptStartRow = mContent.getPromptStartRow();
-        mSession.mGhosttyLastCommandExitCode = mContent.getLastCommandExitCode();
-        long previousCommandGeneration = mSession.mGhosttyLastCommandGeneration;
-        long commandGeneration = mContent.getLastCommandGeneration();
+        final boolean cursorVisible = mSession.mGhosttyCursorVisible;
+        long commandGeneration = mSession.mGhosttyLastCommandGeneration;
         if (commandGeneration < previousCommandGeneration) {
             mSession.mGhosttyCommandDispatchEpoch++;
         }
-        mSession.mGhosttyLastCommandGeneration = commandGeneration;
         mSession.mGhosttyLastCommandHadStart = mContent.getLastCommandHadStart();
-        long previousStartGeneration = mSession.mGhosttyCommandStartGeneration;
         long startGeneration = mContent.getCommandStartGeneration();
         if (startGeneration < previousStartGeneration) {
             mSession.mGhosttyCommandDispatchEpoch++;

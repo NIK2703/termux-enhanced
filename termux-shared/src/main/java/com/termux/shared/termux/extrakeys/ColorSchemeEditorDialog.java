@@ -24,6 +24,7 @@ import androidx.appcompat.app.AlertDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.shared.activities.SimpleTextWatcher;
 import com.termux.shared.R;
+import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.logger.Logger;
 
@@ -165,18 +166,10 @@ public final class ColorSchemeEditorDialog {
                 dialogContext.getString(R.string.color_scheme_copied), false);
         });
         pasteButton.setOnClickListener(v -> {
-            if (clipboard == null || !clipboard.hasPrimaryClip()) {
+            final String pastedText = ShareUtils.getTextStringFromClipboardIfSet(dialogContext, true);
+            if (pastedText == null) {
                 return;
             }
-            final ClipData clip = clipboard.getPrimaryClip();
-            if (clip == null || clip.getItemCount() == 0) {
-                return;
-            }
-            final CharSequence pasted = clip.getItemAt(0).coerceToText(dialogContext);
-            if (pasted == null || pasted.length() == 0) {
-                return;
-            }
-            final String pastedText = pasted.toString();
             final int[] parsed = new int[COLOR_COUNT];
             if (!parsePropertiesOrSetError(dialogContext, textInput, pastedText, parsed)) {
                 return;

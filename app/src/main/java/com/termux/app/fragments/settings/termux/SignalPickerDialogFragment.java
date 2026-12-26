@@ -14,7 +14,6 @@ import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import android.view.inputmethod.InputMethodManager;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -42,6 +41,7 @@ import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 import com.termux.shared.interact.ToastUtils;
+import com.termux.shared.view.KeyboardUtils;
 import com.termux.shared.termux.extrakeys.BindingTokenizer;
 import com.termux.shared.termux.extrakeys.KeyCombination;
 
@@ -207,20 +207,27 @@ public class SignalPickerDialogFragment extends DialogFragment {
     }
 
     private String bindTargetTitle(BindTarget target) {
+        final int suffixRes;
         switch (target) {
         case TAP:
-            return getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_tap_suffix);
+            suffixRes = R.string.extra_keys_editor_tap_suffix;
+            break;
         case SWIPE_UP:
-            return getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_up_suffix);
+            suffixRes = R.string.extra_keys_editor_swipe_up_suffix;
+            break;
         case SWIPE_DOWN:
-            return getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_down_suffix);
+            suffixRes = R.string.extra_keys_editor_swipe_down_suffix;
+            break;
         case SWIPE_LEFT:
-            return getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_left_suffix);
+            suffixRes = R.string.extra_keys_editor_swipe_left_suffix;
+            break;
         case SWIPE_RIGHT:
-            return getString(R.string.extra_keys_editor_signal_dialog_title) + getString(R.string.extra_keys_editor_swipe_right_suffix);
+            suffixRes = R.string.extra_keys_editor_swipe_right_suffix;
+            break;
         default:
             return getString(R.string.extra_keys_editor_signal_dialog_title);
         }
+        return getString(R.string.extra_keys_editor_signal_dialog_title) + getString(suffixRes);
     }
 
     @NonNull
@@ -704,20 +711,11 @@ public class SignalPickerDialogFragment extends DialogFragment {
         }
 
         editText.requestFocus();
-        InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.showSoftInput(editText, InputMethodManager.SHOW_IMPLICIT);
-        }
+        KeyboardUtils.showSoftKeyboard(context, editText);
     }
 
     private void hideKeyboard(EditText editText) {
-        InputMethodManager imm = (InputMethodManager) requireContext().getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            android.os.IBinder token = editText.getWindowToken();
-            if (token != null) {
-                imm.hideSoftInputFromWindow(token, 0);
-            }
-        }
+        KeyboardUtils.hideSoftKeyboard(requireContext(), editText);
     }
 
     /** True if the token is user-entered custom text that can be edited in place

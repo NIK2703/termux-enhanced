@@ -8,6 +8,9 @@ import android.os.VibratorManager;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
 /**
  * Single implementation of the soft tick feedback shared by terminal and overview gestures.
  *
@@ -47,13 +50,9 @@ public final class TerminalHapticFeedback {
         if (cached != 0) {
             return cached == 1;
         }
-        Context appContext = context.getApplicationContext();
-        if (appContext == null) {
-            appContext = context;
-        }
         boolean supported = false;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            Vibrator vibrator = getVibrator(appContext);
+            Vibrator vibrator = getVibrator(context);
             supported = vibrator != null && vibrator.hasVibrator()
                 && vibrator.hasAmplitudeControl();
         }
@@ -61,13 +60,21 @@ public final class TerminalHapticFeedback {
         return supported;
     }
 
-    private static Vibrator getVibrator(Context context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            VibratorManager manager = (VibratorManager) context.getSystemService(
-                Context.VIBRATOR_MANAGER_SERVICE);
-            return manager != null ? manager.getDefaultVibrator() : null;
+    /** Returns the app-wide vibrator service, or {@code null} when unavailable. */
+    @Nullable
+    public static Vibrator getVibrator(@NonNull Context context) {
+        Context appContext = context.getApplicationContext();
+        if (appContext == null) {
+            appContext = context;
         }
-        return (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            VibratorManager manager = (VibratorManager) appContext.getSystemService(
+                Context.VIBRATOR_MANAGER_SERVICE);
+            if (manager != null) {
+                return manager.getDefaultVibrator();
+            }
+        }
+        return (Vibrator) appContext.getSystemService(Context.VIBRATOR_SERVICE);
     }
 
     @SuppressWarnings("deprecation")

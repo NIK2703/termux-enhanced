@@ -6,6 +6,8 @@ import android.util.AttributeSet;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.view.TextFade;
+
 /**
  * TextView that replaces the platform ellipsis with the shared alpha fade.
  *

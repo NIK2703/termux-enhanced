@@ -67,6 +67,25 @@ public final class DisplayCutoutUtils {
     }
 
     /**
+     * Take the display cutout back out of {@code view}'s current padding, keeping only the bars'
+     * share of the system padding. No-op when the window has no display cutout.
+     */
+    public static void removeCutoutPadding(@NonNull View view, @NonNull WindowInsets insets) {
+        WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
+        Insets cutout = compat.getInsets(WindowInsetsCompat.Type.displayCutout());
+        if (cutout.left == 0 && cutout.top == 0 && cutout.right == 0 && cutout.bottom == 0) {
+            return;
+        }
+
+        Insets bars = compat.getInsets(WindowInsetsCompat.Type.systemBars());
+        view.setPadding(
+                paddingWithoutCutout(cutout.left, bars.left, view.getPaddingLeft()),
+                paddingWithoutCutout(cutout.top, bars.top, view.getPaddingTop()),
+                paddingWithoutCutout(cutout.right, bars.right, view.getPaddingRight()),
+                paddingWithoutCutout(cutout.bottom, bars.bottom, view.getPaddingBottom()));
+    }
+
+    /**
      * Lets the content of a {@code fitsSystemWindows} view use the display cutout.
      *
      * <p>Install it with {@link View#setOnApplyWindowInsetsListener}, which replaces the view's own
@@ -100,22 +119,9 @@ public final class DisplayCutoutUtils {
         public WindowInsets onApplyWindowInsets(@NonNull View v, @NonNull WindowInsets insets) {
             mLastInsets = insets;
             WindowInsets result = v.onApplyWindowInsets(insets);
-            if (!mExtend) {
-                return result;
+            if (mExtend) {
+                removeCutoutPadding(v, insets);
             }
-
-            WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
-            Insets cutout = compat.getInsets(WindowInsetsCompat.Type.displayCutout());
-            if (cutout.left == 0 && cutout.top == 0 && cutout.right == 0 && cutout.bottom == 0) {
-                return result;
-            }
-
-            Insets bars = compat.getInsets(WindowInsetsCompat.Type.systemBars());
-            v.setPadding(
-                    paddingWithoutCutout(cutout.left, bars.left, v.getPaddingLeft()),
-                    paddingWithoutCutout(cutout.top, bars.top, v.getPaddingTop()),
-                    paddingWithoutCutout(cutout.right, bars.right, v.getPaddingRight()),
-                    paddingWithoutCutout(cutout.bottom, bars.bottom, v.getPaddingBottom()));
             return result;
         }
     }

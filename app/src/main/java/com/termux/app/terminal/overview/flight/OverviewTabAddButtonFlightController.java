@@ -687,10 +687,12 @@ public final class OverviewTabAddButtonFlightController {
                 mLocation[0] - mParentLocation[0];
         final float targetTop =
                 mLocation[1] - mParentLocation[1];
-        final float left = sourceLeft + (targetLeft - sourceLeft) * p;
-        final float top = sourceTop + (targetTop - sourceTop) * p;
-        final float width = source.width() + (target.getWidth() - source.width()) * p;
-        final float height = source.height() + (target.getHeight() - source.height()) * p;
+        final float left = SessionOverviewTransitionMath.lerp(sourceLeft, targetLeft, p);
+        final float top = SessionOverviewTransitionMath.lerp(sourceTop, targetTop, p);
+        final float width = SessionOverviewTransitionMath.lerp(
+                (float) source.width(), (float) target.getWidth(), p);
+        final float height = SessionOverviewTransitionMath.lerp(
+                (float) source.height(), (float) target.getHeight(), p);
 
         if (mMorphsIntoAddButton || mMorphsIntoStrip) {
             applyMorphProgress(

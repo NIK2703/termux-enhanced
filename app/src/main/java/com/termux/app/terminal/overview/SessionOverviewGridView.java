@@ -10,6 +10,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.view.FiniteMath;
 
 /**
  * Lays out session cards from the pure {@link SessionOverviewGridMath.Slot} list.
@@ -136,7 +137,7 @@ public class SessionOverviewGridView extends ViewGroup {
 
     public void setCardAspect(double aspect) {
         final double next = (aspect > 0
-                && !Double.isNaN(aspect) && !Double.isInfinite(aspect)) ? aspect : 0;
+                && FiniteMath.isFinite(aspect)) ? aspect : 0;
         if (mCardAspect == next) {
             return;
         }

@@ -21,11 +21,8 @@ import com.termux.shared.termux.models.UserAction;
 
 import java.io.IOException;
 import java.io.OutputStream;
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
-import java.util.Date;
 import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -79,11 +76,12 @@ public final class TermuxReportActionHost implements ReportActivity.ReportAction
         if (ACTION_BACKUP_CONTAINER.equals(action.id)) {
             confirm(activity, R.string.backup_restore_warning_backup,
                 () -> chooseDestinationFile(activity, REQUEST_CODE_BACKUP_CONTAINER,
-                    MIME_TYPE_GZIP, defaultContainerBackupFilename()));
+                    MIME_TYPE_GZIP, TermuxActivityUtils.defaultContainerBackupFilename()));
         } else if (ACTION_BACKUP_SETTINGS.equals(action.id)) {
             confirm(activity, R.string.settings_backup_warning,
                 () -> chooseDestinationFile(activity, REQUEST_CODE_BACKUP_SETTINGS,
-                    TermuxAppConstants.MimeTypes.ZIP, defaultSettingsBackupFilename()));
+                    TermuxAppConstants.MimeTypes.ZIP,
+                    TermuxActivityUtils.defaultSettingsBackupFilename()));
         }
     }
 
@@ -155,22 +153,6 @@ public final class TermuxReportActionHost implements ReportActivity.ReportAction
         intent.setType(mimeType);
         intent.putExtra(Intent.EXTRA_TITLE, defaultFileName);
         activity.startActivityForResult(intent, requestCode);
-    }
-
-    /** The same file name the "Backup / restore" settings screen offers for a container backup. */
-    private static String defaultContainerBackupFilename() {
-        return "termux-backup-" + currentTimestamp() + ".tar.gz";
-    }
-
-    /** The same file name the "Backup / restore" settings screen offers for a settings backup. */
-    private static String defaultSettingsBackupFilename() {
-        return TermuxSettingsBackupUtils.DEFAULT_FILENAME_PREFIX + currentTimestamp() + ".zip";
-    }
-
-    private static String currentTimestamp() {
-        final Date now = new Date();
-        return new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
-            + "_" + new SimpleDateFormat("HH-mm", Locale.US).format(now);
     }
 
     public TermuxReportActionHost() {}

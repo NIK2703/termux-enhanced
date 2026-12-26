@@ -162,8 +162,7 @@ public class SessionOverviewCardView extends FrameLayout {
     }
 
     private void updateBorderPaintColor() {
-        mBorderPaint.setColor((Math.round(Color.alpha(mBorderColor) * mBorderAlpha) << 24)
-                | (mBorderColor & 0x00FFFFFF));
+        mBorderPaint.setColor(FloatingShadow.withAlphaFraction(mBorderColor, mBorderAlpha));
     }
 
     /** Hide the outline while a terminal snapshot owns the card's visual during a flight. */
@@ -292,13 +291,15 @@ public class SessionOverviewCardView extends FrameLayout {
         mHoverAnimator.setInterpolator(SessionOverviewMotion.DECELERATE);
         mHoverAnimator.addUpdateListener(animation -> {
             final float fraction = (float) animation.getAnimatedValue();
-            setTranslationZ(fromZ + (targetZ - fromZ) * fraction);
-            final float scale = fromScale + (targetScale - fromScale) * fraction;
+            setTranslationZ(SessionOverviewTransitionMath.lerp(fromZ, targetZ, fraction));
+            final float scale = SessionOverviewTransitionMath.lerp(
+                    fromScale, targetScale, fraction);
             setScaleX(scale);
             setScaleY(scale);
-            setAlpha(fromAlpha + (targetAlpha - fromAlpha) * fraction);
-            setShadowAlphaFraction(
-                    fromShadow + (targetShadow - fromShadow) * fraction);
+            setAlpha(SessionOverviewTransitionMath.lerp(
+                    fromAlpha, targetAlpha, fraction));
+            setShadowAlphaFraction(SessionOverviewTransitionMath.lerp(
+                    fromShadow, targetShadow, fraction));
         });
         AnimatorUtils.onEnd(mHoverAnimator, () -> {
             mHoverAnimator = null;
@@ -555,11 +556,12 @@ public class SessionOverviewCardView extends FrameLayout {
         animator.setInterpolator(SessionOverviewMotion.DECELERATE);
         animator.addUpdateListener(animation -> {
             final float progress = (float) animation.getAnimatedValue();
-            setTranslationX(fromTranslation + (toTranslation - fromTranslation) * progress);
-            setAlpha(fromAlpha + (0f - fromAlpha) * progress);
+            setTranslationX(SessionOverviewTransitionMath.lerp(
+                    fromTranslation, toTranslation, progress));
+            setAlpha(SessionOverviewTransitionMath.lerp(fromAlpha, 0f, progress));
             // The card leaves instead of landing, but its shadow must not stay behind at full
             // strength while the card itself becomes transparent.
-            setShadowAlphaFraction(fromShadow * (1f - progress));
+            setShadowAlphaFraction(SessionOverviewTransitionMath.lerp(fromShadow, 0f, progress));
         });
         addSettleAnimatorEndListener(animator, () -> {
             if (mSwipeDismissListener != null
@@ -587,12 +589,12 @@ public class SessionOverviewCardView extends FrameLayout {
         animator.setInterpolator(SessionOverviewMotion.DECELERATE);
         animator.addUpdateListener(animation -> {
             final float progress = (float) animation.getAnimatedValue();
-            setTranslationX(fromTranslation * (1f - progress));
-            setAlpha(fromAlpha + (1f - fromAlpha) * progress);
+            setTranslationX(SessionOverviewTransitionMath.lerp(fromTranslation, 0f, progress));
+            setAlpha(SessionOverviewTransitionMath.lerp(fromAlpha, 1f, progress));
             // Fade the lift out with the same curve as the hover highlight, not in one frame.
-            setTranslationZ(fromZ * (1f - progress));
-            setShadowAlphaFraction(fromShadow * (1f - progress));
-            final float scale = 1f + (fromScale - 1f) * (1f - progress);
+            setTranslationZ(SessionOverviewTransitionMath.lerp(fromZ, 0f, progress));
+            setShadowAlphaFraction(SessionOverviewTransitionMath.lerp(fromShadow, 0f, progress));
+            final float scale = SessionOverviewTransitionMath.lerp(fromScale, 1f, progress);
             setScaleX(scale);
             setScaleY(scale);
         });

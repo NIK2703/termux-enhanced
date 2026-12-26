@@ -289,7 +289,7 @@ public final class BackupProgressController {
             ToastUtils.showToast(activity, toastText, true);
         }
         if ((result == null || result.isSuccess()) && mBackupLaunchTermuxOnSuccess) {
-            TermuxActivity.startTermuxActivityWithSessionReset(activity);
+            TermuxActivityUtils.startTermuxActivityWithSessionReset(activity);
         }
         // Stop the (now idle) service — the bottom Toast already reported the result, matching the
         // upstream commit behaviour.

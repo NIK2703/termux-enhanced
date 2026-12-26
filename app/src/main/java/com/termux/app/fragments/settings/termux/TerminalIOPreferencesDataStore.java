@@ -6,7 +6,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.preference.PreferenceDataStore;
 
-import com.termux.app.TermuxActivity;
+import com.termux.app.TermuxActivityUtils;
 import com.termux.app.TermuxAppConstants;
 import com.termux.app.terminal.ui.TermuxActivityBroadcastManager;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
@@ -108,11 +108,7 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
     private void putAppPrefBoolean(String key, boolean value) {
         switch (key) {
             case TermuxAppConstants.Preferences.TEXT_INPUT_TOGGLE_BUTTON_ENABLED:
-                getTermuxPrefs().edit().putBoolean(key, value).apply();
-                break;
             case TermuxAppConstants.Preferences.PER_DIRECTORY_MESSAGE_HISTORY:
-                getTermuxPrefs().edit().putBoolean(key, value).apply();
-                break;
             case TermuxAppConstants.Preferences.MESSAGE_HISTORY_ABSORB_PREFIXES:
                 getTermuxPrefs().edit().putBoolean(key, value).apply();
                 break;
@@ -307,17 +303,17 @@ class TerminalIOPreferencesDataStore extends PreferenceDataStore {
         switch (key) {
             case TermuxPropertyConstants.KEY_EXTRA_KEYS_SPECIAL_BUTTON_MODE:
                 mPreferences.setExtraKeysSpecialButtonMode(value);
-                TermuxActivity.updateTermuxActivityStyling(mContext, true);
+                TermuxActivityUtils.updateTermuxActivityStyling(mContext, true);
                 return true;
             case "extra-keys-haptic":
                 Integer mappedHaptic = TermuxPropertyConstants.MAP_EXTRA_KEYS_HAPTIC.get(value);
                 mPreferences.setExtraKeysHaptic(mappedHaptic != null
                     ? mappedHaptic : TermuxPropertyConstants.DEFAULT_IVALUE_EXTRA_KEYS_HAPTIC);
-                TermuxActivity.updateTermuxActivityStyling(mContext, true);
+                TermuxActivityUtils.updateTermuxActivityStyling(mContext, true);
                 return true;
             case "extra_keys_visibility":
                 applyExtraKeysVisibility(value);
-                TermuxActivity.updateTermuxActivityStyling(mContext, true);
+                TermuxActivityUtils.updateTermuxActivityStyling(mContext, true);
                 return true;
             default:
                 return false;

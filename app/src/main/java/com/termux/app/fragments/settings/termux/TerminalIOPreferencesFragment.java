@@ -17,7 +17,7 @@ import androidx.preference.SeekBarPreference;
 import androidx.preference.SwitchPreferenceCompat;
 
 import com.termux.R;
-import com.termux.app.TermuxActivity;
+import com.termux.app.TermuxActivityUtils;
 import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
 import com.termux.app.terminal.io.autocomplete.MessageHistoryController;
 import com.termux.app.terminal.ui.TermuxActivityBroadcastManager;
@@ -183,7 +183,7 @@ public class TerminalIOPreferencesFragment extends TermuxPreferenceFragmentBase 
         }
 
         // Shortcuts are re-read by setSessionShortcuts without recreating the Activity.
-        TermuxActivity.updateTermuxActivityStyling(context, false);
+        TermuxActivityUtils.updateTermuxActivityStyling(context, false);
     }
 
     /**

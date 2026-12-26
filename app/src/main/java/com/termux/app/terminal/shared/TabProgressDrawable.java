@@ -23,6 +23,7 @@ import com.termux.view.support.AnimatorUtils;
 import com.termux.view.ColorBlend;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.ProgressTransition;
+import com.termux.terminal.TerminalColors;
 
 /**
  * Rounded tab background that can carry an OSC 9;4 progress fill in the same layer.
@@ -139,6 +140,13 @@ public final class TabProgressDrawable extends BaseColorDrawable {
         mTransition.setTarget(state, value, color,
             state != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE);
         invalidateSelf();
+    }
+
+    /** Bind a session's OSC 9;4 progress, resolving its state, value and palette colour. */
+    public void setProgress(@NonNull TerminalSession session) {
+        final int state = session.getGhosttyProgressState();
+        setProgress(state, session.getGhosttyProgressValue(),
+            TerminalColors.getProgressColorForSession(state, session));
     }
 
     /**
@@ -290,6 +298,12 @@ public final class TabProgressDrawable extends BaseColorDrawable {
     /** Entry point for a finished status dot. */
     public void setTabStatus(int color, float inset, float radius) {
         setTabStatus(color, inset, radius, false);
+    }
+
+    /** Bind the leading status ink using the strip's running/finished geometry. */
+    public void setTabStatus(int color, boolean running, @NonNull TabStripMetrics metrics) {
+        setTabStatus(color, metrics.statusInsetPx(running), metrics.statusRadiusPx(running),
+            running);
     }
 
     /**

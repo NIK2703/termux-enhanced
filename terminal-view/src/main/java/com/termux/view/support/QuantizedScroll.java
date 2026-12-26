@@ -1,5 +1,7 @@
 package com.termux.view.support;
 
+import com.termux.view.FiniteMath;
+
 /**
  * Adapter between the AOSP pixel models and the terminal's quantized row space.
  *
@@ -34,7 +36,7 @@ public final class QuantizedScroll {
      * invalidate the fling bounds, so callers sanitize before starting a fling.
      */
     public void sanitizeRemainder(float rowHeight) {
-        if (!(rowHeight > 0f) || Float.isNaN(rowHeight) || Float.isInfinite(rowHeight)) {
+        if (!(rowHeight > 0f) || !FiniteMath.isFinite(rowHeight)) {
             return;
         }
         if (!(mRemainderPx > -rowHeight && mRemainderPx < rowHeight)) {
@@ -48,8 +50,8 @@ public final class QuantizedScroll {
      * whole displacement since the last applied row.
      */
     public int quantizeTotal(float totalPx, float rowHeight) {
-        if (!(rowHeight > 0f) || Float.isNaN(rowHeight) || Float.isInfinite(rowHeight)
-                || Float.isNaN(totalPx) || Float.isInfinite(totalPx)) {
+        if (!(rowHeight > 0f) || !FiniteMath.isFinite(rowHeight)
+                || !FiniteMath.isFinite(totalPx)) {
             return 0;
         }
         final int rows = (int) (totalPx / rowHeight);
@@ -59,7 +61,7 @@ public final class QuantizedScroll {
 
     /** Add a pixel increment to the pending remainder and return the whole rows it completes. */
     public int step(float deltaPx, float rowHeight) {
-        if (Float.isNaN(deltaPx) || Float.isInfinite(deltaPx)) {
+        if (!FiniteMath.isFinite(deltaPx)) {
             return 0;
         }
         return quantizeTotal(mRemainderPx + deltaPx, rowHeight);
@@ -71,11 +73,11 @@ public final class QuantizedScroll {
      * updated with the same float arithmetic the fling bounds use when validating the edge.
      */
     public int step(int deltaPx, float rowHeight) {
-        if (!(rowHeight > 0f) || Float.isNaN(rowHeight) || Float.isInfinite(rowHeight)) {
+        if (!(rowHeight > 0f) || !FiniteMath.isFinite(rowHeight)) {
             return 0;
         }
         float remainder = mRemainderPx;
-        if (Float.isNaN(remainder) || Float.isInfinite(remainder)) {
+        if (!FiniteMath.isFinite(remainder)) {
             remainder = 0f;
         }
         final float total = remainder + deltaPx;
@@ -94,7 +96,7 @@ public final class QuantizedScroll {
      * accumulator; nudge that single boundary value one ULP inward.
      */
     private static float boundedRemainder(float remainder, float rowHeight) {
-        if (Float.isNaN(remainder) || Float.isInfinite(remainder)) {
+        if (!FiniteMath.isFinite(remainder)) {
             return 0f;
         }
         if (remainder >= rowHeight) {
@@ -111,7 +113,7 @@ public final class QuantizedScroll {
      * slop in its direction ({@code ScrollView}, {@code AbsListView}, {@code RecyclerView}).
      */
     public static float subtractTouchSlop(float deltaPx, float touchSlop) {
-        if (!(touchSlop > 0f) || Float.isNaN(deltaPx) || Float.isInfinite(deltaPx)) {
+        if (!(touchSlop > 0f) || !FiniteMath.isFinite(deltaPx)) {
             return deltaPx;
         }
         if (deltaPx > 0f) {
@@ -144,7 +146,7 @@ public final class QuantizedScroll {
      * short.
      */
     public static int flingMinPx(int rowsToTop, float rowHeight, float remainderPx) {
-        if (!(rowHeight > 0f) || Float.isNaN(rowHeight) || Float.isInfinite(rowHeight)
+        if (!(rowHeight > 0f) || !FiniteMath.isFinite(rowHeight)
                 || !(remainderPx > -rowHeight && remainderPx < rowHeight)) {
             return 0;
         }
@@ -161,7 +163,7 @@ public final class QuantizedScroll {
 
     /** Upper fling displacement bound (towards the live bottom), rounded to reach the edge row. */
     public static int flingMaxPx(int rowsToBottom, float rowHeight, float remainderPx) {
-        if (!(rowHeight > 0f) || Float.isNaN(rowHeight) || Float.isInfinite(rowHeight)
+        if (!(rowHeight > 0f) || !FiniteMath.isFinite(rowHeight)
                 || !(remainderPx > -rowHeight && remainderPx < rowHeight)) {
             return 0;
         }

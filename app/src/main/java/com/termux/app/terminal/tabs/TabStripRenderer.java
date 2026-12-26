@@ -23,10 +23,11 @@ import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.app.terminal.shared.TabStripMetrics;
 import com.termux.app.terminal.shared.TabStatusResolver;
 import com.termux.app.terminal.shared.TabTitleRenderer;
-import com.termux.app.terminal.shared.TextFade;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
+import com.termux.view.TextFade;
+import com.termux.view.support.AnimatorUtils;
 
 /**
  * Inflates, binds and repaints a single tab view.
@@ -93,13 +94,8 @@ public final class TabStripRenderer {
         LayoutInflater inflater = LayoutInflater.from(mHost.activity());
         View tabView = inflater.inflate(R.layout.item_session_tab, mHost.tabsContainer(), false);
 
-        // Apply the configured tab height (compact single-line vs tall two-line).
-        final TabStripMetrics metrics = mHost.metrics();
-        metrics.ensureDimens();
-        applyTabHeight(tabView, metrics.tabHeightPx());
-
-        // populateTabView() binds the click listeners itself; setting them here would be
-        // immediately overwritten anyway.
+        // populateTabView() binds the click listeners itself and applies the configured tab
+        // height (compact single-line vs tall two-line); setting either here would be redundant.
         populateTabView(tabView, termuxSession, position, isSelected);
         return tabView;
     }
@@ -184,10 +180,8 @@ public final class TabStripRenderer {
             return;
         }
         final int state = terminalSession.getGhosttyProgressState();
-        final TerminalColors colors = terminalSession.getEmulator() == null
-            ? null : terminalSession.getEmulator().mColors;
         mBackground.applyProgress(tabView, state, terminalSession.getGhosttyProgressValue(),
-            TerminalColors.getProgressColor(state, colors), terminalSession);
+            TerminalColors.getProgressColorForSession(state, terminalSession), terminalSession);
     }
 
     /**
@@ -211,17 +205,13 @@ public final class TabStripRenderer {
                                     @Nullable TerminalSession terminalSession,
                                     boolean selected) {
         final TabStripMetrics metrics = mHost.metrics();
-        metrics.ensureDimens();
         final State state = State.forView(tabView);
         final boolean wasVisible = state.tabStatusVisible;
         updateSessionStatusState(state, terminalSession, selected);
         final TabProgressDrawable drawable = tabStatusDrawable(tabView, state);
         if (drawable != null) {
             final boolean running = state.tabStatusRunning;
-            drawable.setTabStatus(state.tabStatusColor,
-                running ? metrics.statusInsetPx() : metrics.finishedStatusInsetPx(),
-                running ? metrics.statusRadiusPx() : metrics.finishedStatusRadiusPx(),
-                running);
+            drawable.setTabStatus(state.tabStatusColor, running, metrics);
         }
         applyTitleContentDescription(state);
 
@@ -689,9 +679,7 @@ public final class TabStripRenderer {
         if (state != null) {
             final ValueAnimator shift = state.titleShiftAnimator;
             state.titleShiftAnimator = null;
-            if (shift != null) {
-                shift.cancel();
-            }
+            AnimatorUtils.cancel(shift);
             TabTitleLayoutRenderer.cancelTruncationTransition(state);
             state.titleTransition = null;
             state.titleFadeFraction = 0f;

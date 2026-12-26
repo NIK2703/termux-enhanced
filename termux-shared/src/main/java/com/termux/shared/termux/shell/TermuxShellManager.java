@@ -92,30 +92,23 @@ public class TermuxShellManager {
 
     public static synchronized int getAndIncrementAppShellNumberSinceAppStart() {
         // Keep value at MAX_VALUE on integer overflow and not 0, since not first shell
-        int curValue = appShellNumberSinceAppStart;
-        if (curValue < 0) {
-            curValue = Integer.MAX_VALUE;
-        }
-
-        appShellNumberSinceAppStart = curValue + 1;
-        if (appShellNumberSinceAppStart < 0) {
-            appShellNumberSinceAppStart = Integer.MAX_VALUE;
-        }
+        int curValue = appShellNumberSinceAppStart < 0
+            ? Integer.MAX_VALUE : appShellNumberSinceAppStart;
+        appShellNumberSinceAppStart = nextShellNumber(curValue);
         return curValue;
     }
 
     public static synchronized int getAndIncrementTerminalSessionNumberSinceAppStart() {
         // Keep value at MAX_VALUE on integer overflow and not 0, since not first shell
-        int curValue = terminalSessionNumberSinceAppStart;
-        if (curValue < 0) {
-            curValue = Integer.MAX_VALUE;
-        }
-
-        terminalSessionNumberSinceAppStart = curValue + 1;
-        if (terminalSessionNumberSinceAppStart < 0) {
-            terminalSessionNumberSinceAppStart = Integer.MAX_VALUE;
-        }
+        int curValue = terminalSessionNumberSinceAppStart < 0
+            ? Integer.MAX_VALUE : terminalSessionNumberSinceAppStart;
+        terminalSessionNumberSinceAppStart = nextShellNumber(curValue);
         return curValue;
+    }
+
+    private static int nextShellNumber(int curValue) {
+        int next = curValue + 1;
+        return next < 0 ? Integer.MAX_VALUE : next;
     }
 
 }

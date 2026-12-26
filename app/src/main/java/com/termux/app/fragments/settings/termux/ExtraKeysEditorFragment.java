@@ -15,7 +15,7 @@ import androidx.preference.SeekBarPreference;
 import androidx.preference.SwitchPreferenceCompat;
 
 import com.termux.R;
-import com.termux.app.TermuxActivity;
+import com.termux.app.TermuxActivityUtils;
 import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
 import com.termux.shared.termux.extrakeys.ExtraKeysConstants;
 import com.termux.shared.termux.extrakeys.ExtraKeysInfo;
@@ -56,13 +56,6 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         /** Custom key label; empty = auto-generated from the main action macro. */
         String display = "";
         private KeyCell() {}
-    }
-
-    /** One named profile: a list of prefixes + a JSON layout matrix. */
-    private static class SessionProfile {
-        final List<String> prefixes = new ArrayList<>();
-        String layout = ""; // extra-keys JSON matrix string
-        private SessionProfile() {}
     }
 
     private TermuxAppSharedPreferences mPrefs;
@@ -247,7 +240,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             if (mPreviewView != null) {
                 mPreviewView.setBaseFontSizeSp(size);
             }
-            TermuxActivity.updateTermuxActivityStyling(requireContext(), true);
+            TermuxActivityUtils.updateTermuxActivityStyling(requireContext(), true);
             return true;
         });
     }
@@ -281,7 +274,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
             mPrefs.setExtraKeysCompactLandscapeEnabled((Boolean) newValue);
             // Nothing on this screen shows the fold — just save and push the preference to the
             // live panel via a styling reload.
-            TermuxActivity.updateTermuxActivityStyling(requireContext(), false);
+            TermuxActivityUtils.updateTermuxActivityStyling(requireContext(), false);
             return true;
         });
     }
@@ -294,7 +287,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         }
         compactModePref.setOnPreferenceChangeListener((preference, newValue) -> {
             mPrefs.setExtraKeysCompactMode((String) newValue);
-            TermuxActivity.updateTermuxActivityStyling(requireContext(), false);
+            TermuxActivityUtils.updateTermuxActivityStyling(requireContext(), false);
             return true;
         });
     }
@@ -418,7 +411,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
     /** Rebuild the preview and reload the live extra-keys panel styling. */
     private boolean updatePreviewAndStyling(boolean recreateActivity) {
         rebuildPreview();
-        TermuxActivity.updateTermuxActivityStyling(requireContext(), recreateActivity);
+        TermuxActivityUtils.updateTermuxActivityStyling(requireContext(), recreateActivity);
         return true;
     }
 
@@ -1021,7 +1014,7 @@ public class ExtraKeysEditorFragment extends TermuxPreferenceFragmentBase {
         }
         // C7: a layout change does not alter the theme or night mode, so a full Activity recreate is
         // unnecessary — reloadActivityStyling(false) is enough and avoids losing editor state.
-        TermuxActivity.updateTermuxActivityStyling(requireContext(), false);
+        TermuxActivityUtils.updateTermuxActivityStyling(requireContext(), false);
     }
 
     public ExtraKeysEditorFragment() {}

@@ -252,8 +252,12 @@ public final class DirectoryPickerController {
         buildItems();
 
         final float hintHeight = measureHintHeight();
-        mLayout = DirectoryPickerLayout.compute(pageHeight, dp(PAD_DP), dp(GAP_DP), dp(HINT_PAD_DP),
-                anchorY, mItems.size(), hintHeight, dp(ROW_HEIGHT_DP));
+        final float padPx = TermuxActivityUtils.dpToPx(mActivity, PAD_DP);
+        final float gapPx = TermuxActivityUtils.dpToPx(mActivity, GAP_DP);
+        final float hintPadPx = TermuxActivityUtils.dpToPx(mActivity, HINT_PAD_DP);
+        final float rowHeightPx = TermuxActivityUtils.dpToPx(mActivity, ROW_HEIGHT_DP);
+        mLayout = DirectoryPickerLayout.compute(pageHeight, padPx, gapPx, hintPadPx,
+                anchorY, mItems.size(), hintHeight, rowHeightPx);
         mHighlight = -1;
 
         if (mView != null) {
@@ -409,7 +413,7 @@ public final class DirectoryPickerController {
     private float measureHintHeight() {
         final View hint = mHintContent;
         if (hint == null) {
-            return dp(HINT_FALLBACK_DP);
+            return TermuxActivityUtils.dpToPx(mActivity, HINT_FALLBACK_DP);
         }
         if (hint.getHeight() > 0) {
             return hint.getHeight();
@@ -421,7 +425,8 @@ public final class DirectoryPickerController {
         hint.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.AT_MOST),
                 View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
         final int measured = hint.getMeasuredHeight();
-        return measured > 0 ? measured : dp(HINT_FALLBACK_DP);
+        return measured > 0 ? measured
+                : TermuxActivityUtils.dpToPx(mActivity, HINT_FALLBACK_DP);
     }
 
     /**
@@ -498,9 +503,5 @@ public final class DirectoryPickerController {
                 ? view.getWidth()
                 : mActivity.getResources().getDisplayMetrics().widthPixels;
         view.setRevealedWidth(mRevealedFraction * width);
-    }
-
-    private float dp(int value) {
-        return TermuxActivityUtils.dpToPx(mActivity, value);
     }
 }

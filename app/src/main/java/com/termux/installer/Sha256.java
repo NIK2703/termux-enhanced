@@ -17,18 +17,36 @@ public final class Sha256 {
 
     public static String hexOfFile(Context context, File file) throws IOException {
         try {
-            MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] buffer = new byte[65536];
-            try (InputStream in = new FileInputStream(file)) {
-                int n;
-                while ((n = in.read(buffer)) != -1) {
-                    md.update(buffer, 0, n);
-                }
-            }
-            return bytesToHex(md.digest());
+            return digestFile(file, "SHA-256");
         } catch (NoSuchAlgorithmException e) {
             throw new IOException(context.getString(com.termux.R.string.error_sha256_not_available), e);
         }
+    }
+
+    /**
+     * Hex digest of {@code file} using {@code algorithm}, reporting
+     * {@code unavailableMessage} if the algorithm is unavailable.
+     */
+    public static String hexOfFile(File file, String algorithm, String unavailableMessage)
+            throws IOException {
+        try {
+            return digestFile(file, algorithm);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IOException(unavailableMessage, e);
+        }
+    }
+
+    private static String digestFile(File file, String algorithm)
+            throws IOException, NoSuchAlgorithmException {
+        MessageDigest md = MessageDigest.getInstance(algorithm);
+        byte[] buffer = new byte[65536];
+        try (InputStream in = new FileInputStream(file)) {
+            int n;
+            while ((n = in.read(buffer)) != -1) {
+                md.update(buffer, 0, n);
+            }
+        }
+        return bytesToHex(md.digest());
     }
 
     public static String bytesToHex(byte[] bytes) {

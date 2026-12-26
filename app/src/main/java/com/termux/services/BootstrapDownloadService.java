@@ -3,7 +3,6 @@ package com.termux.services;
 import com.termux.shared.CommonValues;
 
 import android.app.Notification;
-import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
@@ -20,10 +19,12 @@ import android.os.StatFs;
 
 import androidx.annotation.NonNull;
 
+import com.termux.app.TermuxActivityUtils;
 import com.termux.app.TermuxInstaller;
 import com.termux.installer.AbiUtils;
 import com.termux.installer.BootstrapSource;
 import com.termux.installer.Sha256;
+import com.termux.shared.notification.NotificationUtils;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -395,7 +396,7 @@ public class BootstrapDownloadService extends Service {
             .setAutoCancel(true)
             .setContentIntent(pi)
             .build();
-        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        NotificationManager nm = NotificationUtils.getNotificationManager(this);
         if (nm != null) {
             nm.notify(NOTIFICATION_ID, n);
         }
@@ -424,7 +425,7 @@ public class BootstrapDownloadService extends Service {
         }
 
         if (mForegroundMode && status != Status.SUCCESS && status != Status.FAILED) {
-            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            NotificationManager nm = NotificationUtils.getNotificationManager(this);
             if (nm != null)
             {
                 nm.notify(NOTIFICATION_ID, buildNotification(statusMsg, progressMsg, percent, indeterminate));
@@ -437,13 +438,8 @@ public class BootstrapDownloadService extends Service {
     }
 
     private void createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
-            if (nm != null) {
-                nm.createNotificationChannel(new NotificationChannel(CHANNEL_ID,
-                    getString(com.termux.R.string.bootstrap_download_channel_name), NotificationManager.IMPORTANCE_LOW));
-            }
-        }
+        NotificationUtils.setupNotificationChannel(this, CHANNEL_ID,
+            getString(com.termux.R.string.bootstrap_download_channel_name), NotificationManager.IMPORTANCE_LOW);
     }
 
     private Notification buildNotification(String title, String text, int percent, boolean indeterminate) {
@@ -457,7 +453,7 @@ public class BootstrapDownloadService extends Service {
             b = new Notification.Builder(this);
         }
 
-        Intent intent = new Intent(this, com.termux.app.TermuxActivity.class);
+        Intent intent = TermuxActivityUtils.newInstance(this);
         PendingIntent pi = createActivityPendingIntent(intent);
 
         return b.setContentTitle(title).setContentText(text)

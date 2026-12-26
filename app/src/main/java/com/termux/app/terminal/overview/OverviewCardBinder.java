@@ -18,7 +18,6 @@ import com.termux.app.terminal.shared.SessionTitleUtils;
 import com.termux.app.terminal.shared.TabProgressDrawable;
 import com.termux.app.terminal.shared.TabStatusResolver;
 import com.termux.app.terminal.ui.TermuxColorSchemeManager;
-import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
 
 /**
@@ -183,13 +182,8 @@ public final class OverviewCardBinder {
      */
     private void updateProgress(@NonNull SessionOverviewCardView.Card card,
                                 @NonNull TerminalSession session) {
-        final int state = session.getGhosttyProgressState();
-        final int value = session.getGhosttyProgressValue();
-        final TerminalColors colors = session.getEmulator() == null
-            ? null : session.getEmulator().mColors;
-        final int color = TerminalColors.getProgressColor(state, colors);
         if (card.render.tabBackground != null) {
-            card.render.tabBackground.setProgress(state, value, color);
+            card.render.tabBackground.setProgress(session);
             // The card pill uses the same leading status slot and the same OSC 7501-over-OSC 133
             // priority as the session tab strip.
             final TabStatusResolver.Status status = TabStatusResolver.resolve(session);

@@ -18,7 +18,6 @@ import androidx.preference.SeekBarPreference;
 import androidx.preference.SwitchPreferenceCompat;
 
 import com.termux.R;
-import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxActivityUtils;
 import com.termux.app.activities.SettingsActivity;
 import com.termux.app.bubble.TermuxBubbleManager;
@@ -111,7 +110,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             NightMode.setAppNightMode(val);
             Context ctx = getContext();
             if (ctx != null) {
-                TermuxActivity.updateTermuxActivityStyling(ctx, true);
+                TermuxActivityUtils.updateTermuxActivityStyling(ctx, true);
             }
             AppCompatActivity activity = (AppCompatActivity) getActivity();
             if (activity != null) {
@@ -155,7 +154,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             if (activity != null) {
                 // Applied to the window this screen is drawn in — in the bubble that means no
                 // preference, so the display is not rotated under it.
-                TermuxActivity.applyScreenOrientation(activity);
+                TermuxActivityUtils.applyScreenOrientation(activity);
             }
             return true;
         });
@@ -690,10 +689,6 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         });
     }
 
-    private interface PreferenceValueSetter<T> {
-        void set(T value);
-    }
-
     private static int clampToMax(int current, int max, PreferenceValueSetter<Integer> setter) {
         if (current > max) {
             current = max;
@@ -753,7 +748,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void updateStyling(boolean recreateActivity) {
         Context ctx = getContext();
         if (ctx != null) {
-            TermuxActivity.updateTermuxActivityStyling(ctx, recreateActivity);
+            TermuxActivityUtils.updateTermuxActivityStyling(ctx, recreateActivity);
         }
     }
 
@@ -810,7 +805,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             ColorSchemeUtils.showColorSchemeDialog(ctx, isNight, pref.getTitle(),
                 getString(R.string.error_styling_not_installed), () -> {
                     updateColorSchemeSummary(pref, isNight);
-                    TermuxActivity.updateTermuxActivityStyling(ctx, false);
+                    TermuxActivityUtils.updateTermuxActivityStyling(ctx, false);
                 }));
     }
 
@@ -827,7 +822,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             return;
         }
         slider.setOnPreferenceChangeListener((preference, newValue) -> {
-            TermuxActivity.updateTermuxActivityStyling(context, false);
+            TermuxActivityUtils.updateTermuxActivityStyling(context, false);
             return true;
         });
     }

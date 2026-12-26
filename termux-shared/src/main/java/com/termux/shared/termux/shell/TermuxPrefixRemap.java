@@ -5,6 +5,7 @@ import android.content.Context;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.shared.file.FileUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.TermuxConstants;
 
@@ -100,12 +101,7 @@ public final class TermuxPrefixRemap {
                 }
                 try (InputStream is = new FileInputStream(apkLib);
                      FileOutputStream os = new FileOutputStream(target)) {
-                    byte[] buf = new byte[65536];
-                    int n;
-                    while ((n = is.read(buf)) >= 0)
-                    {
-                        os.write(buf, 0, n);
-                    }
+                    FileUtils.copyStream(is, os);
                 }
                 target.setExecutable(true, false);
                 target.setReadable(true, false);

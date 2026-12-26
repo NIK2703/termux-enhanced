@@ -21,7 +21,6 @@ import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Layout;
-import android.text.SpannableString;
 import android.text.StaticLayout;
 import android.text.TextPaint;
 import android.text.TextUtils;
@@ -1861,8 +1860,7 @@ public final class TerminalView extends View {
      * transform is scaled, so touch mapping and damage stay aligned with the visible cells.</p>
      */
     private int rowToPixelTop(int externalRow) {
-        return Math.round(glyphYOffset()
-            + (externalRow - mTopRow) * visualRowHeight());
+        return getPointYForTopRow(externalRow, mTopRow);
     }
 
     /**
@@ -1972,9 +1970,7 @@ public final class TerminalView extends View {
         } else {
             state = mTermSession.getGhosttyProgressState();
             value = mTermSession.getGhosttyProgressValue();
-            final TerminalColors colors = mTermSession.getEmulator() == null
-                ? null : mTermSession.getEmulator().mColors;
-            color = TerminalColors.getProgressColor(state, colors);
+            color = TerminalColors.getProgressColorForSession(state, mTermSession);
         }
         final boolean visible =
             mDrawProgressStrip && state != TerminalSession.GHOSTTY_PROGRESS_STATE_NONE;
@@ -2717,8 +2713,7 @@ public final class TerminalView extends View {
         // position to the renderer or changes the scroller trajectory. The user speed setting
         // (dp/s) is converted to a multiplier of the platform maximum, while the friction
         // setting is passed directly to AospFlingScroller#setFriction.
-        final boolean appScrolled = mEmulator.isMouseTrackingActive()
-                || mEmulator.isAlternateBufferActive();
+        final boolean appScrolled = isAppScrolled();
         int minPx;
         int maxPx;
         if (appScrolled) {
@@ -2773,8 +2768,7 @@ public final class TerminalView extends View {
             stopFlingAnimation();
             return;
         }
-        final boolean appScrolled = mEmulator.isMouseTrackingActive()
-                || mEmulator.isAlternateBufferActive();
+        final boolean appScrolled = isAppScrolled();
         if (appScrolled != mFlingDeltaMode) {
             stopFlingAnimation();
             return;
@@ -3039,8 +3033,7 @@ public final class TerminalView extends View {
         if (rowsDown == 0 || mEmulator == null) {
             return;
         }
-        final boolean appScrolled = mEmulator.isMouseTrackingActive()
-                || mEmulator.isAlternateBufferActive();
+        final boolean appScrolled = isAppScrolled();
         final int transcriptRows = appScrolled ? 0
                 : mEmulator.getScreen().getActiveTranscriptRows();
         doRoutedScroll(event, rowsDown, appScrolled, transcriptRows);
@@ -3152,8 +3145,13 @@ public final class TerminalView extends View {
         invalidate();
     }
 
+    private boolean isAppScrolled() {
+        return mEmulator != null
+                && (mEmulator.isMouseTrackingActive() || mEmulator.isAlternateBufferActive());
+    }
+
     private boolean canOverdrag() {
-        return (this.mEmulator == null || this.mRenderer == null || this.mScrollbarDragging || isSelectingText() || this.mEmulator.isMouseTrackingActive() || this.mEmulator.isAlternateBufferActive() || this.mEmulator.getScreen().getActiveTranscriptRows() <= 0) ? false : true;
+        return (this.mEmulator == null || this.mRenderer == null || this.mScrollbarDragging || isSelectingText() || isAppScrolled() || this.mEmulator.getScreen().getActiveTranscriptRows() <= 0) ? false : true;
     }
 
     private boolean isAtHistoryTop() {
@@ -3307,7 +3305,7 @@ public final class TerminalView extends View {
         if (mEmulator == null) {
             return;
         }
-        if (mEmulator.isMouseTrackingActive() || mEmulator.isAlternateBufferActive()) {
+        if (isAppScrolled()) {
             return;
         }
         clampScrollRemainderAtBounds(mEmulator.getScreen().getActiveTranscriptRows());
@@ -3770,14 +3768,7 @@ public final class TerminalView extends View {
      * {@link #promptLabelOverlaps}. Check this before extracting and laying out its text.
      */
     private boolean promptLabelCenterAlreadyOccupied(float centerY) {
-        for (int index = 0; index < mPromptLabelOccupiedCount; index++) {
-            float top = mPromptLabelOccupied[index * 2];
-            float bottom = mPromptLabelOccupied[index * 2 + 1];
-            if (centerY > top && centerY < bottom) {
-                return true;
-            }
-        }
-        return false;
+        return promptLabelOverlaps(centerY, centerY);
     }
 
     /** Builds one cached preview label if it does not collide with an already placed label. */
@@ -3841,20 +3832,11 @@ public final class TerminalView extends View {
 
         // The layout stops at the first overflowing line, so its last line end is exactly the
         // longest prefix that still fits the allowed number of lines.
-        int end = full.getLineEnd(PROMPT_LABEL_MAX_LINES - 1);
-        if (end > 0 && end < source.length()
-                && Character.isHighSurrogate(source.charAt(end - 1))
-                && Character.isLowSurrogate(source.charAt(end))) {
-            end--;
-        }
-        while (end > 0 && Character.isWhitespace(source.charAt(end - 1))) {
-            end--;
-        }
-        if (end <= 0) {
+        final CharSequence faded = TextFade.fadeTailPrefix(
+            source, full.getLineEnd(PROMPT_LABEL_MAX_LINES - 1));
+        if (faded == null) {
             return null;
         }
-        SpannableString faded = new SpannableString(source.substring(0, end));
-        TextFade.fadeTail(faded, faded.length());
         return buildPromptLabelTextLayout(faded, maxTextWidth, PROMPT_LABEL_MAX_LINES,
             textPaint);
     }
@@ -5055,13 +5037,17 @@ public final class TerminalView extends View {
     private void applyScrollToBottomButtonLayoutParams(@NonNull View button) {
         int width = Math.max(0, mScrollbarWidth - 4);
         int height = Math.max(0, Math.round(dpToPx(SCROLL_TO_BOTTOM_BUTTON_HEIGHT_DP, mDensity)));
-        ViewGroup.LayoutParams params = button.getLayoutParams();
+        applyFixedViewSize(button, width, height);
+    }
+
+    private static void applyFixedViewSize(@NonNull View view, int width, int height) {
+        ViewGroup.LayoutParams params = view.getLayoutParams();
         if (params == null) {
-            button.setLayoutParams(new ViewGroup.LayoutParams(width, height));
+            view.setLayoutParams(new ViewGroup.LayoutParams(width, height));
         } else if (params.width != width || params.height != height) {
             params.width = width;
             params.height = height;
-            button.setLayoutParams(params);
+            view.setLayoutParams(params);
         }
     }
 
@@ -5362,16 +5348,7 @@ public final class TerminalView extends View {
     }
 
     private static void applyThumbLayoutParams(View thumb, int width) {
-        ViewGroup.LayoutParams params = thumb.getLayoutParams();
-        if (params == null) {
-            thumb.setLayoutParams(new ViewGroup.LayoutParams(
-                width, ViewGroup.LayoutParams.MATCH_PARENT));
-        } else if (params.width != width
-            || params.height != ViewGroup.LayoutParams.MATCH_PARENT) {
-            params.width = width;
-            params.height = ViewGroup.LayoutParams.MATCH_PARENT;
-            thumb.setLayoutParams(params);
-        }
+        applyFixedViewSize(thumb, width, ViewGroup.LayoutParams.MATCH_PARENT);
     }
 
     private final class ScrollbarThumbDrawable extends GradientDrawable {
@@ -5563,10 +5540,13 @@ public final class TerminalView extends View {
     }
 
     public int getPointY(int cy) {
-        return Math.round(((cy - this.mTopRow) * visualRowHeight()) + glyphYOffset());
+        return getPointYForTopRow(cy, mTopRow);
     }
 
-    /** View-y of the top edge of an external row when {@code topRow} is painted at the top. */
+    /**
+     * View-y of the top edge of an external row when {@code topRow} is painted at the top.
+     * Shared by every row-to-pixel y conversion.
+     */
     public int getPointYForTopRow(int cy, int topRow) {
         return Math.round(((cy - topRow) * visualRowHeight()) + glyphYOffset());
     }

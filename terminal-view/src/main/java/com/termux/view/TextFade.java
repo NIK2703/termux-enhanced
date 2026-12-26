@@ -1,12 +1,14 @@
 package com.termux.view;
 
 import android.text.Spannable;
+import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.TextPaint;
 import android.text.style.CharacterStyle;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 /**
  * Shared alpha-fade truncation used by tab titles, auto-complete rows, history popups and
@@ -35,6 +37,20 @@ public final class TextFade {
         view.setHorizontallyScrolling(false);
     }
 
+    /**
+     * Contract for a view whose lines were already wrapped by {@code TabTitleRenderer}: the
+     * fade contract plus no platform re-wrapping. The renderer inserts explicit line breaks and
+     * cuts every line to the measured width, but a near-full line can still be a fraction of a
+     * pixel wider when TextView lays it out again; TextView's word-aware wrapper then moves the
+     * whole last word to an extra line that {@code maxLines} hides. Horizontal scrolling makes
+     * each explicit line render as one line, so the platform cannot discard a word the renderer
+     * kept.
+     */
+    public static void applyPreWrappedContract(@NonNull TextView view) {
+        applyFadeContract(view);
+        view.setHorizontallyScrolling(true);
+    }
+
     private static final int[] TAIL_ALPHA = {255, 64, 128, 191}; // 25%, 50%, 75% from the edge
     private static final int[] HEAD_ALPHA = {255, 38, 77, 115};  // 15%, 30%, 45% from the edge
 
@@ -58,21 +74,7 @@ public final class TextFade {
      * fade nor consume a fade step.
      */
     public static void fadeTail(@NonNull Spannable text, int endExclusive) {
-        int spanEnd = Math.min(endExclusive, text.length());
-        int faded = 0;
-        while (faded < FADE_CHARS && spanEnd > 0) {
-            final int spanStart = Character.offsetByCodePoints(text, spanEnd, -1);
-            final char last = text.charAt(spanStart);
-            if (last == '\n' || last == '\r') {
-                break;
-            }
-            if (!Character.isWhitespace(last) && !Character.isSpaceChar(last)) {
-                faded++;
-                text.setSpan(new AlphaSpan(alphaForStep(faded)),
-                        spanStart, spanEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            }
-            spanEnd = spanStart;
-        }
+        fadeEdge(text, 0, endExclusive, -1, TAIL_ALPHA);
     }
 
     /**
@@ -81,21 +83,66 @@ public final class TextFade {
      * the first visible code point is the faintest.
      */
     public static void fadeHead(@NonNull Spannable text, int start, int endExclusive) {
-        int spanStart = Math.max(0, start);
+        fadeEdge(text, start, endExclusive, 1, HEAD_ALPHA);
+    }
+
+    /**
+     * Moves a prefix cut left so it does not split a surrogate pair or keep trailing
+     * whitespace, which would only add an invisible gap before the fade.
+     */
+    public static int trimPrefixCut(@NonNull String text, int end) {
+        int cut = Math.min(end, text.length());
+        if (cut > 0 && cut < text.length()
+                && Character.isHighSurrogate(text.charAt(cut - 1))
+                && Character.isLowSurrogate(text.charAt(cut))) {
+            cut--;
+        }
+        while (cut > 0 && Character.isWhitespace(text.charAt(cut - 1))) {
+            cut--;
+        }
+        return cut;
+    }
+
+    /**
+     * Builds the prefix of {@code text} ending at {@code end}, avoiding a split surrogate pair
+     * and trailing whitespace, with up to {@link #FADE_CHARS} visible code points faded.
+     * Returns {@code null} when no visible prefix remains.
+     */
+    @Nullable
+    public static Spannable fadeTailPrefix(@NonNull String text, int end) {
+        final int cut = trimPrefixCut(text, end);
+        if (cut <= 0) {
+            return null;
+        }
+        final SpannableString faded = new SpannableString(text.substring(0, cut));
+        fadeTail(faded, faded.length());
+        return faded;
+    }
+
+    /**
+     * Walks one code point at a time in {@code direction} from the cut edge while applying the
+     * fade alphas, stopping at a line break and leaving whitespace unfaded.
+     */
+    private static void fadeEdge(@NonNull Spannable text, int start, int endExclusive,
+                                 int direction, int[] alpha) {
         final int limit = Math.min(endExclusive, text.length());
+        int cursor = direction < 0 ? limit : Math.max(0, start);
+        final int bound = direction < 0 ? 0 : limit;
         int faded = 0;
-        while (faded < FADE_CHARS && spanStart < limit) {
-            final int spanEnd = Character.offsetByCodePoints(text, spanStart, 1);
-            final char first = text.charAt(spanStart);
-            if (first == '\n' || first == '\r') {
+        while (faded < FADE_CHARS && (direction < 0 ? cursor > bound : cursor < bound)) {
+            final int next = Character.offsetByCodePoints(text, cursor, direction);
+            final int spanStart = Math.min(cursor, next);
+            final int spanEnd = Math.max(cursor, next);
+            final char ch = text.charAt(spanStart);
+            if (ch == '\n' || ch == '\r') {
                 break;
             }
-            if (!Character.isWhitespace(first) && !Character.isSpaceChar(first)) {
+            if (!Character.isWhitespace(ch) && !Character.isSpaceChar(ch)) {
                 faded++;
-                text.setSpan(new AlphaSpan(headAlphaForStep(faded)),
+                text.setSpan(new AlphaSpan(alphaForTable(alpha, faded)),
                         spanStart, spanEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             }
-            spanStart = spanEnd;
+            cursor = next;
         }
     }
 

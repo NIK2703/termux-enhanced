@@ -4,7 +4,6 @@ import android.content.Context;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.Layout;
-import android.text.TextWatcher;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
@@ -14,6 +13,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.shared.activities.SimpleTextWatcher;
 import com.termux.terminal.TerminalSession;
 
 /**
@@ -102,11 +102,7 @@ public final class TextInputPanelController {
             // The panel is sized FROM the text, so every edit has to be able to resize it —
             // including the ones made for it: autocorrect, the clipboard paste, a suggestion
             // accepted by the autocomplete popup, and a draft restored for another tab.
-            mEditText.addTextChangedListener(new TextWatcher() {
-                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-
-                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
+            mEditText.addTextChangedListener(new SimpleTextWatcher() {
                 @Override public void afterTextChanged(Editable s) { updatePanelHeight(); }
             });
         }

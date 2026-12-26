@@ -543,18 +543,20 @@ public final class OverviewAddButtonMorphController {
                 returnTargetSession, endTranslationX);
         final float targetTranslationY = resolveTargetTranslationY(addButton, returning, toggle,
                 endTranslationY);
-        addButton.setTranslationX(
-                startTranslationX + (targetTranslationX - startTranslationX) * progress);
-        addButton.setTranslationY(
-                startTranslationY + (targetTranslationY - startTranslationY) * progress);
+        addButton.setTranslationX(SessionOverviewTransitionMath.lerp(
+                startTranslationX, targetTranslationX, progress));
+        addButton.setTranslationY(SessionOverviewTransitionMath.lerp(
+                startTranslationY, targetTranslationY, progress));
         ghost.setX(addButton.getX());
         ghost.setY(addButton.getY());
+        final float fadeIn = SessionOverviewTransitionMath.fadeIn(progress, 0.5f);
+        final float fadeOut = SessionOverviewTransitionMath.fadeIn(1f - progress, 0.5f);
         if (returning) {
-            addButton.setImageAlpha(Math.round(plusStartAlpha * fadeOut(progress)));
-            ghost.setAlpha(fadeIn(progress));
+            addButton.setImageAlpha(Math.round(plusStartAlpha * fadeOut));
+            ghost.setAlpha(fadeIn);
         } else {
-            ghost.setAlpha(fadeOut(progress));
-            addButton.setImageAlpha(Math.round(fadeIn(progress) * 255f));
+            ghost.setAlpha(fadeOut);
+            addButton.setImageAlpha(Math.round(fadeIn * 255f));
         }
     }
 
@@ -579,14 +581,6 @@ public final class OverviewAddButtonMorphController {
             return toggle.getY() - addButton.getTop();
         }
         return fallback;
-    }
-
-    private static float fadeIn(float progress) {
-        return progress <= 0.5f ? 0f : (progress - 0.5f) * 2f;
-    }
-
-    private static float fadeOut(float progress) {
-        return progress <= 0.5f ? 1f - progress * 2f : 0f;
     }
 
     private void finish(@NonNull ImageButton addButton,

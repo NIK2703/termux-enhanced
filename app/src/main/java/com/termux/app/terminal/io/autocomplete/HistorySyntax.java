@@ -44,26 +44,28 @@ final class HistorySyntax {
     static int activeSentenceStart(@NonNull CharSequence text, int caret) {
         int end = clampCaret(text, caret);
         int lineStart = activeLineStart(text, end);
-        int sentenceStart = lineStart;
-        while (sentenceStart < end && isWhitespace(text.charAt(sentenceStart))) {
-            sentenceStart++;
-        }
+        int sentenceStart = skipWhitespace(text, lineStart, end);
         int i = sentenceStart;
         while (i < end) {
             char c = text.charAt(i);
             if (isSentenceEnd(c)
                     && (i + 1 == end || isWhitespace(text.charAt(i + 1)))) {
-                int j = i + 1;
-                while (j < end && isWhitespace(text.charAt(j))) {
-                    j++;
-                }
-                sentenceStart = j;
-                i = j;
+                sentenceStart = skipWhitespace(text, i + 1, end);
+                i = sentenceStart;
             } else {
                 i++;
             }
         }
         return sentenceStart;
+    }
+
+    /** First index at or after {@code from} that is not whitespace, capped at {@code end}. */
+    private static int skipWhitespace(@NonNull CharSequence text, int from, int end) {
+        int i = from;
+        while (i < end && isWhitespace(text.charAt(i))) {
+            i++;
+        }
+        return i;
     }
 
     /**
@@ -116,7 +118,8 @@ final class HistorySyntax {
     static HistorySnapshot.Spans parseFullSpans(@NonNull String entry) {
         final int newline = entry.indexOf('\n');
         final int firstLineEnd = newline < 0 ? entry.length() : newline;
-        return new HistorySnapshot.Spans(firstLineEnd, fold(entry));
+        return new HistorySnapshot.Spans(firstLineEnd,
+                SuggestionEngine.fold(entry, 0, entry.length()));
     }
 
     /** Parse the trimmed sentence offsets for one entry. */
@@ -170,10 +173,7 @@ final class HistorySyntax {
             int pos = lineStart;
             while (pos < lineEnd) {
                 final int sentEnd = findSentenceEnd(entry, pos, lineEnd);
-                int sentStart = pos;
-                while (sentStart < sentEnd && isWhitespace(entry.charAt(sentStart))) {
-                    sentStart++;
-                }
+                int sentStart = skipWhitespace(entry, pos, sentEnd);
                 int trimmedEnd = sentEnd;
                 while (trimmedEnd > sentStart && isWhitespace(entry.charAt(trimmedEnd - 1))) {
                     trimmedEnd--;
@@ -184,23 +184,9 @@ final class HistorySyntax {
                 if (sentEnd >= lineEnd) {
                     break;
                 }
-                int next = sentEnd;
-                while (next < lineEnd && isWhitespace(entry.charAt(next))) {
-                    next++;
-                }
-                pos = next;
+                pos = skipWhitespace(entry, sentEnd, lineEnd);
             }
         }
-    }
-
-    /** Case-folded copy of {@code entry}, matching the per-character fold used by the engine. */
-    @NonNull
-    private static char[] fold(@NonNull String entry) {
-        char[] fold = new char[entry.length()];
-        for (int i = 0; i < entry.length(); i++) {
-            fold[i] = Character.toLowerCase(entry.charAt(i));
-        }
-        return fold;
     }
 
     private static int lineEnd(String entry, int[] starts, int line) {
@@ -219,11 +205,7 @@ final class HistorySyntax {
             if (sentEnd >= end) {
                 break;
             }
-            int next = sentEnd;
-            while (next < end && isWhitespace(entry.charAt(next))) {
-                next++;
-            }
-            pos = next;
+            pos = skipWhitespace(entry, sentEnd, end);
         }
         return count;
     }

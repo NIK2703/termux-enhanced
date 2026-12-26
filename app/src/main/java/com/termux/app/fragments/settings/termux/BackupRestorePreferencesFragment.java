@@ -30,9 +30,6 @@ import com.termux.shared.errors.Error;
 
 import java.io.Closeable;
 import java.io.IOException;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -112,11 +109,7 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     private void startBackupFileChooser() {
         startDocumentChooser(Intent.ACTION_CREATE_DOCUMENT, "application/gzip",
-            getDefaultBackupFilename(), REQUEST_CODE_BACKUP);
-    }
-
-    private String getDefaultBackupFilename() {
-        return timestampedFilename("termux-backup-", ".tar.gz");
+            TermuxActivityUtils.defaultContainerBackupFilename(), REQUEST_CODE_BACKUP);
     }
 
     private void startRestoreFileChooser() {
@@ -147,7 +140,7 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
 
     private void startBackupSettingsFileChooser() {
         startDocumentChooser(Intent.ACTION_CREATE_DOCUMENT, TermuxAppConstants.MimeTypes.ZIP,
-            getDefaultSettingsBackupFilename(), REQUEST_CODE_BACKUP_SETTINGS);
+            TermuxActivityUtils.defaultSettingsBackupFilename(), REQUEST_CODE_BACKUP_SETTINGS);
     }
 
     private void startRestoreSettingsFileChooser() {
@@ -168,17 +161,6 @@ public class BackupRestorePreferencesFragment extends TermuxPreferenceFragmentBa
             intent.putExtra(Intent.EXTRA_TITLE, defaultTitle);
         }
         startActivityForResult(intent, requestCode);
-    }
-
-    private String getDefaultSettingsBackupFilename() {
-        return timestampedFilename(TermuxSettingsBackupUtils.DEFAULT_FILENAME_PREFIX, ".zip");
-    }
-
-    private static String timestampedFilename(String prefix, String suffix) {
-        SimpleDateFormat dateFmt = new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-        SimpleDateFormat timeFmt = new SimpleDateFormat("HH-mm", Locale.US);
-        Date now = new Date();
-        return prefix + dateFmt.format(now) + "_" + timeFmt.format(now) + suffix;
     }
 
     // ---- Activity results ----

@@ -11,6 +11,8 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
+import com.termux.view.TextFade;
+
 /**
  * Measures, wraps and fades tab titles for the strip and the overview card.
  *
@@ -565,7 +567,7 @@ public final class TabTitleRenderer {
         private final int mWideWidth;
         private final int mNarrowWidth;
         @Nullable private final SpannableString mText;
-        @Nullable private final com.termux.view.TextFade.AlphaSpan[] mSpans;
+        @Nullable private final TextFade.AlphaSpan[] mSpans;
         @Nullable private final int[] mRanks;
         private final float mWideRank;
         private final float mNarrowRank;
@@ -577,7 +579,7 @@ public final class TabTitleRenderer {
 
         private TitleTransition(String source, int wideWidth, int narrowWidth,
                                 @Nullable SpannableString text,
-                                @Nullable com.termux.view.TextFade.AlphaSpan[] spans, @Nullable int[] ranks,
+                                @Nullable TextFade.AlphaSpan[] spans, @Nullable int[] ranks,
                                 float wideRank, float narrowRank, CharSequence wideEndpoint,
                                 CharSequence narrowEndpoint, boolean holdWide) {
             mSource = source;
@@ -622,8 +624,8 @@ public final class TabTitleRenderer {
                 index += Character.charCount(codePoint);
             }
             final int wideRank = visibleRank;
-            final com.termux.view.TextFade.AlphaSpan[] spans =
-                new com.termux.view.TextFade.AlphaSpan[spanCount];
+            final TextFade.AlphaSpan[] spans =
+                new TextFade.AlphaSpan[spanCount];
             final int[] ranks = new int[spanCount];
             final SpannableString text = new SpannableString(widePlain);
             visibleRank = 0;
@@ -634,8 +636,8 @@ public final class TabTitleRenderer {
                 if (isVisibleFadeCodePoint(codePoint)) {
                     visibleRank++;
                     if (visibleRank > threshold) {
-                        final com.termux.view.TextFade.AlphaSpan span =
-                            new com.termux.view.TextFade.AlphaSpan(255);
+                        final TextFade.AlphaSpan span =
+                            new TextFade.AlphaSpan(255);
                         text.setSpan(span, index, next, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                         spans[spanIndex] = span;
                         ranks[spanIndex] = visibleRank;
@@ -658,7 +660,7 @@ public final class TabTitleRenderer {
 
         /** Changes per-letter alphas for this frame; does nothing in the snap fallbacks. */
         public void applyFraction(float fraction) {
-            final com.termux.view.TextFade.AlphaSpan[] spans = mSpans;
+            final TextFade.AlphaSpan[] spans = mSpans;
             final int[] ranks = mRanks;
             if (spans == null || ranks == null) {
                 return;
@@ -736,26 +738,11 @@ public final class TabTitleRenderer {
      */
     @androidx.annotation.NonNull
     public static TitleRender buildFadedTitle(String text, int visibleEnd) {
-        // Do not split a surrogate pair.
-        if (visibleEnd > 0 && visibleEnd < text.length()
-                && Character.isHighSurrogate(text.charAt(visibleEnd - 1))
-                && Character.isLowSurrogate(text.charAt(visibleEnd))) {
-            visibleEnd--;
-        }
-        // Fade the last actual character, not trailing whitespace.
-        while (visibleEnd > 0 && Character.isWhitespace(text.charAt(visibleEnd - 1))) {
-            visibleEnd--;
-        }
-        if (visibleEnd <= 0) {
-            return new TitleRender("", true);
-        }
-
-        SpannableString visible = new SpannableString(text.substring(0, visibleEnd));
         // Shared with auto-complete rows and history popups: code points fade as one glyph
         // and spaces are skipped, so "... слабые м" fades "ы", "е" and "м" rather than
         // spending one of its three steps on the space.
-        TextFade.fadeTail(visible, visible.length());
-        return new TitleRender(visible, true);
+        final CharSequence visible = TextFade.fadeTailPrefix(text, visibleEnd);
+        return visible == null ? new TitleRender("", true) : new TitleRender(visible, true);
     }
 
     /**

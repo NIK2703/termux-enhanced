@@ -1,5 +1,7 @@
 package com.termux.app.terminal.overview;
 
+import com.termux.view.FiniteMath;
+
 /**
  * Pure geometry for the all-sessions overview.
  *
@@ -474,6 +476,6 @@ public final class SessionOverviewGridMath {
     }
 
     private static boolean isValidAspect(double aspect) {
-        return aspect > 0 && !Double.isNaN(aspect) && !Double.isInfinite(aspect);
+        return aspect > 0 && FiniteMath.isFinite(aspect);
     }
 }

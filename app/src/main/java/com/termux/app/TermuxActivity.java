@@ -37,7 +37,6 @@ import android.util.AttributeSet;
 import android.view.WindowInsets;
 import android.widget.LinearLayout;
 
-import androidx.core.graphics.Insets;
 import android.widget.ListView;
 import android.widget.RelativeLayout;
 import android.widget.TextView;
@@ -323,7 +322,8 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
                                       long durationMs) {
         final int state = session.getGhosttyProgressState();
         background.setStatusBarProgress(
-            state, session.getGhosttyProgressValue(), progressColorForState(session, state),
+            state, session.getGhosttyProgressValue(),
+            TerminalColors.getProgressColorForSession(state, session),
             statusBarHeight, durationMs);
         ownWindowProgressSession(session);
     }
@@ -1157,15 +1157,6 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
         return termuxPrefs().getString(TermuxAppConstants.Preferences.TAB_PANEL_POSITION, "top");
     }
 
-    /** Show the soft keyboard for {@code target} with an implicit show intent. */
-    private void showSoftKeyboardImplicit(@NonNull View target) {
-        android.view.inputmethod.InputMethodManager imm =
-                (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
-        if (imm != null) {
-            imm.showSoftInput(target, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
-        }
-    }
-
     /** Visibility change plus the pencil-icon refresh every such change needs. */
     /** End the cold-start "hide keyboard on startup" re-assert window, when the client exists. */
     private void cancelStartupSoftKeyboardReassert() {
@@ -1287,8 +1278,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         KeyboardUtils.setSoftInputModeAdjustResize(this);
 
         // Apply this window's rotation mode: the user's screen-orientation choice for the
-        // full-screen window, no preference at all for the bubble. See applyWindowOrientation().
-        applyWindowOrientation();
+        // full-screen window, no preference at all for the bubble.
+        TermuxActivityUtils.applyScreenOrientation(this);
         // Keep it in step if the user toggles the system rotation lock while this window is up.
         mRotationLockObserver = new TermuxActivityUtils.SystemRotationLockObserver(this);
 
@@ -1602,7 +1593,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (mRotationLockObserver != null) {
             mRotationLockObserver.start();
         }
-        applyWindowOrientation();
+        TermuxActivityUtils.applyScreenOrientation(this);
 
         // The channels the terminal's notifications go on, created here rather than at the first
         // post so a notification raised in the background already has one. NOT about the Android 13
@@ -1677,7 +1668,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // to avoid triggering setRequestedOrientation() on MIUI/HyperOS, which can
         // cause infinite recursion through AppCompatDelegateImpl.onConfigurationChanged().
         if (hasFocus && !mIsInvalidState) {
-            applyWindowOrientation();
+            TermuxActivityUtils.applyScreenOrientation(this);
 
             // Clipboard reads may be refused until the window has focus, so the value seen in
             // onResume can be a false "empty". Re-check now that the window is actually focused.
@@ -2462,7 +2453,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 // makes the window showable first.
                 KeyboardUtils.setSoftInputModeAdjustResize(this);
                 target.requestFocus();
-                showSoftKeyboardImplicit(target);
+                KeyboardUtils.showSoftKeyboard(this, target);
             } else {
                 // The user hid the keyboard before backgrounding (or it is disabled): keep it
                 // hidden.
@@ -3050,24 +3041,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             wm.removeCrossWindowBlurEnabledListener(mCrossWindowBlurListener);
         }
         mCrossWindowBlurListener = null;
-    }
-
-    /**
-     * Apply the user-selected screen orientation to the given activity.
-     * Reads "screen_orientation" from the "termux_prefs" file (written by the
-     * Settings screen-orientation list). Valid values: "sensor",
-     * "portrait_follow_sensor", "landscape_follow_sensor", "portrait", "landscape".
-     * Default is "sensor" on tablets (smallestScreenWidthDp >= 600) and "portrait"
-     * on phones. The system rotation lock outranks the preference; see
-     * {@link TermuxActivityUtils#applyScreenOrientation(Activity)}.
-     */
-    public static void applyScreenOrientation(@NonNull Activity activity) {
-        TermuxActivityUtils.applyScreenOrientation(activity);
-    }
-
-    /** Convert dp to pixels using the current display density. */
-    private int dpToPx(int dp) {
-        return TermuxActivityUtils.dpToPx(this, dp);
     }
 
     private void setMargins() {
@@ -3939,7 +3912,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 pagerLp.addRule(RelativeLayout.ABOVE, R.id.session_tabs_container);
             }
             tabsContainer.setPadding(tabsContainer.getPaddingLeft(), 0,
-                    tabsContainer.getPaddingRight(), dpToPx(2));
+                    tabsContainer.getPaddingRight(), TermuxActivityUtils.dpToPx(this, 2));
         } else {
             // Tabs at top; ViewPager fills between tabs and the bottom strip.
             // Keep the gap above the strip (status bar), drop the one below it
@@ -3949,7 +3922,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             {
                 pagerLp.addRule(RelativeLayout.BELOW, R.id.session_tabs_container);
             }
-            tabsContainer.setPadding(tabsContainer.getPaddingLeft(), dpToPx(2),
+            tabsContainer.setPadding(tabsContainer.getPaddingLeft(),
+                    TermuxActivityUtils.dpToPx(this, 2),
                     tabsContainer.getPaddingRight(), 0);
         }
 
@@ -4514,6 +4488,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             button.setPressed(true);
         }
 
+        /** Let an open history popup follow the finger and keep the pressed button highlighted. */
+        final boolean followHistoryPopup(@NonNull View button, @NonNull MotionEvent event) {
+            if (!mPopupCtrl.isHistoryPopupShowing()) {
+                return false;
+            }
+            button.setPressed(true);
+            mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
+            return true;
+        }
+
         abstract void onDown(@NonNull View button, @NonNull MotionEvent event);
         abstract void onMove(@NonNull View button, @NonNull MotionEvent event, int touchSlop);
 
@@ -4574,12 +4558,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     panelOpenAtDown, quickActionsEnabled)) {
                 showHistorySwipeIfTriggered(button, dx, dy, touchSlop);
             }
-            if (mPopupCtrl.isHistoryPopupShowing()) {
-                // Keep the button visually active (filled with the stroke colour) while the finger
-                // is still held, even though it has left the button.
-                button.setPressed(true);
-                mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
-            }
+            // Keep the button visually active (filled with the stroke colour) while the finger
+            // is still held, even though it has left the button.
+            followHistoryPopup(button, event);
         }
 
         /**
@@ -4776,16 +4757,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 moved = true;
             }
             openHistoryPopupOnSwipeUp(button, event, dx, dy, touchSlop);
-        }
-
-        /** Let the popup follow the finger, as with the pencil's swipe-up selection. */
-        private boolean followHistoryPopup(@NonNull View button, @NonNull MotionEvent event) {
-            if (!mPopupCtrl.isHistoryPopupShowing()) {
-                return false;
-            }
-            button.setPressed(true);
-            mPopupCtrl.updateHistoryHighlight(event.getRawX(), event.getRawY());
-            return true;
         }
 
         private void openHistoryPopupOnSwipeUp(@NonNull View button, @NonNull MotionEvent event,
@@ -5143,7 +5114,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (toggleButton.getVisibility() == View.VISIBLE
                 || isAddButtonReturnMorphActive()) {
             wantedMarginEnd += toggleButton.getLayoutParams().width
-                + dpToPx(INPUT_PANEL_ACTIONS_TOGGLE_GAP_DP);
+                + TermuxActivityUtils.dpToPx(this, INPUT_PANEL_ACTIONS_TOGGLE_GAP_DP);
         }
         if (params.getMarginEnd() != wantedMarginEnd) {
             params.setMarginEnd(wantedMarginEnd);
@@ -5303,7 +5274,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // whichever side that happens to be.
         final int wanted = mustClearScrollbar
                 ? computeSettledFloatingButtonMarginEnd(mTerminalView)
-                : dpToPx(TEXT_INPUT_PANEL_MARGIN_END_PLAIN_DP);
+                : TermuxActivityUtils.dpToPx(this, TEXT_INPUT_PANEL_MARGIN_END_PLAIN_DP);
         if (lp.getMarginEnd() == wanted) {
             return;
         }
@@ -5657,7 +5628,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         saveTextInputForCurrentSession();
         if (panelWasVisible && showKeyboard) {
-            editText.post(() -> showSoftKeyboardImplicit(editText));
+            editText.post(() -> KeyboardUtils.showSoftKeyboard(this, editText));
         }
     }
 
@@ -5937,7 +5908,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return surfaceBackground;
         }
         final int alpha = Math.round(255f * (100 - transparencyPercent) / 100f);
-        return (surfaceBackground & 0x00FFFFFF) | (alpha << 24);
+        return TermuxColorSchemeManager.withAlpha(surfaceBackground, alpha);
     }
 
     /**
@@ -6016,8 +5987,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             final int leftState = progressState(left);
             final int rightState = progressState(right);
             background.setStatusBarProgressPair(
-                leftState, progressValue(left), progressColorForState(left, leftState),
-                rightState, progressValue(right), progressColorForState(right, rightState),
+                leftState, progressValue(left),
+                TerminalColors.getProgressColorForSession(leftState, left),
+                rightState, progressValue(right),
+                TerminalColors.getProgressColorForSession(rightState, right),
                 pager.getPagerScrollOffset(), statusBarHeight);
             mWindowProgressPairActive = true;
             mWindowProgressPairLeft = left;
@@ -6053,7 +6026,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         final int state = session.getGhosttyProgressState();
         final int value = session.getGhosttyProgressValue();
-        final int color = progressColorForState(session, state);
+        final int color = TerminalColors.getProgressColorForSession(state, session);
         final boolean pairOwnsSession = mWindowProgressPairActive
             && (session == mWindowProgressPairLeft || session == mWindowProgressPairRight);
         if (mWindowProgressSuppressed) {
@@ -6156,13 +6129,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return compat.getInsets(WindowInsetsCompat.Type.statusBars()).top;
     }
 
-    /** Progress ink for the status bar, matching the live terminal strip's colours. */
-    private int progressColorForState(@Nullable TerminalSession session, int state) {
-        final TerminalColors colors = session == null || session.getEmulator() == null
-            ? null : session.getEmulator().mColors;
-        return TerminalColors.getProgressColor(state, colors);
-    }
-
     /** @return Cached panel/button background colour. */
     public int getButtonBg() { return mColorSchemeManager.getButtonBg(); }
     /** @return Cached panel/button active background colour. */
@@ -6246,10 +6212,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     private boolean isTextInputPanelOnScreen() {
         final View container = getTextInputPanelContainer();
         return container != null && container.getVisibility() == View.VISIBLE;
-    }
-
-    public void finishActivityIfNotFinishing() {
-        TermuxActivityUtils.finishActivityIfNotFinishing(this);
     }
 
     /**
@@ -6409,8 +6371,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     @NonNull
     private static StateListDrawable makeHighlightSelector(@NonNull TermuxColorSchemeManager csm) {
         int fg = csm.getSchemeForeground();
-        int highlight = Color.argb(0x26,
-                Color.red(fg), Color.green(fg), Color.blue(fg)); // scheme fg @15%
+        int highlight = TermuxColorSchemeManager.withAlpha(fg, 0x26); // scheme fg @15%
         return makeHighlightSelector(highlight);
     }
 
@@ -6577,16 +6538,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             title = getString(R.string.application_name);
         }
         return title;
-    }
-
-    /**
-     * Apply this window's rotation mode: the user's screen-orientation choice for the full-screen
-     * window, no preference at all for the bubble. The rule lives in
-     * {@link TermuxActivityUtils#applyScreenOrientation(Activity)} because it is shared with every
-     * other screen the bubble can show.
-     */
-    private void applyWindowOrientation() {
-        TermuxActivityUtils.applyScreenOrientation(this);
     }
 
     /**
@@ -7790,9 +7741,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             if (visible && mTextInputPanel != null) {
                 mTextInputPanel.updatePanelHeight();
             }
-            applyTextInputPanelBottomMargin(dpToPx(6));
+            applyTextInputPanelBottomMargin(TermuxActivityUtils.dpToPx(this, 6));
         } else {
-            applyTextInputPanelBottomMargin(dpToPx(4));
+            applyTextInputPanelBottomMargin(TermuxActivityUtils.dpToPx(this, 4));
         }
 
         applyExtraKeysToKeyboardVisibility(visible);
@@ -7884,7 +7835,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     textInput.requestFocus();
                     // Clear SOFT_INPUT_STATE_ALWAYS_HIDDEN so SHOW_IMPLICIT below is not ignored.
                     KeyboardUtils.setSoftInputModeAdjustResize(this);
-                    textInput.post(() -> showSoftKeyboardImplicit(textInput));
+                    textInput.post(() -> KeyboardUtils.showSoftKeyboard(this, textInput));
                 }
             } else {
                 // Save for THIS session (force: the panel is its authority at hide time).
@@ -8116,8 +8067,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private int overviewExtraKeysPanelSlidePx(@NonNull View panel) {
         final int height = panel.getHeight();
-        final int byHeight = height > 0 ? Math.round(height * 0.3f) : dpToPx(16);
-        return Math.max(dpToPx(8), Math.min(dpToPx(20), byHeight));
+        final int byHeight = height > 0
+                ? Math.round(height * 0.3f) : TermuxActivityUtils.dpToPx(this, 16);
+        return Math.max(TermuxActivityUtils.dpToPx(this, 8),
+                Math.min(TermuxActivityUtils.dpToPx(this, 20), byHeight));
     }
 
     /**
@@ -8299,7 +8252,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // Explicit show intent: ensure the window is not left in
             // SOFT_INPUT_STATE_ALWAYS_HIDDEN from a resume-with-hidden-intent.
             if (prepareSoftKeyboardForCurrentSession()) {
-                showSoftKeyboardImplicit(textInput);
+                KeyboardUtils.showSoftKeyboard(this, textInput);
             }
             return;
         }
@@ -8360,7 +8313,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         final View showTarget = mTerminalView != null ? mTerminalView : currentInput;
         if (showTarget != null) {
-            showSoftKeyboardImplicit(showTarget);
+            KeyboardUtils.showSoftKeyboard(this, showTarget);
         }
     }
 
@@ -8419,10 +8372,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             }
             view.requestFocus();
         }, 6);
-    }
-
-    public static void updateTermuxActivityStyling(Context context, boolean recreateActivity) {
-        TermuxActivityUtils.updateTermuxActivityStyling(context, recreateActivity);
     }
 
     private void registerTermuxActivityBroadcastReceiver() {
@@ -8592,20 +8541,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             mResumeIsStylingRebuild = true;
             TermuxActivity.this.recreate();
         }
-    }
-
-    public static void startTermuxActivity(@NonNull final Context context) {
-        TermuxActivityUtils.startTermuxActivity(context);
-    }
-
-    public static Intent newInstance(@NonNull final Context context) {
-        return TermuxActivityUtils.newInstance(context);
-    }
-
-    /** Start TermuxActivity and close all existing terminal sessions, opening a fresh one.
-     * Used after a data restore so the user does not keep stale sessions. */
-    public static void startTermuxActivityWithSessionReset(@NonNull final Context context) {
-        TermuxActivityUtils.startTermuxActivityWithSessionReset(context);
     }
 
     /**
@@ -8943,18 +8878,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 return;
             }
 
-            WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
-            Insets cutout = compat.getInsets(WindowInsetsCompat.Type.displayCutout());
-            if (cutout.left == 0 && cutout.top == 0 && cutout.right == 0 && cutout.bottom == 0) {
-                return;
-            }
-
-            Insets bars = compat.getInsets(WindowInsetsCompat.Type.systemBars());
-            setPadding(
-                    DisplayCutoutUtils.paddingWithoutCutout(cutout.left, bars.left, getPaddingLeft()),
-                    DisplayCutoutUtils.paddingWithoutCutout(cutout.top, bars.top, getPaddingTop()),
-                    DisplayCutoutUtils.paddingWithoutCutout(cutout.right, bars.right, getPaddingRight()),
-                    DisplayCutoutUtils.paddingWithoutCutout(cutout.bottom, bars.bottom, getPaddingBottom()));
+            DisplayCutoutUtils.removeCutoutPadding(this, insets);
         }
 
         /** Top up {@code paddingBottom} to the IME inset; never shrinks — see class doc. */

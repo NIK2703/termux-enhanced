@@ -94,31 +94,35 @@ public final class FontUtils {
      * @return The font file names, or {@code null} if Termux:Style is not installed / has no assets.
      */
     public static String[] listStylingFonts(Context context) {
-        Context stylingContext = ColorSchemeUtils.getStylingContext(context);
-        if (stylingContext == null) {
+        List<String> fonts = listStylingFontFiles(context);
+        if (fonts.isEmpty()) {
             return null;
         }
-        try {
-            String[] files = stylingContext.getAssets().list(STYLING_FONTS_ASSET_DIR);
-            if (files == null) {
-                return null;
-            }
-            List<String> fonts = new ArrayList<>();
-            for (String f : files) {
-                if (isSupportedFontFileName(f)) {
-                    fonts.add(f);
+        fonts.add(0, FONT_DEFAULT);
+        return fonts.toArray(new String[0]);
+    }
+
+    /** Sorted font asset names shipped by the installed Termux:Style app (possibly empty). */
+    @NonNull
+    private static List<String> listStylingFontFiles(Context context) {
+        final List<String> fonts = new ArrayList<>();
+        final Context stylingContext = ColorSchemeUtils.getStylingContext(context);
+        if (stylingContext != null) {
+            try {
+                String[] files = stylingContext.getAssets().list(STYLING_FONTS_ASSET_DIR);
+                if (files != null) {
+                    for (String f : files) {
+                        if (isSupportedFontFileName(f)) {
+                            fonts.add(f);
+                        }
+                    }
                 }
+            } catch (IOException e) {
+                Logger.logError(LOG_TAG, "Failed to list Termux:Style font assets: " + e.getMessage());
             }
-            if (fonts.isEmpty()) {
-                return null;
-            }
-            Collections.sort(fonts, String.CASE_INSENSITIVE_ORDER);
-            fonts.add(0, FONT_DEFAULT);
-            return fonts.toArray(new String[0]);
-        } catch (IOException e) {
-            Logger.logError(LOG_TAG, "Failed to list Termux:Style font assets: " + e.getMessage());
-            return null;
         }
+        Collections.sort(fonts, String.CASE_INSENSITIVE_ORDER);
+        return fonts;
     }
 
     /**
@@ -143,24 +147,7 @@ public final class FontUtils {
         Collections.sort(imported, String.CASE_INSENSITIVE_ORDER);
         fonts.addAll(imported);
 
-        Context stylingContext = ColorSchemeUtils.getStylingContext(context);
-        if (stylingContext != null) {
-            try {
-                String[] files = stylingContext.getAssets().list(STYLING_FONTS_ASSET_DIR);
-                if (files != null) {
-                    List<String> styling = new ArrayList<>();
-                    for (String f : files) {
-                        if (isSupportedFontFileName(f)) {
-                            styling.add(f);
-                        }
-                    }
-                    Collections.sort(styling, String.CASE_INSENSITIVE_ORDER);
-                    fonts.addAll(styling);
-                }
-            } catch (IOException e) {
-                Logger.logError(LOG_TAG, "Failed to list Termux:Style font assets: " + e.getMessage());
-            }
-        }
+        fonts.addAll(listStylingFontFiles(context));
 
         return fonts.toArray(new String[0]);
     }

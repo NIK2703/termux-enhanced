@@ -673,23 +673,91 @@ public final class TermuxActivityPopupController {
         }
 
         final int historySize = historySize();
-        final int expectedRows = Math.min(historySize,
-                TermuxAppConstants.History.MESSAGE_POPUP_LIMIT);
-        if (historySize == 0 || visibleHistoryRowCount() < expectedRows) {
-            // A deletion left the capped slice short; refill it from the older entries.
-            rebuildHistoryPopup();
+        if (historySize == 0) {
+            refreshEmptyHistoryContentInPlace();
+            resizeHistoryPopupAfterDeletion();
             return;
         }
 
         // Tags are list indices, so every later row shifts down by one.
         reindexHistoryRowTags(removedIndex);
+        refillHistoryRowsIfNeeded();
 
         if (typedTextMatches(message)) {
             // The typed text is no longer saved, so its Clear row must become Save + Clear.
-            rebuildHistoryPopup();
-            return;
+            replaceClearOnlyActionWithInputActions();
         }
         resizeHistoryPopupAfterDeletion();
+    }
+
+    private void refillHistoryRowsIfNeeded() {
+        if (mHistoryScroll == null) {
+            return;
+        }
+        final View child = mHistoryScroll.getChildAt(0);
+        if (!(child instanceof LinearLayout)) {
+            return;
+        }
+        final int expectedRows = Math.min(historySize(),
+                TermuxAppConstants.History.MESSAGE_POPUP_LIMIT);
+        final int visibleRows = visibleHistoryRowCount();
+        if (visibleRows >= expectedRows) {
+            return;
+        }
+        final int padH = mContext.getResources().getDimensionPixelSize(
+                R.dimen.history_popup_row_padding_horizontal);
+        final int padV = mContext.getResources().getDimensionPixelSize(
+                R.dimen.history_popup_row_padding_vertical);
+        mRowBuilder.insertMissingHistoryRows((LinearLayout) child, mHistoryInteractive,
+                padH, padV, expectedRows, visibleRows);
+    }
+
+    private void replaceClearOnlyActionWithInputActions() {
+        if (mHistoryScroll == null) {
+            return;
+        }
+        final View child = mHistoryScroll.getChildAt(0);
+        if (!(child instanceof LinearLayout)) {
+            return;
+        }
+        final int padV = mContext.getResources().getDimensionPixelSize(
+                R.dimen.history_popup_row_padding_vertical);
+        mRowBuilder.replaceClearOnlyRowWithInputActions((LinearLayout) child,
+                mHistoryInteractive, padV);
+    }
+
+    /** Re-render the popup body in place when the last entry was deleted (same window). */
+    private void refreshEmptyHistoryContentInPlace() {
+        if (mHistoryScroll == null) {
+            return;
+        }
+        final View child = mHistoryScroll.getChildAt(0);
+        if (!(child instanceof LinearLayout)) {
+            return;
+        }
+        final LinearLayout content = (LinearLayout) child;
+        content.removeAllViews();
+        mHistoryItemViews.clear();
+        mHistoryActionRow = null;
+        mHistorySaveActionView = null;
+        mHistoryAndActionView = null;
+        mHistoryClearActionView = null;
+        mHistoryHighlightIndex = -1;
+        mActiveHighlightView = null;
+
+        final String inputText = getInputFieldText();
+        final int padH = mContext.getResources().getDimensionPixelSize(
+                R.dimen.history_popup_row_padding_horizontal);
+        final int padV = mContext.getResources().getDimensionPixelSize(
+                R.dimen.history_popup_row_padding_vertical);
+        if (TextUtils.isEmpty(inputText)) {
+            mRowBuilder.addEmptyHistoryRow(content, padH, padV);
+        }
+        mRowBuilder.addInputActionRowIfNeeded(content, inputText, padH, padV);
+        if (mHistoryInteractive) {
+            bindInteractiveHistoryRows();
+        }
+        mHistoryScroll.scrollTo(0, 0);
     }
 
     private void removeHistoryRowHolder(@NonNull View row) {
@@ -756,24 +824,6 @@ public final class TermuxActivityPopupController {
         }
         int yOff = -(mHistoryAnchor.getHeight() + height + mHistoryPopupGapPx);
         mHistoryPopup.update(mHistoryAnchor, 0, yOff, mHistoryPopupWidthPx, height);
-    }
-
-    /** Rebuild after a deletion so the list, empty hint and action row are recomputed. */
-    private void rebuildHistoryPopup() {
-        final View anchor = mHistoryAnchor;
-        final boolean interactive = mHistoryInteractive;
-        final int generation = mHistoryPopupGeneration;
-        if (anchor == null || !isHistoryPopupShowing()) {
-            return;
-        }
-        anchor.post(() -> {
-            if (anchor.isAttachedToWindow()
-                    && generation == mHistoryPopupGeneration
-                    && isHistoryPopupShowing()
-                    && mHistoryAnchor == anchor) {
-                showMessageHistoryPopup(anchor, interactive);
-            }
-        });
     }
 
     /** Runs the action for the selected row; out-of-range and no-selection tags are no-ops. */
@@ -985,15 +1035,87 @@ public final class TermuxActivityPopupController {
             final int visibleCount = history.size();
             for (int i = visibleCount - 1; i >= 0; i--) {
                 final String message = history.get(i);
-                FadeTextView tv = new FadeTextView(mController.mContext);
-                tv.setMaxLines(2);
-                tv.setText(formatHistoryPreview(message));
-                styleHistoryRowText(tv, padH, padV);
-                tv.setClickable(true);
-                // Tag with the real history index so highlight/selection maps back.
-                tv.setTag(i);
+                FadeTextView tv = createHistoryMessageRow(message, i, padH, padV);
                 addFullWidthRow(content, interactive ? createSwipeableHistoryRow(tv) : tv);
                 mController.mHistoryItemViews.add(tv);
+            }
+        }
+
+        /** Build one message row view; the caller wraps and registers it. */
+        @NonNull
+        private FadeTextView createHistoryMessageRow(@NonNull String message, int index,
+                                                     int padH, int padV) {
+            FadeTextView tv = new FadeTextView(mController.mContext);
+            tv.setMaxLines(2);
+            tv.setText(formatHistoryPreview(message));
+            styleHistoryRowText(tv, padH, padV);
+            tv.setClickable(true);
+            // Tag with the real history index so highlight/selection maps back.
+            tv.setTag(index);
+            return tv;
+        }
+
+        /**
+         * Refill the visible slice after deleting one row without reopening the popup.
+         * New entries are older rows from the bounded history view, inserted at the
+         * top of the message block (newest stays at the bottom).
+         */
+        private void insertMissingHistoryRows(@NonNull LinearLayout content, boolean interactive,
+                                              int padH, int padV, int expectedRows,
+                                              int existingRows) {
+            final java.util.List<String> history = mController.mHistoryEntries;
+            if (history == null) {
+                return;
+            }
+            final int insertBase = mController.hasHistoryEntries() ? 2 : 0;
+            int added = 0;
+            for (int i = expectedRows - 1; i >= existingRows; i--) {
+                if (i < 0 || i >= history.size()) {
+                    continue;
+                }
+                final String message = history.get(i);
+                FadeTextView tv = createHistoryMessageRow(message, i, padH, padV);
+                View row = interactive ? createSwipeableHistoryRow(tv) : tv;
+                content.addView(row, insertBase + added, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+                mController.mHistoryItemViews.add(tv);
+                if (interactive) {
+                    mController.bindIndexedMessageRow(tv, i);
+                }
+                added++;
+            }
+        }
+
+        /** Replace the Clear-only action row with Save + Clear after its message was deleted. */
+        private void replaceClearOnlyRowWithInputActions(@NonNull LinearLayout content,
+                                                         boolean interactive, int padV) {
+            View old = null;
+            for (View view : mController.mHistoryItemViews) {
+                final Object tag = view.getTag();
+                if (tag instanceof Integer && (Integer) tag == MESSAGE_HISTORY_CLEAR_ONLY_TAG) {
+                    old = view;
+                    break;
+                }
+            }
+            if (old == null) {
+                return;
+            }
+            final int index = content.indexOfChild(old);
+            if (index >= 0) {
+                content.removeViewAt(index);
+            }
+            mController.mHistoryItemViews.remove(old);
+            View actionRow = createInputHistoryActionRow(padV);
+            if (index >= 0) {
+                content.addView(actionRow, index, new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT));
+            } else {
+                addFullWidthRow(content, actionRow);
+            }
+            if (interactive) {
+                mController.bindInteractiveInputHistoryActionRow();
             }
         }
 

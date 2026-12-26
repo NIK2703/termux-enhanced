@@ -295,23 +295,8 @@ public class TermuxSessionTabsController {
             }
 
             @Override
-            public int statusInsetPx() {
-                return mMetrics.statusInsetPxEnsured();
-            }
-
-            @Override
-            public int statusRadiusPx() {
-                return mMetrics.statusRadiusPxEnsured();
-            }
-
-            @Override
-            public int finishedStatusInsetPx() {
-                return mMetrics.finishedStatusInsetPxEnsured();
-            }
-
-            @Override
-            public int finishedStatusRadiusPx() {
-                return mMetrics.finishedStatusRadiusPxEnsured();
+            public TabStripMetrics metrics() {
+                return mMetrics;
             }
         });
 

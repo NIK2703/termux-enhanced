@@ -66,7 +66,7 @@ public final class OverviewAppearanceAnimation {
                 SessionOverviewTransitionMath.ADD_APPEAR_DURATION_MS);
         animator.addUpdateListener(animation -> {
             final float progress = (float) animation.getAnimatedValue();
-            view.setAlpha(fromAlpha * (1f - progress));
+            view.setAlpha(SessionOverviewTransitionMath.lerp(fromAlpha, 0f, progress));
             final float scale = SessionOverviewTransitionMath.lerp(
                     fromScale, SessionOverviewTransitionMath.ADD_APPEAR_START_SCALE, progress);
             view.setScaleX(scale);

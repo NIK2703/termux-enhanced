@@ -9,7 +9,7 @@ import androidx.annotation.Nullable;
 
 import com.termux.app.terminal.shared.FadeTextViewBase;
 import com.termux.app.terminal.shared.TabTitleRenderer;
-import com.termux.app.terminal.shared.TextFade;
+import com.termux.view.TextFade;
 
 /**
  * Tab title that fades the last visible characters instead of drawing an ellipsis.

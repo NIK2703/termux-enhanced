@@ -15,6 +15,8 @@ import android.view.View;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
+import com.termux.app.terminal.ui.TermuxColorSchemeManager;
+
 import java.util.ArrayList;
 import java.util.List;
 
@@ -487,7 +489,7 @@ public final class DirectoryPickerView extends View {
      */
     @NonNull
     private static LinearGradient makeEdgeShader(float width, int color) {
-        final int transparent = color & 0x00FFFFFF;
+        final int transparent = TermuxColorSchemeManager.withAlpha(color, 0);
         return new LinearGradient(0f, 0f, width, 0f, transparent, color,
                 Shader.TileMode.CLAMP);
     }

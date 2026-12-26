@@ -1192,11 +1192,7 @@ public final class SessionPagerManager {
                     if (mForcedPickPending) {
                         mActivity.setTerminalPageSwitchInProgress(true);
                     } else if (!mSwitchCoordinator.hasPending()) {
-                        mTerminalPager.post(() -> {
-                            if (!mSwitchCoordinator.hasPending()) {
-                                mActivity.setTerminalPageSwitchInProgress(false);
-                            }
-                        });
+                        postClearSwitchGuardWhenIdle();
                     }
                     // Otherwise the prepared landing (or its abort callback) clears the guard
                     // after the deferred focus/IME apply, never inside the settle.
@@ -2115,11 +2111,7 @@ public final class SessionPagerManager {
             // session, so this early return can be the only landing callback. Release the
             // page-switch guard here too, or the tab strip stays locked after the drop.
             if (!mSwitchCoordinator.hasPending()) {
-                mTerminalPager.post(() -> {
-                    if (!mSwitchCoordinator.hasPending()) {
-                        mActivity.setTerminalPageSwitchInProgress(false);
-                    }
-                });
+                postClearSwitchGuardWhenIdle();
             }
         }
         return true;

@@ -26,8 +26,8 @@ import java.util.HashSet;
 
 import com.termux.R;
 import com.termux.app.terminal.ui.TermuxColorSchemeManager;
-import com.termux.app.terminal.shared.TextFade;
 import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
+import com.termux.view.TextFade;
 import com.termux.app.terminal.shared.SwipeDeleteMath;
 
 /**
@@ -994,15 +994,21 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         for (int i = 0; i < mCandidates.size(); i++) {
             mSeenSet.add(SuggestionEngine.foldedKey(mCandidates.get(i).text));
         }
+        scanCandidates(text, mTypedLineStart, lineLen, mTypedTailStart, tailLen, maxCount);
+        return mCandidates.size() != beforeTopUp;
+    }
+
+    /** Scan the snapshot from the current scan position into the candidate list. */
+    private void scanCandidates(@NonNull CharSequence text, int lineStart, int lineLen,
+            int tailStart, int tailLen, int maxCount) {
         if (mSentenceSuggestionsEnabled) {
-            SuggestionEngine.scan(mSnapshot, text, mTypedLineStart, lineLen,
-                    mTypedTailStart, tailLen, maxCount, mScanPos, mCandidates, mSeenSet);
+            SuggestionEngine.scan(mSnapshot, text, lineStart, lineLen, tailStart, tailLen,
+                    maxCount, mScanPos, mCandidates, mSeenSet);
         } else {
-            SuggestionEngine.scanFullOnly(mSnapshot, text, mTypedLineStart, lineLen,
+            SuggestionEngine.scanFullOnly(mSnapshot, text, lineStart, lineLen,
                     maxCount, mScanPos, mCandidates, mSeenSet);
         }
         mScannedAll = mScanPos.atEnd;
-        return mCandidates.size() != beforeTopUp;
     }
 
     /** Rebuild the candidate list from scratch for the line prefix and active sentence. */
@@ -1012,14 +1018,7 @@ public final class AutoCompleteController implements AutoCompleteDataProvider {
         clearScanState();
         setTypedBases(lineStart, lineLen, tailStart, tailLen);
         mSeenSet.clear();
-        if (mSentenceSuggestionsEnabled) {
-            SuggestionEngine.scan(mSnapshot, text, lineStart, lineLen, tailStart, tailLen,
-                    maxCount, mScanPos, mCandidates, mSeenSet);
-        } else {
-            SuggestionEngine.scanFullOnly(mSnapshot, text, lineStart, lineLen,
-                    maxCount, mScanPos, mCandidates, mSeenSet);
-        }
-        mScannedAll = mScanPos.atEnd;
+        scanCandidates(text, lineStart, lineLen, tailStart, tailLen, maxCount);
         rebuildSuggestionStrings();
     }
 

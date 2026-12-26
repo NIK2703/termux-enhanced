@@ -78,7 +78,10 @@ public class KeyboardUtils {
         InputMethodManager inputMethodManager = getInputMethodManager(context, view);
         if (inputMethodManager != null)
         {
-            inputMethodManager.hideSoftInputFromWindow(view.getWindowToken(), 0);
+            final android.os.IBinder token = view.getWindowToken();
+            if (token != null) {
+                inputMethodManager.hideSoftInputFromWindow(token, 0);
+            }
         }
     }
 

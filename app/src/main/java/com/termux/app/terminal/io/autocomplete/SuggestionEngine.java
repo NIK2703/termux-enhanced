@@ -349,12 +349,7 @@ final class SuggestionEngine {
     /** Case-folded dedup key using the same per-char fold as matching. */
     @NonNull
     static String foldedKey(@NonNull CharSequence text) {
-        final int len = text.length();
-        final char[] folded = new char[len];
-        for (int i = 0; i < len; i++) {
-            folded[i] = Character.toLowerCase(text.charAt(i));
-        }
-        return new String(folded);
+        return new String(fold(text, 0, text.length()));
     }
 
     /** True when the pre-folded history window starts with the pre-folded typed prefix. */

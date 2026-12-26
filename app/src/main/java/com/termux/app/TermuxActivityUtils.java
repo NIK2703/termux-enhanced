@@ -20,6 +20,9 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
 
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -258,6 +261,23 @@ public final class TermuxActivityUtils {
             .setTitle(R.string.backup_restore_dialog_title)
             .setMessage(messageRes)
             .setPositiveButton(android.R.string.ok, (d, which) -> onConfirm.run()));
+    }
+
+    /** Default document-picker filename for a container backup. */
+    public static String defaultContainerBackupFilename() {
+        return timestampedFilename("termux-backup-", ".tar.gz");
+    }
+
+    /** Default document-picker filename for a settings backup. */
+    public static String defaultSettingsBackupFilename() {
+        return timestampedFilename(TermuxSettingsBackupUtils.DEFAULT_FILENAME_PREFIX, ".zip");
+    }
+
+    private static String timestampedFilename(@NonNull String prefix, @NonNull String suffix) {
+        final Date now = new Date();
+        final String timestamp = new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now)
+            + "_" + new SimpleDateFormat("HH-mm", Locale.US).format(now);
+        return prefix + timestamp + suffix;
     }
 
     /**

@@ -475,7 +475,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         if (service == null || service.wantsToStop()) {
             // The service wants to stop as soon as possible.
-            mActivity.finishActivityIfNotFinishing();
+            TermuxActivityUtils.finishActivityIfNotFinishing(mActivity);
             return;
         }
 
@@ -1822,7 +1822,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         int size = service.getTermuxSessionsSize();
         if (size == 0) {
             // There are no sessions to show, so finish the activity.
-            mActivity.finishActivityIfNotFinishing();
+            TermuxActivityUtils.finishActivityIfNotFinishing(mActivity);
         } else {
             // For a background close the target is the session the user is on: its page may shift
             // index (the closed tab was to its left), so the sync still has to re-anchor the

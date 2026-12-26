@@ -14,6 +14,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.app.terminal.ui.TermuxColorSchemeManager;
 
 import java.lang.reflect.Method;
 
@@ -132,7 +133,7 @@ public final class FloatingControlStyles {
             return;
         }
         textInput.setTextColor(textColor);
-        textInput.setHintTextColor((textColor & 0x00FFFFFF) | 0x80000000);
+        textInput.setHintTextColor(TermuxColorSchemeManager.withAlpha(textColor, 0x80));
         textInput.setHighlightColor(highlightColor);
         tintSelectionHandles(textInput, textColor);
     }

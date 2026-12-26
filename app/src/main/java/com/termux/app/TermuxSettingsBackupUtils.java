@@ -191,7 +191,7 @@ public final class TermuxSettingsBackupUtils {
     private static void matchFallbackEntry(Context context, ZipInputStream zis,
                                            String normalizedName, ImportStats stats)
             throws IOException {
-        String basename = getBasename(normalizedName);
+        String basename = FileUtils.getFileBasename(normalizedName);
         if (handleFallbackManifest(zis, basename, stats)
                 || handleFallbackConfig(zis, basename, stats)
                 || handleFallbackMarker(context, zis, basename, stats)
@@ -380,11 +380,6 @@ public final class TermuxSettingsBackupUtils {
     // ------------------------------------------------------------------
     // Fallback helpers
     // ------------------------------------------------------------------
-
-    private static String getBasename(String path) {
-        int idx = path.lastIndexOf('/');
-        return idx >= 0 ? path.substring(idx + 1) : path;
-    }
 
     private static boolean isConfigBasename(String basename) {
         return "colors.properties".equals(basename)

@@ -6,7 +6,6 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -22,9 +21,9 @@ import com.termux.app.TermuxActivityUtils;
 import com.termux.app.TermuxLocaleUtils;
 import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
 import com.termux.shared.activities.ReportActivity;
-import com.termux.shared.file.FileUtils;
 import com.termux.shared.models.ReportInfo;
 import com.termux.shared.termux.models.UserAction;
+import com.termux.shared.termux.notification.TermuxReportNotificationUtils;
 import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.android.PackageUtils;
 import com.termux.shared.android.AndroidUtils;
@@ -33,6 +32,7 @@ import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.activity.media.AppCompatActivityUtils;
 import com.termux.shared.theme.NightMode;
+import com.termux.shared.theme.ThemeUtils;
 import com.termux.shared.view.DisplayCutoutUtils;
 
 public class SettingsActivity extends AppCompatActivity {
@@ -166,8 +166,7 @@ public class SettingsActivity extends AppCompatActivity {
         // In light theme the header is light, so force dark status-bar text/icons (API 23+); in
         // night theme keep the default light text.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                && (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
-                    != Configuration.UI_MODE_NIGHT_YES)
+                && !ThemeUtils.isNightModeEnabled(this))
         {
             visibility |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
         }
@@ -237,9 +236,7 @@ public class SettingsActivity extends AppCompatActivity {
                             ReportInfo reportInfo = new ReportInfo(userActionName,
                                 TermuxConstants.TERMUX_APP.TERMUX_SETTINGS_ACTIVITY_NAME, title);
                             reportInfo.setReportString(aboutString.toString());
-                            reportInfo.setReportSaveFileLabelAndPath(userActionName,
-                                Environment.getExternalStorageDirectory() + "/" +
-                                    FileUtils.sanitizeFileName(TermuxConstants.TERMUX_APP_NAME + "-" + userActionName + ".log", true, true));
+                            TermuxReportNotificationUtils.setReportSaveFileLabelAndPath(reportInfo, userActionName);
 
                             ReportActivity.startReportActivity(context, reportInfo);
                         }

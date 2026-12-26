@@ -220,6 +220,18 @@ public final class TabStripMetrics {
         return statusRadiusPx();
     }
 
+    /** Left inset of the status ink for a running spinner or a finished dot. */
+    public int statusInsetPx(boolean running) {
+        ensureDimens();
+        return running ? mStatusInsetPx : mFinishedStatusInsetPx;
+    }
+
+    /** Radius of the status ink for a running spinner or a finished dot. */
+    public int statusRadiusPx(boolean running) {
+        ensureDimens();
+        return running ? statusRadiusPx() : finishedStatusRadiusPx();
+    }
+
     /** Left inset of the smaller finished-status dot inside the tab. */
     public int finishedStatusInsetPx() {
         return mFinishedStatusInsetPx;

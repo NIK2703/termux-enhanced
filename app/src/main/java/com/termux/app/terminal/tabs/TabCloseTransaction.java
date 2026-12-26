@@ -112,18 +112,17 @@ public final class TabCloseTransaction {
 
     /** True while at least one close drives a tab width frame by frame. */
     public boolean hasWidthClose() {
-        for (int i = 0, n = mCloseRuns.size(); i < n; i++) {
-            if (mCloseRuns.get(i).mode == CloseMode.WIDTH_COLLAPSE) {
-                return true;
-            }
-        }
-        return false;
+        return hasClose(CloseMode.WIDTH_COLLAPSE);
     }
 
     /** True while at least one fitted, centred close is in flight. */
     public boolean hasFittedClose() {
+        return hasClose(CloseMode.FITTED_CENTERED);
+    }
+
+    private boolean hasClose(CloseMode mode) {
         for (int i = 0, n = mCloseRuns.size(); i < n; i++) {
-            if (mCloseRuns.get(i).mode == CloseMode.FITTED_CENTERED) {
+            if (mCloseRuns.get(i).mode == mode) {
                 return true;
             }
         }

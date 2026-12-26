@@ -12,6 +12,7 @@ import com.termux.view.support.AnimatorUtils;
 import com.termux.app.TermuxAppConstants;
 import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.shared.TabProgressDrawable;
+import com.termux.app.terminal.shared.TabStripMetrics;
 import com.termux.app.terminal.ui.TermuxColorSchemeManager;
 import com.termux.terminal.TerminalSession;
 
@@ -47,17 +48,8 @@ public final class TabBackgroundRenderer {
 
         int overlayShadowColor();
 
-        /** Left inset of the large status ink (working spinner) inside a tab. */
-        int statusInsetPx();
-
-        /** Radius of the large status ink. */
-        int statusRadiusPx();
-
-        /** Left inset of the smaller finished/error/idle dot. */
-        int finishedStatusInsetPx();
-
-        /** Radius of the smaller finished/error/idle dot. */
-        int finishedStatusRadiusPx();
+        /** Strip geometry used to size the leading status ink. */
+        TabStripMetrics metrics();
     }
 
     private static final AccelerateDecelerateInterpolator ACCELERATE_DECELERATE =
@@ -132,9 +124,7 @@ public final class TabBackgroundRenderer {
         }
         final ValueAnimator animator = state.bgAnimator;
         state.bgAnimator = null;
-        if (animator != null) {
-            animator.cancel();
-        }
+        AnimatorUtils.cancel(animator);
     }
 
     /**
@@ -276,10 +266,8 @@ public final class TabBackgroundRenderer {
         if (state != null) {
             drawable.setProgress(state.progressState, state.progressValue, state.progressColor);
             final boolean running = state.tabStatusRunning;
-            drawable.setTabStatus(state.tabStatusColor,
-                running ? mHost.statusInsetPx() : mHost.finishedStatusInsetPx(),
-                running ? mHost.statusRadiusPx() : mHost.finishedStatusRadiusPx(),
-                running);
+            final TabStripMetrics metrics = mHost.metrics();
+            drawable.setTabStatus(state.tabStatusColor, running, metrics);
         } else {
             drawable.setTabStatus(Color.TRANSPARENT, 0f, 0f, false);
         }

@@ -8,6 +8,7 @@ import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TextStyle;
+import com.termux.view.ColorBlend;
 
 /**
  * Caches all UI colours derived from the terminal colour scheme and panel transparency prefs.
@@ -289,14 +290,7 @@ public final class TermuxColorSchemeManager {
         if (alpha == 0) {
             return background;
         }
-        if (alpha == 255) {
-            return overlay;
-        }
-        int invAlpha = 255 - alpha;
-        int r = (Color.red(background) * invAlpha + Color.red(overlay) * alpha) / 255;
-        int g = (Color.green(background) * invAlpha + Color.green(overlay) * alpha) / 255;
-        int b = (Color.blue(background) * invAlpha + Color.blue(overlay) * alpha) / 255;
-        return Color.rgb(r, g, b);
+        return ColorBlend.composite(background, overlay, alpha);
     }
 
     /**

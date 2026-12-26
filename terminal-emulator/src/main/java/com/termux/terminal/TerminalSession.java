@@ -402,12 +402,8 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                 applyTerminalSize(columns, rows, cellWidthPixels, cellHeightPixels);
                 boolean queued = false;
                 if (mGhosttySessionWorker != null) {
-                    mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
-                    if (synchronousGhosttyResize) {
-                        applySynchronousGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels);
-                    } else {
-                        queued = true;
-                    }
+                    queued = enqueueGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels,
+                            synchronousGhosttyResize);
                 }
                 if (mIoHandler != null) {
                     mIoHandler.onResize(columns, rows, cellWidthPixels, cellHeightPixels);
@@ -424,15 +420,22 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             }
             if (mGhosttySessionWorker != null) {
                 GhosttyLog.debug("Enqueuing Ghostty resize pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
-                mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
-                if (synchronousGhosttyResize) {
-                    applySynchronousGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels);
-                    return false;
-                }
-                return true;
+                return enqueueGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels,
+                        synchronousGhosttyResize);
             }
             return false;
         }
+    }
+
+    /** Feed a resize to the Ghostty worker and apply it synchronously when requested. */
+    private boolean enqueueGhosttyResize(int columns, int rows, int cellWidthPixels,
+                                         int cellHeightPixels, boolean synchronousGhosttyResize) {
+        mGhosttySessionWorker.resize(columns, rows, cellWidthPixels, cellHeightPixels);
+        if (synchronousGhosttyResize) {
+            applySynchronousGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels);
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -500,16 +503,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                     // grid with an old cursor position or clamp the scroll against old dimensions.
                     // Mode and kitty flags are left to the worker so its synchronized-output
                     // transition tracking still sees the previous mode bits.
-                    mLastKnownGhosttyTranscriptRows = content.getActiveTranscriptRows();
-                    mLastKnownActiveRows = content.getActiveRows();
-                    mGhosttyCursorVisible = content.isCursorEnabled();
-                    mGhosttyCursorRow = content.getCursorRow();
-                    mGhosttyCursorCol = content.getCursorCol();
-                    mGhosttyCursorStyle = content.getCursorStyle();
-                    mGhosttyCursorOverrideColor = content.getCursorOverrideColor();
-                    mGhosttyPromptStartRow = content.getPromptStartRow();
-                    mGhosttyLastCommandExitCode = content.getLastCommandExitCode();
-                    mGhosttyLastCommandGeneration = content.getLastCommandGeneration();
+                    syncGhosttyContentState(content);
                     // The frame above is complete, but the worker's next publication must also be one:
                     // a partial delta built against its older published grid cannot safely patch it.
                     content.requestFullSnapshotRefresh();
@@ -519,6 +513,24 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         } catch (RuntimeException error) {
             GhosttyLog.error("Synchronous Ghostty resize failed session=" + mHandle, error);
         }
+    }
+
+    /**
+     * Refresh the session-visible cursor, prompt and transcript fields from a content backend.
+     * Mode and kitty flags are intentionally not touched here: callers decide whether their
+     * synchronized-output transition tracking needs to observe the previous bits.
+     */
+    void syncGhosttyContentState(@NonNull GhosttyTerminalContent content) {
+        mLastKnownGhosttyTranscriptRows = content.getActiveTranscriptRows();
+        mLastKnownActiveRows = content.getActiveRows();
+        mGhosttyCursorVisible = content.isCursorEnabled();
+        mGhosttyCursorRow = content.getCursorRow();
+        mGhosttyCursorCol = content.getCursorCol();
+        mGhosttyCursorStyle = content.getCursorStyle();
+        mGhosttyCursorOverrideColor = content.getCursorOverrideColor();
+        mGhosttyPromptStartRow = content.getPromptStartRow();
+        mGhosttyLastCommandExitCode = content.getLastCommandExitCode();
+        mGhosttyLastCommandGeneration = content.getLastCommandGeneration();
     }
 
     /**
@@ -682,21 +694,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
         try {
             mGhosttyTerminalContent = new GhosttyTerminalContent(columns, rows, resolveTranscriptRows(), cellWidthPixels, cellHeightPixels);
-            mLastKnownGhosttyTranscriptRows = mGhosttyTerminalContent.getActiveTranscriptRows();
-            mLastKnownActiveRows = mGhosttyTerminalContent.getActiveRows();
+            syncGhosttyContentState(mGhosttyTerminalContent);
             mGhosttyModeBits = mGhosttyTerminalContent.getModeBits();
             mGhosttyKittyKeyboardFlags = mGhosttyTerminalContent.getKittyKeyboardFlags();
             mGhosttyKittyKeyboardExplicit = mGhosttyTerminalContent.isKittyKeyboardExplicit();
             mGhosttyAlternateBufferActive = mGhosttyTerminalContent.isAlternateBufferActive();
             mGhosttyReverseVideo = mGhosttyTerminalContent.isReverseVideo();
-            mGhosttyCursorVisible = mGhosttyTerminalContent.isCursorEnabled();
-            mGhosttyCursorRow = mGhosttyTerminalContent.getCursorRow();
-            mGhosttyCursorCol = mGhosttyTerminalContent.getCursorCol();
-            mGhosttyCursorStyle = mGhosttyTerminalContent.getCursorStyle();
-            mGhosttyCursorOverrideColor = mGhosttyTerminalContent.getCursorOverrideColor();
-            mGhosttyPromptStartRow = mGhosttyTerminalContent.getPromptStartRow();
-            mGhosttyLastCommandExitCode = mGhosttyTerminalContent.getLastCommandExitCode();
-            mGhosttyLastCommandGeneration = mGhosttyTerminalContent.getLastCommandGeneration();
             mGhosttySessionWorker = new GhosttySessionWorker(this, mGhosttyTerminalContent, mProcessToTerminalIOQueue, mMainThreadHandler, cellWidthPixels, cellHeightPixels);
             mBackendResources = new GhosttyBackendResources(mGhosttySessionWorker, mGhosttyTerminalContent);
             mEmulator = new TerminalEmulator(this, columns, rows);
@@ -1203,14 +1206,18 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         }
     }
 
+    private static <T> CompletableFuture<T> backendUnavailableFuture() {
+        CompletableFuture<T> future = new CompletableFuture<>();
+        future.completeExceptionally(new IllegalStateException("Terminal backend is unavailable"));
+        return future;
+    }
+
     public CompletableFuture<String> requestSelectionText(int flags) {
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker != null) {
             return worker.requestSelectionText(flags);
         }
-        CompletableFuture<String> future = new CompletableFuture<>();
-        future.completeExceptionally(new IllegalStateException("Terminal backend is unavailable"));
-        return future;
+        return backendUnavailableFuture();
     }
 
     private void clearSelectionOnTyping() {
@@ -1228,9 +1235,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     public CompletableFuture<Integer> sendGhosttyScrollEventAwaitingRoute(GhosttyScrollEvent event) {
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker == null) {
-            CompletableFuture<Integer> future = new CompletableFuture<>();
-            future.completeExceptionally(new IllegalStateException("Terminal backend is unavailable"));
-            return future;
+            return backendUnavailableFuture();
         }
         return worker.sendScrollEventAwaitingRoute(event);
     }
@@ -1309,9 +1314,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         if (worker != null) {
             return worker.encodeInputSequence(items.toArray(new TerminalInputItem[0]));
         }
-        CompletableFuture<byte[]> future = new CompletableFuture<>();
-        future.completeExceptionally(new IllegalStateException("Terminal backend is unavailable"));
-        return future;
+        return backendUnavailableFuture();
     }
 
     public void setGhosttyTopRow(int topRow) {
@@ -1355,10 +1358,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         if (worker != null) {
             return worker.captureStateSnapshot();
         }
-
-        CompletableFuture<byte[]> future = new CompletableFuture<>();
-        future.completeExceptionally(new IllegalStateException("Terminal backend is unavailable"));
-        return future;
+        return backendUnavailableFuture();
     }
 
     /** Transactionally restore a Ghostty VT state snapshot on the native-state owner thread. */
@@ -1368,10 +1368,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             mGhosttyPromptMarks = PromptMarksSnapshot.empty();
             return worker.restoreStateSnapshot(snapshot);
         }
-
-        CompletableFuture<Void> future = new CompletableFuture<>();
-        future.completeExceptionally(new IllegalStateException("Terminal backend is unavailable"));
-        return future;
+        return backendUnavailableFuture();
     }
 
     public void reloadColorScheme() {

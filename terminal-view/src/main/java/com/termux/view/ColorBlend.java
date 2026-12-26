@@ -22,4 +22,16 @@ public final class ColorBlend {
         final int b = (Color.blue(first) + Color.blue(second)) / 2;
         return (r << 16) | (g << 8) | b;
     }
+
+    /**
+     * Composite {@code overlay} at {@code alpha} (0..255) over {@code base}, ignoring the
+     * overlay's own alpha channel. The result is opaque.
+     */
+    public static int composite(int base, int overlay, int alpha) {
+        final int inv = 255 - alpha;
+        final int r = (Color.red(base) * inv + Color.red(overlay) * alpha) / 255;
+        final int g = (Color.green(base) * inv + Color.green(overlay) * alpha) / 255;
+        final int b = (Color.blue(base) * inv + Color.blue(overlay) * alpha) / 255;
+        return Color.rgb(r, g, b);
+    }
 }

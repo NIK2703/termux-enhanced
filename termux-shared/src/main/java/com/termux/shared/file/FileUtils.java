@@ -597,14 +597,14 @@ public class FileUtils {
             return;
         }
         // If there is not parentDirPath restriction or path is under parentDirPath
-        if (!isPathAllowedForPermissions(parentDirPath, isPathUnderParentDirPath)) {
+        if (!isPathAllowed(parentDirPath, isPathUnderParentDirPath)) {
             return;
         }
         setFilePermissions(label + "file", filePath, permissionsToCheck, setMissingPermissionsOnly);
     }
 
-    private static boolean isPathAllowedForPermissions(String parentDirPath,
-                                                       boolean isPathUnderParentDirPath) {
+    private static boolean isPathAllowed(String parentDirPath,
+                                         boolean isPathUnderParentDirPath) {
         return parentDirPath == null
             || isPathUnderParentDirPath && getFileType(parentDirPath, false) == FileType.DIRECTORY;
     }
@@ -662,7 +662,7 @@ public class FileUtils {
                     final boolean isPathInParentDirPath = isInParentDir(filePath, parentDirPath);
 
                     if ((createDirectoryIfMissing || setPermissions)
-                            && isPathAllowedForDirectory(parentDirPath, isPathInParentDirPath)) {
+                            && isPathAllowed(parentDirPath, isPathInParentDirPath)) {
                         return handleDirectoryCreationAndPermissions(file, filePath, normalizedLabel, fileType,
                             createDirectoryIfMissing, permissionsToCheck, setPermissions,
                             setMissingPermissionsOnly, ignoreIfNotExecutable, parentDirPath,
@@ -681,13 +681,6 @@ public class FileUtils {
 
     private static boolean isInParentDir(String filePath, String parentDirPath) {
         return parentDirPath != null && isPathInDirPath(filePath, parentDirPath, false);
-    }
-
-    private static boolean isPathAllowedForDirectory(String parentDirPath,
-                                                     boolean isPathInParentDirPath) {
-        // If there is not parentDirPath restriction or path is in parentDirPath
-        return parentDirPath == null
-            || isPathInParentDirPath && getFileType(parentDirPath, false) == FileType.DIRECTORY;
     }
 
     @Nullable
@@ -1305,25 +1298,19 @@ public class FileUtils {
                 if (srcFileType == FileType.DIRECTORY) {
                     // Will give runtime exceptions on android < 8 due to missing classes like java.nio.file.Path if org.apache.commons.io version > 2.5
                     org.apache.commons.io.FileUtils.copyDirectory(srcFile, destFile, true);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    java.nio.file.Files.copy(srcFile.toPath(), destFile.toPath(), LinkOption.NOFOLLOW_LINKS, StandardCopyOption.REPLACE_EXISTING);
                 } else if (srcFileType == FileType.SYMLINK) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        java.nio.file.Files.copy(srcFile.toPath(), destFile.toPath(), LinkOption.NOFOLLOW_LINKS, StandardCopyOption.REPLACE_EXISTING);
-                    } else {
-                        // read the target for the source file and create a symlink at dest
-                        // source file metadata will be lost
-                        error = createSymlinkFile(label + "dest", Os.readlink(srcFilePath), destFilePath);
-                        if (error != null)
-                        {
-                            return error;
-                        }
+                    // read the target for the source file and create a symlink at dest
+                    // source file metadata will be lost
+                    error = createSymlinkFile(label + "dest", Os.readlink(srcFilePath), destFilePath);
+                    if (error != null)
+                    {
+                        return error;
                     }
                 } else {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        java.nio.file.Files.copy(srcFile.toPath(), destFile.toPath(), LinkOption.NOFOLLOW_LINKS, StandardCopyOption.REPLACE_EXISTING);
-                    } else {
-                        // Will give runtime exceptions on android < 8 due to missing classes like java.nio.file.Path if org.apache.commons.io version > 2.5
-                        org.apache.commons.io.FileUtils.copyFile(srcFile, destFile, true);
-                    }
+                    // Will give runtime exceptions on android < 8 due to missing classes like java.nio.file.Path if org.apache.commons.io version > 2.5
+                    org.apache.commons.io.FileUtils.copyFile(srcFile, destFile, true);
                 }
             }
 

@@ -378,7 +378,7 @@ public final class SessionOverviewTransitionMath {
      * second half and is fully visible exactly when the expansion lands.
      */
     public static float closingScrollbarThumbAlpha(float progress) {
-        return scrollbarThumbFadeInFraction(progress);
+        return fadeIn(progress, SCROLLBAR_THUMB_FADE_SPLIT);
     }
 
     /**
@@ -404,21 +404,6 @@ public final class SessionOverviewTransitionMath {
             return 1f;
         }
         return clamp01(clamp01(progress) / split);
-    }
-
-    /** Progress through the closing fade, which starts at {@link #SCROLLBAR_THUMB_FADE_SPLIT}. */
-    private static float scrollbarThumbFadeInFraction(float progress) {
-        final float p = clamp01(progress);
-        final float split = clamp01(SCROLLBAR_THUMB_FADE_SPLIT);
-        // The endpoint stays fully opaque even if the split is configured at 1: without this
-        // check the generic "before the split" branch would also swallow progress == 1.
-        if (p >= 1f) {
-            return 1f;
-        }
-        if (p <= split) {
-            return 0f;
-        }
-        return clamp01((p - split) / (1f - split));
     }
 
     public static int lerp(int start, int end, float progress) {

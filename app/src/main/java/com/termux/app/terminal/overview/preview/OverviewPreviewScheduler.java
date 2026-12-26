@@ -411,12 +411,7 @@ public final class OverviewPreviewScheduler {
         card.render.previewBack = card.render.previewSpare;
         card.render.previewSpare = oldFront;
         card.render.previewInFlight = false;
-        if (!card.render.bitmapAttached || oldFront != target) {
-            card.views.preview.setImageBitmap(target);
-            card.render.bitmapAttached = true;
-        } else {
-            card.views.preview.invalidate();
-        }
+        attachBitmap(card, oldFront != target);
         if (card.render.previewPending || card.render.previewDirty) {
             card.render.previewPending = false;
             request(card);

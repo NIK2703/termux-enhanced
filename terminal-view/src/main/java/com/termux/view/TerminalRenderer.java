@@ -489,24 +489,20 @@ public final class TerminalRenderer {
                                    int cursorOverrideColor, int selectionX1, int selectionX2,
                                    boolean reverseVideo, long paletteHash) {
         long hash = line.getContentGeneration();
-        hash = mixVisualRunKey(hash, columns);
-        hash = mixVisualRunKey(hash, cursorX);
+        hash = RowPictureCache.mixKey(hash, columns);
+        hash = RowPictureCache.mixKey(hash, cursorX);
         final boolean cursorRow = cursorX >= 0;
-        hash = mixVisualRunKey(hash, cursorRow ? cursorShape : 0);
-        hash = mixVisualRunKey(hash, cursorRow ? cursorOverrideColor : 0);
-        hash = mixVisualRunKey(hash, selectionX1);
-        hash = mixVisualRunKey(hash, selectionX2);
-        hash = mixVisualRunKey(hash, reverseVideo ? 1L : 0L);
-        hash = mixVisualRunKey(hash, paletteHash);
-        hash = mixVisualRunKey(hash, mTextSizePx);
-        hash = mixVisualRunKey(hash, Float.floatToRawIntBits(mFontWidth));
-        hash = mixVisualRunKey(hash, mTypeface == null ? 0L : System.identityHashCode(mTypeface));
-        hash = mixVisualRunKey(hash, mCellFitted ? 1L : 0L);
+        hash = RowPictureCache.mixKey(hash, cursorRow ? cursorShape : 0);
+        hash = RowPictureCache.mixKey(hash, cursorRow ? cursorOverrideColor : 0);
+        hash = RowPictureCache.mixKey(hash, selectionX1);
+        hash = RowPictureCache.mixKey(hash, selectionX2);
+        hash = RowPictureCache.mixKey(hash, reverseVideo ? 1L : 0L);
+        hash = RowPictureCache.mixKey(hash, paletteHash);
+        hash = RowPictureCache.mixKey(hash, mTextSizePx);
+        hash = RowPictureCache.mixKey(hash, Float.floatToRawIntBits(mFontWidth));
+        hash = RowPictureCache.mixKey(hash, mTypeface == null ? 0L : System.identityHashCode(mTypeface));
+        hash = RowPictureCache.mixKey(hash, mCellFitted ? 1L : 0L);
         return hash;
-    }
-
-    private static long mixVisualRunKey(long hash, long value) {
-        return hash ^ (value + 0x9E3779B97F4A7C15L + (hash << 6) + (hash >>> 2));
     }
 
     /**
@@ -1170,7 +1166,7 @@ public final class TerminalRenderer {
             return 1f;
         }
         final float scale = cellWidth / naturalAdvance;
-        return (scale > 0f && !Float.isInfinite(scale) && !Float.isNaN(scale)) ? scale : 1f;
+        return (scale > 0f && FiniteMath.isFinite(scale)) ? scale : 1f;
     }
 
     /** Letter spacing in ems that turns a natural advance into a visual cell width. */
@@ -3867,11 +3863,10 @@ public final class TerminalRenderer {
         if (cursorStyle == TerminalEmulator.TERMINAL_CURSOR_STYLE_UNDERLINE) {
             // Same underline position as drawTextDecorations(), so the cursor line sits on the
             // glyph underline when both are present, matching Ghostty's shared underline sprite.
-            final float thickness = cursorThickness();
+            final float thickness = mTextDecorationThickness;
             final float baseline = visualBaseline(top, bottom - top, mRenderLineSpacing,
                 mRenderAscent);
-            final float underlineY = baseline
-                + Math.max(thickness, mRenderLineSpacing * 0.125f);
+            final float underlineY = baseline + mTextDecorationUnderlineGap;
             if (bottom > top) {
                 canvas.drawRect(left, underlineY, right, underlineY + thickness,
                     bgFillPaint(cursorColor));
@@ -5688,9 +5683,8 @@ public final class TerminalRenderer {
             // Same underline position as drawTextDecorations(), so the cursor line sits on the
             // glyph underline when both are present, matching Ghostty's shared underline sprite.
             final float baseline = y - mRenderLineSpacingAndAscent;
-            final float thickness = cursorThickness();
-            final float underlineY = baseline
-                + Math.max(thickness, mRenderLineSpacing * 0.125f);
+            final float thickness = mTextDecorationThickness;
+            final float underlineY = baseline + mTextDecorationUnderlineGap;
             canvas.drawRect(left, underlineY, right, underlineY + thickness,
                 bgFillPaint(cursor));
             return;

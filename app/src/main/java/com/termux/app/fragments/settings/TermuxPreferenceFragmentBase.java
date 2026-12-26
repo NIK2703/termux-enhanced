@@ -17,7 +17,6 @@ import androidx.preference.SwitchPreferenceCompat;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
-import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxActivityUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
@@ -31,6 +30,10 @@ import java.util.function.Consumer;
  * preference category (sub-section) on a settings screen.
  */
 public abstract class TermuxPreferenceFragmentBase extends PreferenceFragmentCompat {
+
+    protected interface PreferenceValueSetter<T> {
+        void set(T value);
+    }
 
     @Override
     public final void onCreatePreferences(Bundle savedInstanceState, String rootKey) {
@@ -198,7 +201,7 @@ public abstract class TermuxPreferenceFragmentBase extends PreferenceFragmentCom
                         prefs.setOsc94ProgressDisplayMode(modeValues[which]);
                     }
                     pref.setSummary(modeLabels[which]);
-                    TermuxActivity.updateTermuxActivityStyling(context, true);
+                    TermuxActivityUtils.updateTermuxActivityStyling(context, true);
                     dialog.dismiss();
                 }));
             return true;

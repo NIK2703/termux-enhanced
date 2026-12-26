@@ -21,9 +21,9 @@ import androidx.annotation.Nullable;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
-import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxActivityUtils;
 import com.termux.app.TermuxAppConstants;
+import com.termux.shared.file.FileUtils;
 import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
@@ -377,7 +377,7 @@ final class ExtraKeysProfileController {
         }
         Store.put(mPrefs, finalName, layout, prefixes != null ? prefixes : new ArrayList<>());
         selectProfile(finalName);
-        TermuxActivity.updateTermuxActivityStyling(mContext, true);
+        TermuxActivityUtils.updateTermuxActivityStyling(mContext, true);
         ToastUtils.showToast(mContext,
             mContext.getString(R.string.extra_keys_editor_profile_import_success, finalName),
             false);
@@ -561,11 +561,7 @@ final class ExtraKeysProfileController {
                         throw new IOException("Failed to open input stream");
                     }
                     final ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                    final byte[] buf = new byte[8192];
-                    int n;
-                    while ((n = is.read(buf)) >= 0) {
-                        baos.write(buf, 0, n);
-                    }
+                    FileUtils.copyStream(is, baos);
                     final JSONObject importedRoot =
                         new JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
                     final int version = importedRoot.optInt("format_version", 0);

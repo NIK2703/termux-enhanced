@@ -9,12 +9,14 @@ import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-import com.termux.view.support.AnimatorUtils;
+import androidx.annotation.NonNull;
+
 import com.termux.R;
 import com.termux.app.TermuxAppConstants;
 import com.termux.app.terminal.shared.TabStripMetrics;
 import com.termux.app.terminal.shared.TabTitleRenderer;
-import com.termux.app.terminal.shared.TextFade;
+import com.termux.view.TextFade;
+import com.termux.view.support.AnimatorUtils;
 
 /**
  * Lays out a tab's title and close button from its {@link TabStripRenderer.State}.
@@ -401,9 +403,7 @@ public final class TabTitleLayoutRenderer {
     public static void cancelTruncationTransition(TabStripRenderer.State state) {
         final ValueAnimator animator = state.titleTruncationAnimator;
         state.titleTruncationAnimator = null;
-        if (animator != null) {
-            animator.cancel();
-        }
+        AnimatorUtils.cancel(animator);
     }
 
     /** Physical left edge the title will have after the current layout pass. */
@@ -457,9 +457,7 @@ public final class TabTitleLayoutRenderer {
     public void cancelTitleShift(TabStripRenderer.State state) {
         final ValueAnimator animator = state.titleShiftAnimator;
         state.titleShiftAnimator = null;
-        if (animator != null) {
-            animator.cancel();
-        }
+        AnimatorUtils.cancel(animator);
         if (state.titleView != null) {
             state.titleView.setTranslationX(0f);
         }
@@ -514,8 +512,7 @@ public final class TabTitleLayoutRenderer {
                 }
             } else {
                 cancelCloseFade(state);
-                close.setAlpha(0f);
-                setCloseClickable(close, false);
+                hideClose(close);
             }
             return false;
         }
@@ -529,11 +526,16 @@ public final class TabTitleLayoutRenderer {
                 setCloseClickable(close, true);
             }
         } else {
-            close.setVisibility(View.GONE);
-            close.setAlpha(0f);
-            setCloseClickable(close, false);
+            hideClose(close);
         }
         return true;
+    }
+
+    /** Hide a tab close button and drop its alpha/click/focus state. */
+    public static void hideClose(@NonNull ImageButton close) {
+        close.setVisibility(View.GONE);
+        close.setAlpha(0f);
+        setCloseClickable(close, false);
     }
 
     private void startCloseFade(TabStripRenderer.State state, float from, float to) {
@@ -572,9 +574,7 @@ public final class TabTitleLayoutRenderer {
     public static void cancelCloseFade(TabStripRenderer.State state) {
         final ValueAnimator animator = state.closeFadeAnimator;
         state.closeFadeAnimator = null;
-        if (animator != null) {
-            animator.cancel();
-        }
+        AnimatorUtils.cancel(animator);
     }
 
     public static void setCloseClickable(ImageButton close, boolean clickable) {

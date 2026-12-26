@@ -151,7 +151,7 @@ final class RowPictureCache {
         return hash;
     }
 
-    private static long mixKey(long hash, long value) {
+    static long mixKey(long hash, long value) {
         return hash ^ (value + 0x9E3779B97F4A7C15L + (hash << 6) + (hash >>> 2));
     }
 

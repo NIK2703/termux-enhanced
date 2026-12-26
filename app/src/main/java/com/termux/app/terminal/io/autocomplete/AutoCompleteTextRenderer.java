@@ -11,7 +11,7 @@ import android.util.LruCache;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.termux.app.terminal.shared.TextFade;
+import com.termux.view.TextFade;
 
 /**
  * Pure text-rendering helpers for auto-complete suggestion rows: drawing only
@@ -411,17 +411,8 @@ final class AutoCompleteTextRenderer {
                 hi = mid - 1;
             }
         }
-        // Never expose half of a surrogate pair.
-        if (lo > 0 && lo < text.length()
-                && Character.isHighSurrogate(text.charAt(lo - 1))
-                && Character.isLowSurrogate(text.charAt(lo))) {
-            lo--;
-        }
-        // The fade marks the cut; trailing whitespace would only add an invisible gap.
-        while (lo > 0 && Character.isWhitespace(text.charAt(lo - 1))) {
-            lo--;
-        }
-        return text.substring(0, lo);
+        // Never expose half of a surrogate pair, and drop trailing whitespace the fade hides.
+        return text.substring(0, TextFade.trimPrefixCut(text, lo));
     }
 
     private static StaticLayout buildLayout(@NonNull String text, int availWidth,

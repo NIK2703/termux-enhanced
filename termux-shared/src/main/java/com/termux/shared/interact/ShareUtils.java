@@ -151,7 +151,7 @@ public class ShareUtils {
         }
 
         ClipData clipData = clipboardManager.getPrimaryClip();
-        if (clipData == null) {
+        if (clipData == null || clipData.getItemCount() == 0) {
             return null;
         }
 

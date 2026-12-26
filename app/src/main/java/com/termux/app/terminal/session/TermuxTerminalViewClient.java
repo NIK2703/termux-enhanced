@@ -3,7 +3,6 @@ package com.termux.app.terminal.session;
 import android.annotation.SuppressLint;
 import android.content.Context;
 import android.media.AudioManager;
-import android.os.Environment;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -16,7 +15,7 @@ import androidx.appcompat.app.AlertDialog;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
-import com.termux.shared.file.FileUtils;
+import com.termux.app.TermuxActivityUtils;
 import com.termux.shared.interact.MessageDialogUtils;
 import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.interact.ShareUtils;
@@ -33,6 +32,7 @@ import com.termux.shared.termux.settings.preferences.TermuxPreferenceConstants;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.models.ReportInfo;
 import com.termux.shared.termux.models.UserAction;
+import com.termux.shared.termux.notification.TermuxReportNotificationUtils;
 import com.termux.app.terminal.io.KeyboardShortcut;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
 import com.termux.shared.data.DataUtils;
@@ -641,7 +641,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         // dialog, then just exit the activity, otherwise they will be stuck in a broken state.
         TerminalView terminalView = mActivity.getTerminalView();
         if (keyCode == KeyEvent.KEYCODE_BACK && (terminalView == null || terminalView.mEmulator == null)) {
-            mActivity.finishActivityIfNotFinishing();
+            TermuxActivityUtils.finishActivityIfNotFinishing(mActivity);
             return true;
         }
 
@@ -1734,9 +1734,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                     TermuxConstants.TERMUX_APP.TERMUX_ACTIVITY_NAME, title);
                 reportInfo.setReportString(reportString.toString());
                 reportInfo.setReportStringSuffix(MarkdownUtils.SECTION_SEPARATOR + TermuxUtils.getReportIssueMarkdownString(mActivity));
-                reportInfo.setReportSaveFileLabelAndPath(userActionName,
-                    Environment.getExternalStorageDirectory() + "/" +
-                        FileUtils.sanitizeFileName(TermuxConstants.TERMUX_APP_NAME + "-" + userActionName + ".log", true, true));
+                TermuxReportNotificationUtils.setReportSaveFileLabelAndPath(reportInfo, userActionName);
 
                 ReportActivity.startReportActivity(mActivity, reportInfo);
             }

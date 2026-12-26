@@ -403,9 +403,7 @@ final class AutoCompletePopupManager {
         scroll.setOutlineProvider(ViewUtils.roundRectOutline(mPopupCornerRadiusPx));
         scroll.setClipToOutline(true);
 
-        content.measure(
-                View.MeasureSpec.makeMeasureSpec(sumWidth, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        TermuxActivityUtils.measurePopupContent(content, sumWidth);
 
         PopupWindow popup = new PopupWindow(scroll, sumWidth,
                 android.view.ViewGroup.LayoutParams.WRAP_CONTENT, false);
@@ -425,8 +423,8 @@ final class AutoCompletePopupManager {
         // the decor view, so content alpha never makes the panel translucent. A translucent fill
         // still yields a valid outline, so the elevation shadow is unaffected.
         final int bg = mColorSchemeManager.getHistoryPopupBg();
-        final int backgroundColor = Color.argb(Math.round(mPopupContentAlpha * 255),
-                Color.red(bg), Color.green(bg), Color.blue(bg));
+        final int backgroundColor = TermuxColorSchemeManager.withAlpha(
+                bg, Math.round(mPopupContentAlpha * 255));
         popup.setBackgroundDrawable(TermuxActivityUtils.createPopupBackground(
                 mContext, mPopupCornerRadiusPx, backgroundColor, mPopupShadowAlpha));
         popup.setClippingEnabled(true);
@@ -516,10 +514,7 @@ final class AutoCompletePopupManager {
         if (!isHistoryPopupShowing() || mHistoryContent == null) {
             return 0;
         }
-        mHistoryContent.measure(
-                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        return mHistoryContent.getMeasuredHeight();
+        return TermuxActivityUtils.measurePopupContent(mHistoryContent, width);
     }
 
     private boolean isGeometryUnchanged(int x, int y, int w, int h) {

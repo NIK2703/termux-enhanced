@@ -11,7 +11,6 @@ import android.os.Looper;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
-import android.os.VibratorManager;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -22,6 +21,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.R;
+import com.termux.app.terminal.ui.TermuxColorSchemeManager;
 import com.termux.shared.interact.ToastUtils;
 import com.termux.shared.logger.Logger;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
@@ -31,6 +31,7 @@ import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalNotification;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TextStyle;
+import com.termux.view.TerminalHapticFeedback;
 
 /**
  * Shows a terminal notification (kitty OSC 99) as a system toast, as an alternative to an Android
@@ -143,8 +144,8 @@ public final class TerminalNotificationToast {
 
         // Painted here rather than in the layout: these colours come from the active terminal
         // scheme, which a resource cannot reference, and the pair is guaranteed to contrast.
-        int background = 0xFF000000
-            | (TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND] & 0x00FFFFFF);
+        int background = TermuxColorSchemeManager.withAlpha(
+            TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND], 0xFF);
         int foreground = ColorSchemeUtils.getSchemeForeground();
         view.setBackground(ToastUtils.createToastBackground(context, background, CORNER_RADIUS_DP));
         titleView.setTextColor(foreground);
@@ -224,7 +225,7 @@ public final class TerminalNotificationToast {
      * at all, and their predefined {@code HEAVY_CLICK} is a short, soft tap.
      */
     private static boolean playHardTick(@NonNull Context context, boolean error) {
-        Vibrator vibrator = getVibrator(context);
+        Vibrator vibrator = TerminalHapticFeedback.getVibrator(context);
         if (vibrator == null || !vibrator.hasVibrator()) {
             return false;
         }
@@ -333,19 +334,6 @@ public final class TerminalNotificationToast {
         } catch (Exception e) {
             return logTickFailure("Failed to run fallback pulse", e);
         }
-    }
-
-    @Nullable
-    private static Vibrator getVibrator(@NonNull Context context) {
-        Context appContext = context.getApplicationContext();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            VibratorManager manager = (VibratorManager) appContext
-                .getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-            if (manager != null) {
-                return manager.getDefaultVibrator();
-            }
-        }
-        return (Vibrator) appContext.getSystemService(Context.VIBRATOR_SERVICE);
     }
 
     private static void playSound(@NonNull Context context) {

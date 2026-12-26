@@ -111,8 +111,7 @@ public class TextIOActivity extends AppCompatActivity {
             actionBar.setTitle(getString(com.termux.shared.R.string.title_text_input));
         }
         if (mTextIOInfo.shouldShowBackButtonInActionBar()) {
-            actionBar.setDisplayHomeAsUpEnabled(true);
-            actionBar.setDisplayShowHomeEnabled(true);
+            AppCompatActivityUtils.setShowBackButtonInActionBar(this, true);
         }
     }
 

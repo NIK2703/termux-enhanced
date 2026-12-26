@@ -140,7 +140,7 @@ public final class TerminalPreviewRenderer {
                 return 0;
             }
             final double value = (double) cells * cellSize;
-            if (!(value > 0d) || Double.isInfinite(value)) {
+            if (!(value > 0d) || !FiniteMath.isFinite(value)) {
                 return 0;
             }
             final double ceiled = Math.ceil(value);

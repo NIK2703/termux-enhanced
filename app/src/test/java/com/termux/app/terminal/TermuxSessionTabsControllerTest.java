@@ -2,7 +2,7 @@ package com.termux.app.terminal;
 
 import org.junit.Assert;
 import org.junit.Test;
-import com.termux.app.terminal.shared.TextFade;
+import com.termux.view.TextFade;
 
 /** Pins the alpha steps used for the faded tail of a truncated tab title. */
 public class TermuxSessionTabsControllerTest {

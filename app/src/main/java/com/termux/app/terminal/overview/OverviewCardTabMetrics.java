@@ -13,8 +13,8 @@ import androidx.annotation.Nullable;
 import com.termux.R;
 import com.termux.app.terminal.shared.TabStatusResolver;
 import com.termux.app.terminal.shared.TabStripMetrics;
-import com.termux.app.terminal.shared.TextFade;
 import com.termux.terminal.TerminalSession;
+import com.termux.view.TextFade;
 
 /**
  * Applies the strip tab's measured geometry to an overview card.

@@ -495,12 +495,11 @@ public final class TermuxBubbleManager {
      * Cancel the bubble notification and forget the posted state, reporting whether one was up.
      * Whether the service notification is then rebuilt is the caller's decision.
      *
-     * <p>Reached only from callers that have already passed {@link #isSupported}, which is what
-     * makes the typed {@code getSystemService} below safe.
+     * <p>Reached only from callers that have already passed {@link #isSupported}.
      */
     @SuppressLint("NewApi")
     private static boolean detachBubble(@NonNull Context context) {
-        NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
+        NotificationManager notificationManager = NotificationUtils.getNotificationManager(context);
         if (notificationManager == null) {
             return false;
         }
@@ -556,7 +555,7 @@ public final class TermuxBubbleManager {
      */
     @RequiresApi(Build.VERSION_CODES.Q)
     private static boolean channelCanBubble(@NonNull Context context) {
-        NotificationManager notificationManager = context.getSystemService(NotificationManager.class);
+        NotificationManager notificationManager = NotificationUtils.getNotificationManager(context);
         if (notificationManager == null) {
             return false;
         }

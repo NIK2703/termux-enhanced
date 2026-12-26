@@ -172,9 +172,7 @@ final class AutoCompleteSwipeHandler {
                                int baseMode) {
         // Guard against a stale engaged state if a previous gesture's
         // UP/CANCEL was never delivered (e.g. app backgrounded mid-swipe).
-        if (mSwipeEngaged) {
-            resetSwipeState();
-        }
+        resetIfEngaged();
         mSwipePointerDown = true;
         mSwipeStartX = event.getRawX();
         mSwipeStartY = event.getRawY();
@@ -235,9 +233,13 @@ final class AutoCompleteSwipeHandler {
     }
 
     private boolean isBasePrefixOfSuggestion(@NonNull String base) {
+        return isBasePrefixOf(mSwipeSuggestion, base);
+    }
+
+    private static boolean isBasePrefixOf(@NonNull String suggestion, @NonNull String base) {
         return !base.isEmpty()
-                && mSwipeSuggestion.length() >= base.length()
-                && mSwipeSuggestion.regionMatches(true, 0, base, 0, base.length());
+                && suggestion.length() >= base.length()
+                && suggestion.regionMatches(true, 0, base, 0, base.length());
     }
 
     private static boolean needsLeadingSpace(boolean isPrefixMatch, @NonNull String base) {
@@ -386,9 +388,7 @@ final class AutoCompleteSwipeHandler {
      */
     @NonNull
     static String computeRemainder(@NonNull String suggestion, @NonNull String base) {
-        if (!base.isEmpty()
-                && suggestion.length() >= base.length()
-                && suggestion.regionMatches(true, 0, base, 0, base.length())) {
+        if (isBasePrefixOf(suggestion, base)) {
             return suggestion.substring(base.length());
         }
         return suggestion;

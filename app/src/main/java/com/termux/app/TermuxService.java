@@ -10,7 +10,6 @@ import android.content.Intent;
 import android.content.res.Resources;
 import android.net.wifi.WifiManager;
 import android.os.Binder;
-import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.PowerManager;
@@ -409,7 +408,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
     }
 
     private void runStartForeground() {
-        mNotifications.setupChannel();
+        NotificationUtils.setupNotificationChannel(this,
+            TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID,
+            TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_NAME,
+            NotificationManager.IMPORTANCE_LOW);
         startForeground(TermuxConstants.TERMUX_APP_NOTIFICATION_ID, mNotifications.build());
     }
 
@@ -808,7 +810,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         mNotifications.update();
 
         // No need to recreate the activity since it likely just started and theme should already have applied
-        TermuxActivity.updateTermuxActivityStyling(this, false);
+        TermuxActivityUtils.updateTermuxActivityStyling(this, false);
 
         return newTermuxSession;
     }
@@ -1019,7 +1021,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         // from background (services). If it is not granted, then TermuxSessions that are started will
         // show in Termux notification but will not run until user manually clicks the notification.
         if (PermissionUtils.validateDisplayOverOtherAppsPermissionForPostAndroid10(this, true)) {
-            TermuxActivity.startTermuxActivity(this);
+            TermuxActivityUtils.startTermuxActivity(this);
         } else {
             TermuxAppSharedPreferences preferences = TermuxAppSharedPreferences.build(this);
             if (preferences == null) {
@@ -1107,21 +1109,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
 
         ServiceNotifications() {}
 
-        void setupChannel() {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-                return;
-            }
-
-            NotificationUtils.setupNotificationChannel(TermuxService.this,
-                TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_ID,
-                TermuxConstants.TERMUX_APP_NOTIFICATION_CHANNEL_NAME,
-                NotificationManager.IMPORTANCE_LOW);
-        }
-
         Notification build() {
             Resources res = getResources();
 
-            Intent notificationIntent = TermuxActivity.newInstance(TermuxService.this);
+            Intent notificationIntent = TermuxActivityUtils.newInstance(TermuxService.this);
             PendingIntent contentIntent = PendingIntent.getActivity(TermuxService.this, 0,
                 notificationIntent, 0);
 
@@ -1220,9 +1211,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                     // or tasks running.
                     requestStopService();
                 } else {
-                    ((NotificationManager) TermuxService.this.getSystemService(
-                        Context.NOTIFICATION_SERVICE)).notify(
-                            TermuxConstants.TERMUX_APP_NOTIFICATION_ID, build());
+                    NotificationUtils.getNotificationManager(TermuxService.this).notify(
+                        TermuxConstants.TERMUX_APP_NOTIFICATION_ID, build());
                 }
             }
         }
@@ -1241,7 +1231,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 return;
             }
             NotificationManager notificationManager =
-                TermuxService.this.getSystemService(NotificationManager.class);
+                NotificationUtils.getNotificationManager(TermuxService.this);
             if (notificationManager == null) {
                 return;
             }

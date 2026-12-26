@@ -393,15 +393,15 @@ public final class SessionUiStateStore {
             final String key = e.getKey();
             final SessionUiState s = e.getValue();
             textBundle = withString(textBundle, key, s.textInput);
-            visBundle = withVisibility(visBundle, key, s);
+            visBundle = withBoolean(visBundle, key, s.hasPanelVisible, s.panelVisible);
             // Only TRUE focus is stored: focusOnInput defaults to false and restore reads
             // getBoolean(key) (false for a missing key), so dropping false entries is
             // behaviourally identical and avoids one entry per session for the common case.
-            focusBundle = withFocus(focusBundle, key, s);
-            caretBundle = withCaret(caretBundle, key, s);
+            focusBundle = withBoolean(focusBundle, key, s.focusOnInput, true);
+            caretBundle = withInt(caretBundle, key, s.caret >= 0, s.caret);
             scrollRowBundle = withScrollTop(scrollRowBundle, key, s);
             scrollRowsBundle = withScrollRows(scrollRowsBundle, key, s);
-            kbBundle = withKeyboardIntent(kbBundle, key, s);
+            kbBundle = withBoolean(kbBundle, key, s.hasKeyboardIntent, s.keyboardIntent);
         }
 
         putIfNotNull(outState, ARG_TEXT_INPUT_PER_SESSION, textBundle);
@@ -427,32 +427,24 @@ public final class SessionUiStateStore {
     }
 
     @Nullable
-    private static Bundle withVisibility(@Nullable Bundle bundle, String key, SessionUiState s) {
-        if (!s.hasPanelVisible) {
+    private static Bundle withBoolean(@Nullable Bundle bundle, String key,
+                                      boolean present, boolean value) {
+        if (!present) {
             return bundle;
         }
         final Bundle target = bundle != null ? bundle : new Bundle();
-        target.putBoolean(key, s.panelVisible);
+        target.putBoolean(key, value);
         return target;
     }
 
     @Nullable
-    private static Bundle withFocus(@Nullable Bundle bundle, String key, SessionUiState s) {
-        if (!s.focusOnInput) {
+    private static Bundle withInt(@Nullable Bundle bundle, String key,
+                                  boolean present, int value) {
+        if (!present) {
             return bundle;
         }
         final Bundle target = bundle != null ? bundle : new Bundle();
-        target.putBoolean(key, true);
-        return target;
-    }
-
-    @Nullable
-    private static Bundle withCaret(@Nullable Bundle bundle, String key, SessionUiState s) {
-        if (s.caret < 0) {
-            return bundle;
-        }
-        final Bundle target = bundle != null ? bundle : new Bundle();
-        target.putInt(key, s.caret);
+        target.putInt(key, value);
         return target;
     }
 
@@ -469,23 +461,8 @@ public final class SessionUiStateStore {
     @Nullable
     private static Bundle withScrollField(@Nullable Bundle bundle, String key,
                                           SessionUiState s, int value) {
-        if (s.scrollTopRow == 0 && s.scrollTranscriptRows == 0) {
-            return bundle;
-        }
-        final Bundle target = bundle != null ? bundle : new Bundle();
-        target.putInt(key, value);
-        return target;
-    }
-
-    @Nullable
-    private static Bundle withKeyboardIntent(@Nullable Bundle bundle, String key,
-                                             SessionUiState s) {
-        if (!s.hasKeyboardIntent) {
-            return bundle;
-        }
-        final Bundle target = bundle != null ? bundle : new Bundle();
-        target.putBoolean(key, s.keyboardIntent);
-        return target;
+        return withInt(bundle, key,
+            s.scrollTopRow != 0 || s.scrollTranscriptRows != 0, value);
     }
 
     private static void putIfNotNull(Bundle outState, String key, @Nullable Bundle bundle) {

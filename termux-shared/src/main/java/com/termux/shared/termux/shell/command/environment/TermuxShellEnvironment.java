@@ -248,7 +248,7 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
         // If failsafe is not enabled, then we keep default PATH and TMPDIR so that system binaries can be used
         if (!isFailSafe) {
             environment.put(ENV_TMPDIR, tmpDirPath);
-            boolean needsSubstitution = !TermuxConstants.TERMUX_BOOTSTRAP_TARGET_PACKAGE_NAME.equals(currentPackageContext.getPackageName());
+            boolean needsSubstitution = TermuxPrefixRemap.needsSubstitution(currentPackageContext);
             if (TermuxBootstrap.isAppPackageVariantAPTAndroid5()) {
                 // Termux in android 5/6 era shipped busybox binaries in applets directory
                 environment.put(ENV_PATH, binDirPath + ":" + binDirPath + "/applets");
@@ -260,8 +260,8 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
                 // Export LD_PRELOAD and remap env vars for the path-remapping shim.
                 // The shim (libtermux-prefix-remap.so) intercepts libc file operations
                 // and rewrites hardcoded bootstrap paths to the actual runtime prefix.
-                String remapLib = libDirPath + "/" + TermuxPrefixRemap.REMAP_LIB_NAME;
-                if (new File(remapLib).canRead()) {
+                if (TermuxPrefixRemap.isRemapLibAvailable(libDirPath)) {
+                    String remapLib = TermuxPrefixRemap.getRemapLibPath(libDirPath);
                     String oldFilesDir = TermuxConstants.TERMUX_FILES_DIR_PATH;
                     String newFilesDir = TermuxPrefixRemap.toDataDataPath(currentPackageContext.getFilesDir().getAbsolutePath());
 
@@ -276,7 +276,7 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
                     environment.put(TermuxPrefixRemap.ENV_REMAP_NEW_FILES_DIR, newFilesDir);
                     environment.put(TermuxPrefixRemap.ENV_REMAP_LIBPATH, libDirPath);
                     environment.put(TermuxPrefixRemap.ENV_REMAP_LOADER,
-                        libDirPath + "/ld-linux-aarch64.so.1");
+                        libDirPath + "/" + TermuxPrefixRemap.DEFAULT_LOADER_REL);
                     environment.put(TermuxPrefixRemap.ENV_REMAP_PRESERVE_ARGV0, "1");
                 }
             } else {
@@ -428,7 +428,7 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
     @NonNull
     private HashMap<String, String> getNixEnvironment(@NonNull Context context,
             HashMap<String, String> environment, boolean isFailSafe, String filesDir) {
-        filesDir = canonicalize(filesDir);
+        filesDir = FileUtils.getCanonicalPath(filesDir, null);
         String nixRoot = filesDir + "/nix-root";
 
         // Outer environment for the proot process. The inner command
@@ -479,15 +479,7 @@ public class TermuxShellEnvironment extends AndroidShellEnvironment {
         if (sInitContext == null) {
             return null;
         }
-        return canonicalize(sInitContext.getFilesDir().getAbsolutePath());
-    }
-
-    private static String canonicalize(String path) {
-        try {
-            return new File(path).getCanonicalPath();
-        } catch (Exception e) {
-            return path;
-        }
+        return FileUtils.getCanonicalPath(sInitContext.getFilesDir().getAbsolutePath(), null);
     }
 
 }

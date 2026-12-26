@@ -960,28 +960,25 @@ public final class TerminalRow {
         mLineWrap = source.isLineWrap();
         mCachedColumn = -1;
 
-        if (source.hasCellLayout()) {
+        final boolean hasCellLayout = source.hasCellLayout();
+        final boolean copyPrecomputedSummaries = hasCellLayout || source.hasNativeRowSummaries();
+        if (hasCellLayout) {
             mCellLayout.ensureCapacity(columns);
             if (columns > 0) {
                 System.arraycopy(source.getCellTextStartArray(), 0, mCellLayout.textStart, 0, columns);
                 System.arraycopy(source.getCellTextLengthArray(), 0, mCellLayout.textLength, 0, columns);
                 System.arraycopy(source.getCellDisplayWidthArray(), 0, mCellLayout.displayWidth, 0, columns);
             }
-            mHasCellLayout = true;
+        }
+        mHasCellLayout = hasCellLayout;
+
+        if (copyPrecomputedSummaries) {
             // Native snapshots precompute all three derived flags while validating the row on
             // the worker thread, so the main-thread copy only copies the packed arrays.
             mHasNonOneWidthOrSurrogateChars = source.hasComplexCellLayout();
             mBlankAndUniform = source.isBlankAndUniformSummary();
             mStyleUniformFrom = Math.min(mColumns, source.getStyleUniformFromSummary());
-        } else if (source.hasNativeRowSummaries()) {
-            // Simple native row: one char per column and all display widths 1. Use the
-            // precomputed summaries instead of rescanning the text and style arrays here.
-            mHasCellLayout = false;
-            mHasNonOneWidthOrSurrogateChars = source.hasComplexCellLayout();
-            mBlankAndUniform = source.isBlankAndUniformSummary();
-            mStyleUniformFrom = Math.min(mColumns, source.getStyleUniformFromSummary());
         } else {
-            mHasCellLayout = false;
             boolean complex = false;
             for (int column = 0; column < columns; column++) {
                 final char c = text[column];

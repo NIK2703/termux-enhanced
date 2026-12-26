@@ -663,29 +663,15 @@ public final class Minifont {
 
     private static void drawTriangle(Canvas canvas, int codePoint, int x, int y,
                                      int width, int height, Paint paint) {
-        final Path path = new Path();
+        final int corner;
         switch (codePoint) {
-            case 0x25E2:
-                path.moveTo(x, y + height);
-                path.lineTo(x + width, y);
-                path.lineTo(x + width, y + height);
-                break;
-            case 0x25E3:
-                path.moveTo(x, y);
-                path.lineTo(x + width, y + height);
-                path.lineTo(x, y + height);
-                break;
-            case 0x25E4:
-                path.moveTo(x, y);
-                path.lineTo(x + width, y);
-                path.lineTo(x, y + height);
-                break;
-            default:
-                path.moveTo(x, y);
-                path.lineTo(x + width, y);
-                path.lineTo(x + width, y + height);
-                break;
+            case 0x25E2: corner = 2; break;
+            case 0x25E3: corner = 3; break;
+            case 0x25E4: corner = 0; break;
+            default: corner = 1; break;
         }
+        final Path path = new Path();
+        appendCornerTriangle(path, corner, x, y, width, height);
         drawClosedFilledPath(canvas, path, paint);
     }
 
@@ -1113,11 +1099,8 @@ public final class Minifont {
             default: {
                 final Path path = new Path();
                 appendCornerTriangle(path, codePoint - 0x1FB9C, x, y, width, height);
-                path.close();
                 paint.setAlpha(SHADE_MEDIUM);
-                paint.setAntiAlias(true);
-                canvas.drawPath(path, paint);
-                paint.setAntiAlias(false);
+                drawClosedFilledPath(canvas, path, paint);
                 paint.setAlpha(255);
                 break;
             }
@@ -1880,11 +1863,9 @@ public final class Minifont {
                                           boolean stroke, float strokeWidth) {
         if (stroke) {
             drawStrokedPath(canvas, path, strokeWidth, paint);
-            return;
+        } else {
+            drawClosedFilledPath(canvas, path, paint);
         }
-        paint.setAntiAlias(true);
-        canvas.drawPath(path, paint);
-        paint.setAntiAlias(false);
     }
 
     /** Horizontal mirror of a local x offset measured from the cell's left edge. */

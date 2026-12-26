@@ -20,6 +20,18 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         int get(long nativeHandle);
     }
 
+    private interface NativeBooleanGetter {
+        boolean get(long nativeHandle);
+    }
+
+    private interface NativeLongGetter {
+        long get(long nativeHandle);
+    }
+
+    private interface NativeStringGetter {
+        String get(long nativeHandle);
+    }
+
     private static final NativeSnapshotFiller FILL_SCREEN_SNAPSHOT =
         GhosttyNative::nativeFillSnapshotCurrentViewport;
     private static final NativeSnapshotFiller FILL_VIEWPORT_LINKS =
@@ -35,6 +47,19 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
 
     private int nativeInt(NativeIntGetter getter) {
         return mNativeHandle == 0 ? 0 : getter.get(mNativeHandle);
+    }
+
+    private boolean nativeBoolean(NativeBooleanGetter getter) {
+        return mNativeHandle != 0 && getter.get(mNativeHandle);
+    }
+
+    private long nativeLong(NativeLongGetter getter) {
+        return mNativeHandle == 0 ? 0L : getter.get(mNativeHandle);
+    }
+
+    @Nullable
+    private String nativeString(NativeStringGetter getter) {
+        return mNativeHandle == 0 ? null : getter.get(mNativeHandle);
     }
 
     public GhosttyTerminalContent(int columns, int rows, int transcriptRows, int cellWidthPixels, int cellHeightPixels) {
@@ -146,10 +171,8 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized long getPromptRowsGeneration() {
-        if (mNativeHandle == 0 || !GhosttyNative.PROMPT_MARKS_APIS_AVAILABLE) {
-            return 0L;
-        }
-        return GhosttyNative.nativeGetPromptRowsGeneration(mNativeHandle);
+        return GhosttyNative.PROMPT_MARKS_APIS_AVAILABLE
+                ? nativeLong(GhosttyNative::nativeGetPromptRowsGeneration) : 0L;
     }
 
     /**
@@ -196,54 +219,40 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized long getLastCommandGeneration() {
-        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
-            return 0L;
-        }
-        return GhosttyNative.nativeGetLastCommandGeneration(mNativeHandle);
+        return GhosttyNative.OSC133_APIS_AVAILABLE
+                ? nativeLong(GhosttyNative::nativeGetLastCommandGeneration) : 0L;
     }
 
     public synchronized boolean isCommandRunning() {
-        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
-            return false;
-        }
-        return GhosttyNative.nativeIsCommandRunning(mNativeHandle);
+        return GhosttyNative.OSC133_APIS_AVAILABLE
+                && nativeBoolean(GhosttyNative::nativeIsCommandRunning);
     }
 
     public synchronized long getCommandStartGeneration() {
-        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
-            return 0L;
-        }
-        return GhosttyNative.nativeGetCommandStartGeneration(mNativeHandle);
+        return GhosttyNative.OSC133_APIS_AVAILABLE
+                ? nativeLong(GhosttyNative::nativeGetCommandStartGeneration) : 0L;
     }
 
     public synchronized long getCommandStartTimeMillis() {
-        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
-            return 0L;
-        }
-        return GhosttyNative.nativeGetCommandStartTimeMillis(mNativeHandle);
+        return GhosttyNative.OSC133_APIS_AVAILABLE
+                ? nativeLong(GhosttyNative::nativeGetCommandStartTimeMillis) : 0L;
     }
 
     public synchronized boolean getLastCommandHadStart() {
-        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
-            return false;
-        }
-        return GhosttyNative.nativeGetLastCommandHadStart(mNativeHandle);
+        return GhosttyNative.OSC133_APIS_AVAILABLE
+                && nativeBoolean(GhosttyNative::nativeGetLastCommandHadStart);
     }
 
     @Nullable
     public synchronized String getLastCommandLine() {
-        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
-            return null;
-        }
-        return GhosttyNative.nativeGetLastCommandLine(mNativeHandle);
+        return GhosttyNative.OSC133_APIS_AVAILABLE
+                ? nativeString(GhosttyNative::nativeGetLastCommandLine) : null;
     }
 
     @Nullable
     public synchronized String getLastCommandError() {
-        if (mNativeHandle == 0 || !GhosttyNative.OSC133_APIS_AVAILABLE) {
-            return null;
-        }
-        return GhosttyNative.nativeGetLastCommandError(mNativeHandle);
+        return GhosttyNative.OSC133_APIS_AVAILABLE
+                ? nativeString(GhosttyNative::nativeGetLastCommandError) : null;
     }
 
     /**
@@ -262,10 +271,7 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
      * encoding is only safe after the program opted in.
      */
     public synchronized boolean isKittyKeyboardExplicit() {
-        if (mNativeHandle == 0) {
-            return false;
-        }
-        return GhosttyNative.nativeIsKittyKeyboardExplicit(mNativeHandle);
+        return nativeBoolean(GhosttyNative::nativeIsKittyKeyboardExplicit);
     }
 
 
@@ -329,10 +335,7 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized long getCompressionActivity() {
-        if (mNativeHandle == 0) {
-            return 0L;
-        }
-        return GhosttyNative.nativeGetCompressionActivity(mNativeHandle);
+        return nativeLong(GhosttyNative::nativeGetCompressionActivity);
     }
 
     public synchronized int compressScrollback() {
@@ -405,42 +408,27 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
 
     @Nullable
     public synchronized String consumePendingTitle() {
-        if (mNativeHandle == 0) {
-            return null;
-        }
-        return GhosttyNative.nativeConsumeTitle(mNativeHandle);
+        return nativeString(GhosttyNative::nativeConsumeTitle);
     }
 
     @Nullable
     public synchronized String consumePendingClipboardText() {
-        if (mNativeHandle == 0) {
-            return null;
-        }
-        return GhosttyNative.nativeConsumeClipboardText(mNativeHandle);
+        return nativeString(GhosttyNative::nativeConsumeClipboardText);
     }
 
     @Nullable
     public synchronized String consumePendingReportedPwd() {
-        if (mNativeHandle == 0) {
-            return null;
-        }
-        return GhosttyNative.nativeConsumeReportedPwd(mNativeHandle);
+        return nativeString(GhosttyNative::nativeConsumeReportedPwd);
     }
 
     @Nullable
     public synchronized String consumePendingNotificationTitle() {
-        if (mNativeHandle == 0) {
-            return null;
-        }
-        return GhosttyNative.nativeConsumeNotificationTitle(mNativeHandle);
+        return nativeString(GhosttyNative::nativeConsumeNotificationTitle);
     }
 
     @Nullable
     public synchronized String consumePendingNotificationBody() {
-        if (mNativeHandle == 0) {
-            return null;
-        }
-        return GhosttyNative.nativeConsumeNotificationBody(mNativeHandle);
+        return nativeString(GhosttyNative::nativeConsumeNotificationBody);
     }
 
     public synchronized int getProgressState() {
@@ -452,10 +440,7 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized long getProgressGeneration() {
-        if (mNativeHandle == 0) {
-            return 0L;
-        }
-        return GhosttyNative.nativeGetProgressGeneration(mNativeHandle);
+        return nativeLong(GhosttyNative::nativeGetProgressGeneration);
     }
 
     public synchronized void clearProgress() {
@@ -466,10 +451,7 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized String getProgramStatusSnapshot() {
-        if (mNativeHandle == 0) {
-            return null;
-        }
-        return GhosttyNative.nativeProgramStatusSnapshot(mNativeHandle);
+        return nativeString(GhosttyNative::nativeProgramStatusSnapshot);
     }
 
     public synchronized void onProgramStatusProcessEnded() {
@@ -504,10 +486,7 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized boolean isCursorEnabled() {
-        if (mNativeHandle == 0) {
-            return false;
-        }
-        return GhosttyNative.nativeIsCursorVisible(mNativeHandle);
+        return nativeBoolean(GhosttyNative::nativeIsCursorVisible);
     }
 
     @Override
@@ -551,18 +530,12 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
      * already active still returns true, mirroring Ghostty's timer restart.
      */
     public synchronized boolean takeSynchronizedOutputSet() {
-        if (mNativeHandle == 0) {
-            return false;
-        }
-        return GhosttyNative.nativeTakeSynchronizedOutputSet(mNativeHandle);
+        return nativeBoolean(GhosttyNative::nativeTakeSynchronizedOutputSet);
     }
 
     @Override
     public synchronized boolean isAlternateBufferActive() {
-        if (mNativeHandle == 0) {
-            return false;
-        }
-        return GhosttyNative.nativeIsAlternateBufferActive(mNativeHandle);
+        return nativeBoolean(GhosttyNative::nativeIsAlternateBufferActive);
     }
 
     @Override
@@ -572,10 +545,7 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
 
     @Override
     public synchronized boolean isReverseVideo() {
-        if (mNativeHandle == 0) {
-            return false;
-        }
-        return GhosttyNative.nativeIsReverseVideo(mNativeHandle);
+        return nativeBoolean(GhosttyNative::nativeIsReverseVideo);
     }
 
     /** Explicit OSC 12 cursor colour override, or 0 when none is active. */
@@ -600,14 +570,8 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
 
     @Override
     public synchronized boolean shouldCursorBeVisible() {
-        if (mNativeHandle == 0) {
-            return false;
-        }
-        if (!GhosttyNative.nativeIsCursorVisible(mNativeHandle)) {
-            return false;
-        }
-
-        return !mCursorBlinkingEnabled || mCursorBlinkState;
+        return nativeBoolean(GhosttyNative::nativeIsCursorVisible)
+                && (!mCursorBlinkingEnabled || mCursorBlinkState);
     }
 
     @Nullable
@@ -629,10 +593,8 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized long selectionRevision() {
-        if (mNativeHandle == 0 || !GhosttyNative.SELECTION_APIS_AVAILABLE) {
-            return 0L;
-        }
-        return GhosttyNative.nativeSelectionRevision(mNativeHandle);
+        return GhosttyNative.SELECTION_APIS_AVAILABLE
+                ? nativeLong(GhosttyNative::nativeSelectionRevision) : 0L;
     }
 
     public synchronized int selectionPress(int column, int externalRow, double xpos, double ypos,

@@ -222,6 +222,27 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
         }
     }
 
+    /** Return a cached parsed session layout, parsing and caching it on a miss. */
+    @Nullable
+    private ExtraKeysInfo getOrParseSessionLayout(@NonNull String layoutJson,
+                                                  @Nullable String style,
+                                                  @NonNull String profileName) {
+        final String cacheKey = layoutJson + "|" + style;
+        ExtraKeysInfo info = mLayoutCache.get(cacheKey);
+        if (info != null) {
+            return info;
+        }
+        try {
+            info = new ExtraKeysInfo(layoutJson, style, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
+            mLayoutCache.put(cacheKey, info);
+            return info;
+        } catch (JSONException e) {
+            Logger.logStackTraceWithMessage(LOG_TAG,
+                    "Failed to create ExtraKeysInfo for session profile \"" + profileName + "\": ", e);
+            return null;
+        }
+    }
+
     /**
      * Worker-side preparation of the session-name extra-keys profile. Parses any needed JSON /
      * ExtraKeysInfo off the main thread; does not touch the activity, views or current fields.
@@ -255,21 +276,9 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
             return new PreparedSessionProfile(sessionName, true, profileName, null, style, null,
                     false, null);
         }
-        final String cacheKey = layoutJson + "|" + style;
-        ExtraKeysInfo info = mLayoutCache.get(cacheKey);
-        boolean parseFailed = false;
-        if (info == null) {
-            try {
-                info = new ExtraKeysInfo(layoutJson, style, ExtraKeysConstants.CONTROL_CHARS_ALIASES);
-                mLayoutCache.put(cacheKey, info);
-            } catch (JSONException e) {
-                Logger.logStackTraceWithMessage(LOG_TAG,
-                        "Failed to create ExtraKeysInfo for session profile \"" + profileName + "\": ", e);
-                parseFailed = true;
-            }
-        }
+        final ExtraKeysInfo info = getOrParseSessionLayout(layoutJson, style, profileName);
         return new PreparedSessionProfile(sessionName, true, profileName, layoutJson, style,
-                info, parseFailed, null);
+                info, info == null, null);
     }
 
     /** Main-thread application of a profile prepared by {@link #prepareSessionProfile}. */
@@ -544,19 +553,11 @@ public class TermuxTerminalExtraKeys extends TerminalExtraKeys {
             return;
         }
 
-        String cacheKey = sessionLayoutJson + "|" + extraKeysStyle;
-        ExtraKeysInfo newInfo = mLayoutCache.get(cacheKey);
+        final ExtraKeysInfo newInfo = getOrParseSessionLayout(sessionLayoutJson, extraKeysStyle,
+                profileName);
         if (newInfo == null) {
-            try {
-                newInfo = new ExtraKeysInfo(sessionLayoutJson, extraKeysStyle,
-                        ExtraKeysConstants.CONTROL_CHARS_ALIASES);
-            } catch (JSONException e) {
-                Logger.logStackTraceWithMessage(LOG_TAG,
-                        "Failed to create ExtraKeysInfo for session profile \"" + profileName + "\": ", e);
-                mCurrentSessionContext = null;
-                return;
-            }
-            mLayoutCache.put(cacheKey, newInfo);
+            mCurrentSessionContext = null;
+            return;
         }
 
         mExtraKeysInfo = newInfo;

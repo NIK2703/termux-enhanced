@@ -3500,10 +3500,7 @@ public final class SessionOverviewController {
                 ghost.setStretchToFill(transition.stretchGlyphGrid);
                 // At progress zero this is the live terminal, which is square and has no
                 // outline. The radius grows with the flight toward the card.
-                transition.terminalOutlineRadius = new float[] {0f};
-                transition.terminalOutline =
-                        OverviewCardTabMetrics.roundedOutline(transition.terminalOutlineRadius);
-                ghost.setOutlineProvider(transition.terminalOutline);
+                installTerminalOutline(ghost, transition, 0f);
                 // This frame lands on a resting card whose stroke sits outside its preview.
                 // Draw the flight stroke with the same geometry so removing the ghost cannot
                 // swap an inner outline for an outer one on the final frame.
@@ -3770,9 +3767,7 @@ public final class SessionOverviewController {
         // carries the overview card's much larger Z, and a child Z only competes inside its own
         // parent. As a sibling of the ghost layer the thumb stays on top of the expanding terminal
         // even while that terminal is lifted.
-        mViews.overlay.addView(ghost);
-        transition.scrollbarThumbGhost = ghost;
-        transition.scrollbarThumbShiftPx = scrollbarThumbShiftPx();
+        addScrollbarThumbGhost(transition, ghost);
     }
 
     /**
@@ -3856,6 +3851,12 @@ public final class SessionOverviewController {
                 FloatingShadow.elevationPx(resources),
                 FloatingShadow.color(resources, mHost.isCachedSchemeLight(),
                         R.fraction.floating_shadow_alpha));
+    }
+
+    private void addScrollbarThumbGhost(@NonNull FlightGhosts transition, @NonNull View ghost) {
+        mViews.overlay.addView(ghost);
+        transition.scrollbarThumbGhost = ghost;
+        transition.scrollbarThumbShiftPx = scrollbarThumbShiftPx();
     }
 
     private int scrollbarThumbShiftPx() {
@@ -4217,7 +4218,16 @@ public final class SessionOverviewController {
         layoutTerminalGhost(transition.terminalGhost, mScratchGhostRect);
     }
 
-    private void applyTerminalGhostOutline(@NonNull Transition transition) {
+    private static void installTerminalOutline(@NonNull TopCropImageView ghost,
+                                               @NonNull FlightGhosts transition,
+                                               float cornerRadius) {
+        transition.terminalOutlineRadius = new float[] {cornerRadius};
+        transition.terminalOutline =
+                OverviewCardTabMetrics.roundedOutline(transition.terminalOutlineRadius);
+        ghost.setOutlineProvider(transition.terminalOutline);
+    }
+
+    private void applyTerminalGhostOutline(@NonNull FlightGhosts transition) {
         if (transition.terminalOutline == null) {
             return;
         }
@@ -4792,10 +4802,7 @@ public final class SessionOverviewController {
         // The card's own outline is suppressed once this frame can paint; the frame starts with
         // the card's rounded shape so the hand-off at progress zero is invisible. The add-button
         // source uses its own circular radius.
-        transition.terminalOutlineRadius = new float[] {transition.startCornerRadius};
-        transition.terminalOutline =
-                OverviewCardTabMetrics.roundedOutline(transition.terminalOutlineRadius);
-        ghost.setOutlineProvider(transition.terminalOutline);
+        installTerminalOutline(ghost, transition, transition.startCornerRadius);
         // A normal card source starts with the same outside stroke the resting card would show.
         // The add-button source keeps its image and stroke inside the button circle it starts
         // from, so only that source still needs the view-outline clip.
@@ -4928,9 +4935,7 @@ public final class SessionOverviewController {
         ghost.setAlpha(0f);
         ghost.setTranslationX(scrollbarThumbShiftPx());
         // Sibling of the ghost layer, so the lifted terminal ghost's larger Z cannot cover it.
-        mViews.overlay.addView(ghost);
-        transition.scrollbarThumbGhost = ghost;
-        transition.scrollbarThumbShiftPx = scrollbarThumbShiftPx();
+        addScrollbarThumbGhost(transition, ghost);
     }
 
     /**
@@ -5665,12 +5670,7 @@ public final class SessionOverviewController {
         // add-button source starts from its own circular radius instead of the card's.
         mScratchHoleRadius = SessionOverviewTransitionMath.lerp(
                 transition.startCornerRadius, 0f, p);
-        if (transition.terminalOutline != null) {
-            transition.terminalOutlineRadius[0] = mScratchHoleRadius;
-            if (transition.terminalGhost != null) {
-                transition.terminalGhost.invalidateOutline();
-            }
-        }
+        applyTerminalGhostOutline(transition);
         applyClosingTerminalBorder(transition, p, mScratchHoleRadius);
         if (!transition.outlineHandoffApplied) {
             // Hide the resting outline in the same pass that gives the ghost its own, so the
@@ -6220,11 +6220,9 @@ public final class SessionOverviewController {
         if (!view.isAttachedToWindow()) {
             return null;
         }
-        final int[] location = new int[2];
-        view.getLocationInWindow(location);
-        final int left = location[0] - origin[0];
-        final int top = location[1] - origin[1];
-        return new Rect(left, top, left + view.getWidth(), top + view.getHeight());
+        final Rect bounds = new Rect();
+        localRect(view, origin, new int[2], bounds);
+        return bounds;
     }
 
     /** Rebased bounds of a view written into {@code out}; {@code location} is reused. */
@@ -6401,7 +6399,7 @@ public final class SessionOverviewController {
         if (hit == null) {
             return;
         }
-        if (containsWindowPoint(hit.views.close, windowX, windowY)) {
+        if (containsVisibleWindowPoint(hit.views.close, mScratchHitRect, windowX, windowY)) {
             closeSessionFromButton(hit);
             return;
         }
@@ -6860,7 +6858,7 @@ public final class SessionOverviewController {
             }
             // The preview is temporarily hidden while the opening flight covers it, so the card
             // root is the stable hit target for the whole gesture.
-            if (containsWindowPoint(card.views.root, windowX, windowY)) {
+            if (containsVisibleWindowPoint(card.views.root, mScratchHitRect, windowX, windowY)) {
                 return card;
             }
         }
@@ -6868,12 +6866,13 @@ public final class SessionOverviewController {
     }
 
     /** True when the view is visible and the window point falls inside its clipped bounds. */
-    private boolean containsWindowPoint(@NonNull View view, float windowX, float windowY) {
-        if (!view.getGlobalVisibleRect(mScratchHitRect) || mScratchHitRect.isEmpty()) {
+    private static boolean containsVisibleWindowPoint(@NonNull View view, @NonNull Rect scratch,
+                                                       float windowX, float windowY) {
+        if (!view.getGlobalVisibleRect(scratch) || scratch.isEmpty()) {
             return false;
         }
-        return windowX >= mScratchHitRect.left && windowX < mScratchHitRect.right
-                && windowY >= mScratchHitRect.top && windowY < mScratchHitRect.bottom;
+        return windowX >= scratch.left && windowX < scratch.right
+                && windowY >= scratch.top && windowY < scratch.bottom;
     }
 
 
@@ -7252,10 +7251,7 @@ public final class SessionOverviewController {
         if (!mShowing || mViews.overlay == null) {
             return;
         }
-        updateGridAspect();
-        mPreviewScheduler.markResizedDirty();
-        refreshCardTabMetrics();
-        mPreviewScheduler.scheduleAll();
+        refreshGeometryAndPreviews(true);
     }
 
     private void refreshGeometryAndPreviews(boolean refreshTabMetrics) {
@@ -8149,6 +8145,8 @@ public final class SessionOverviewController {
         SessionOverviewTabStripGhostView tabPanelGhost;
         /** Flying copy of the scrollbar thumb; slides out with the opening or in with the close. */
         @Nullable View scrollbarThumbGhost;
+        /** Rightward slide shared by the scrollbar thumb and scroll-to-bottom button copies. */
+        int scrollbarThumbShiftPx;
         /** Flying copy of the scroll-to-bottom button; follows the thumb's exit and reverse. */
         @Nullable View scrollToBottomButtonGhost;
         /** Flying copy of the prompt marks; fades out on opening or in during the close. */
@@ -8208,7 +8206,6 @@ public final class SessionOverviewController {
         boolean outlineHandoffApplied;
         float tabBaseAlpha;
         float closeBaseAlpha;
-        int scrollbarThumbShiftPx;
         float scrollToBottomButtonTargetAlpha = 1f;
         ClosingTransition(SessionOverviewCardView.Card card, @Nullable TerminalFrameSource frame,
                          @NonNull Rect cardStartLocal, @NonNull Rect terminalTargetLocal,
@@ -8244,7 +8241,6 @@ public final class SessionOverviewController {
         /** True after the terminal frame has switched to the overview glyph pitch. */
         boolean fontHandoffApplied;
         int startAttempts;
-        int scrollbarThumbShiftPx;
         /** Thumb capsule captured with the terminal frame, in window coordinates. */
         @Nullable Rect scrollbarThumbSourceWindow;
         boolean scrollbarThumbDragging;
@@ -8539,11 +8535,7 @@ public final class SessionOverviewController {
             if (button == null || !mHost.canHover()) {
                 return false;
             }
-            if (!button.getGlobalVisibleRect(mHitRect) || mHitRect.isEmpty()) {
-                return false;
-            }
-            return windowX >= mHitRect.left && windowX < mHitRect.right
-                    && windowY >= mHitRect.top && windowY < mHitRect.bottom;
+            return containsVisibleWindowPoint(button, mHitRect, windowX, windowY);
         }
 
         boolean isHovered() {
@@ -8591,10 +8583,13 @@ public final class SessionOverviewController {
             animator.setInterpolator(SessionOverviewMotion.DECELERATE);
             animator.addUpdateListener(animation -> {
                 final float f = (float) animation.getAnimatedValue();
-                button.setTranslationZ(fromZ + (targetZ - fromZ) * f);
-                button.setScaleX(fromScale + (targetScale - fromScale) * f);
-                button.setScaleY(fromScale + (targetScale - fromScale) * f);
-                button.setAlpha(fromAlpha + (targetAlpha - fromAlpha) * f);
+                button.setTranslationZ(SessionOverviewTransitionMath.lerp(fromZ, targetZ, f));
+                final float scale = SessionOverviewTransitionMath.lerp(
+                        fromScale, targetScale, f);
+                button.setScaleX(scale);
+                button.setScaleY(scale);
+                button.setAlpha(SessionOverviewTransitionMath.lerp(
+                        fromAlpha, targetAlpha, f));
             });
             SessionOverviewMotion.onEnd(animator, () -> {
                 if (mAnimator != animator) {
@@ -9111,7 +9106,7 @@ public final class SessionOverviewController {
                 canvas.drawPath(mHolePath, mClearPaint);
             }
             if (mFillAlpha > 0) {
-                mFillPaint.setColor((mFillAlpha << 24) | (mFillColor & 0x00FFFFFF));
+                mFillPaint.setColor(TermuxColorSchemeManager.withAlpha(mFillColor, mFillAlpha));
                 if (mCornerRadius <= 0f) {
                     canvas.drawRect(mHoleF, mFillPaint);
                 } else {

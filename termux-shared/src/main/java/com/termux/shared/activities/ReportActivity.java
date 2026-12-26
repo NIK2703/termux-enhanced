@@ -44,6 +44,7 @@ import com.termux.shared.models.ReportAction;
 import com.termux.shared.models.ReportInfo;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
 import com.termux.shared.theme.NightMode;
+import com.termux.shared.theme.ThemeUtils;
 
 import org.commonmark.node.FencedCodeBlock;
 import org.jetbrains.annotations.NotNull;
@@ -135,20 +136,14 @@ public class ReportActivity extends AppCompatActivity {
 
     }
 
-    private boolean isNightUiMode() {
-        return (getResources().getConfiguration().uiMode
-                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
-                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-    }
-
     private int getSurfaceColor() {
         return getThemeColor(com.google.android.material.R.attr.colorSurface,
-                isNightUiMode() ? 0xFF000000 : 0xFFFFFFFF);
+                ThemeUtils.isNightModeEnabled(this) ? 0xFF000000 : 0xFFFFFFFF);
     }
 
     private int getOnSurfaceColor() {
         return getThemeColor(android.R.attr.textColorPrimary,
-                isNightUiMode() ? 0xFFFFFFFF : 0xFF000000);
+                ThemeUtils.isNightModeEnabled(this) ? 0xFFFFFFFF : 0xFF000000);
     }
 
     /**

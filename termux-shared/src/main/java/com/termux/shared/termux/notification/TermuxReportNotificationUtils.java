@@ -4,7 +4,6 @@ import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
-import android.os.Build;
 import android.os.Environment;
 
 import androidx.annotation.NonNull;
@@ -155,9 +154,7 @@ public final class TermuxReportNotificationUtils {
         reportInfo.setReportString(reportString.toString());
         reportInfo.setReportStringSuffix(MarkdownUtils.SECTION_SEPARATOR + TermuxUtils.getReportIssueMarkdownString(currentPackageContext));
         reportInfo.setAddReportInfoHeaderToMarkdown(true);
-        reportInfo.setReportSaveFileLabelAndPath(userActionName,
-            Environment.getExternalStorageDirectory() + "/" +
-                FileUtils.sanitizeFileName(TermuxConstants.TERMUX_APP_NAME + "-" + userActionName + ".log", true, true));
+        setReportSaveFileLabelAndPath(reportInfo, userActionName);
 
         ReportActivity.NewInstanceResult result = ReportActivity.newInstance(termuxPackageContext, reportInfo);
         if (result.contentIntent == null) {
@@ -166,6 +163,14 @@ public final class TermuxReportNotificationUtils {
 
         postReportNotification(currentPackageContext, termuxPackageContext, title,
             notificationTextString, result, type);
+    }
+
+    /** Set the default external-storage save path for a report generated for {@code userActionName}. */
+    public static void setReportSaveFileLabelAndPath(@NonNull ReportInfo reportInfo,
+                                                     @NonNull String userActionName) {
+        reportInfo.setReportSaveFileLabelAndPath(userActionName,
+            Environment.getExternalStorageDirectory() + "/" +
+                FileUtils.sanitizeFileName(TermuxConstants.TERMUX_APP_NAME + "-" + userActionName + ".log", true, true));
     }
 
     private static boolean areNotificationsEnabled(@NonNull Context termuxPackageContext,
@@ -264,9 +269,6 @@ public final class TermuxReportNotificationUtils {
     }
 
     public static void setupNotificationChannel(final Context context, @NonNull ReportType type) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return;
-        }
         NotificationUtils.setupNotificationChannel(context, type.mChannelId,
             type.mChannelName, NotificationManager.IMPORTANCE_HIGH);
     }

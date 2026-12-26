@@ -13,6 +13,7 @@ import com.termux.shared.R;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TextStyle;
+import com.termux.view.ColorBlend;
 
 /**
  * Applies the active Termux:Style colour scheme to an activity's whole UI from the first frame:
@@ -52,7 +53,7 @@ public final class SchemeDialogTheme {
             mStyleRes = styleRes;
             mFg = fg;
             mBg = bg;
-            mDivider = blend(fg, bg, 0.3f);
+            mDivider = 0xFF000000 | ColorBlend.blend(fg, bg, 0.3f);
         }
 
         @Override
@@ -97,21 +98,12 @@ public final class SchemeDialogTheme {
             mDivider = divider;
             // Translucent button backgrounds over the scheme background (5% / 12% alpha),
             // matching ColorSchemeUtils.getButtonBackground / getButtonActiveBackground.
-            mButtonBg = blendWithAlpha(bg, fg, 0x0D);
-            mButtonActiveBg = blendWithAlpha(bg, fg, 0x1F);
+            mButtonBg = ColorBlend.composite(bg, fg, 0x0D);
+            mButtonActiveBg = ColorBlend.composite(bg, fg, 0x1F);
             // Pressed-row selector: scheme foreground at ~25% alpha.
-            mSelector = blendWithAlpha(fg, 0, 0x40);
+            mSelector = ColorBlend.composite(fg, 0, 0x40);
             // Markdown code-block background: scheme foreground at ~8% alpha.
-            mCodeBlock = blendWithAlpha(bg, fg, 0x14);
-        }
-
-        /** Composite {@code overlay} (argb with alpha) over {@code base} (opaque). */
-        private static int blendWithAlpha(int base, int overlay, int alpha) {
-            int inv = 0xFF - alpha;
-            int r = (android.graphics.Color.red(base) * inv + android.graphics.Color.red(overlay) * alpha) / 0xFF;
-            int g = (android.graphics.Color.green(base) * inv + android.graphics.Color.green(overlay) * alpha) / 0xFF;
-            int b = (android.graphics.Color.blue(base) * inv + android.graphics.Color.blue(overlay) * alpha) / 0xFF;
-            return android.graphics.Color.rgb(r, g, b);
+            mCodeBlock = ColorBlend.composite(bg, fg, 0x14);
         }
 
         @Override
@@ -189,14 +181,6 @@ public final class SchemeDialogTheme {
             return 0;
         }
     }
-
-        /** Linearly blend {@code from} -> {@code to} by {@code ratio} (0 = from, 1 = to), opaque. */
-        private static int blend(int from, int to, float ratio) {
-            int r = Math.round(android.graphics.Color.red(from) + (android.graphics.Color.red(to) - android.graphics.Color.red(from)) * ratio);
-            int g = Math.round(android.graphics.Color.green(from) + (android.graphics.Color.green(to) - android.graphics.Color.green(from)) * ratio);
-            int b = Math.round(android.graphics.Color.blue(from) + (android.graphics.Color.blue(to) - android.graphics.Color.blue(from)) * ratio);
-            return android.graphics.Color.rgb(r, g, b);
-        }
 
     /**
      * Apply the scheme background + title + navigation-icon colour to the activity's toolbar,

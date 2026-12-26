@@ -12,7 +12,6 @@ import androidx.preference.SwitchPreferenceCompat;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
-import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxActivityUtils;
 import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
 import com.termux.app.notification.TermuxTerminalNotificationDispatcher;
@@ -278,12 +277,8 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
     private void updateStyling() {
         Context context = getContext();
         if (context != null) {
-            TermuxActivity.updateTermuxActivityStyling(context, true);
+            TermuxActivityUtils.updateTermuxActivityStyling(context, true);
         }
-    }
-
-    private interface PreferenceValueSetter<T> {
-        void set(T value);
     }
 
     // --- TerminalEmulator bell-behaviour converters ---

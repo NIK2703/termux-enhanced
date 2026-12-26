@@ -2,7 +2,6 @@ package com.termux.app.terminal.overview;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
@@ -12,6 +11,8 @@ import android.util.AttributeSet;
 import android.widget.ImageView;
 
 import androidx.annotation.Nullable;
+
+import com.termux.app.terminal.shared.FloatingShadow;
 
 /**
  * ImageView that fills its width without stretching and keeps the image's top edge visible.
@@ -227,8 +228,7 @@ public final class TopCropImageView extends ImageView {
         mBorderAlpha = alpha;
         mBorderPaint.setStyle(Paint.Style.STROKE);
         mBorderPaint.setStrokeWidth(width);
-        mBorderPaint.setColor((Math.round(Color.alpha(color) * alpha) << 24)
-                | (color & 0x00FFFFFF));
+        mBorderPaint.setColor(FloatingShadow.withAlphaFraction(color, alpha));
         invalidate();
     }
 

@@ -17,6 +17,7 @@ import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.terminal.pager.TerminalPagerAdapter;
 import com.termux.view.TerminalView;
+import com.termux.view.support.AnimatorUtils;
 
 /**
  * Makes the session tab strip a transient overlay on top of the terminal.
@@ -220,12 +221,7 @@ public final class TabPanelOverlayController {
                 mTabPanel.animate().cancel();
                 mTabPanel.setAlpha(1f);
             } else if (!wasVisible) {
-                mTabPanel.animate().cancel();
-                mTabPanel.animate().alpha(1f)
-                    .setDuration(Policy.FADE_IN_MS)
-                    .setUpdateListener(animation -> updateScrollbarOcclusion())
-                    .withEndAction(this::updateScrollbarOcclusion)
-                    .start();
+                animatePanelAlpha(1f, Policy.FADE_IN_MS);
             }
         }
         if (!wasVisible || !animateAlpha) {
@@ -271,17 +267,21 @@ public final class TabPanelOverlayController {
             // From this point the strip is decoration: never let a fade-out swallow a touch
             // aimed at the terminal underneath.
             mTabPanel.setTouchPassthrough(true);
-            mTabPanel.animate().cancel();
-            mTabPanel.animate().alpha(0f)
-                .setDuration(Policy.FADE_OUT_MS)
-                .setUpdateListener(animation -> updateScrollbarOcclusion())
-                .withEndAction(this::updateScrollbarOcclusion)
-                .start();
+            animatePanelAlpha(0f, Policy.FADE_OUT_MS);
         }
         refreshLift(true);
         // The update listener restores the thumb as the strip fades. Run once now as well so the
         // ownership is dropped even when the alpha animation has nothing to animate.
         updateScrollbarOcclusion();
+    }
+
+    private void animatePanelAlpha(float targetAlpha, long durationMs) {
+        mTabPanel.animate().cancel();
+        mTabPanel.animate().alpha(targetAlpha)
+            .setDuration(durationMs)
+            .setUpdateListener(animation -> updateScrollbarOcclusion())
+            .withEndAction(this::updateScrollbarOcclusion)
+            .start();
     }
 
     /** Hide without animating, e.g. when the overview opens or the activity leaves the front. */
@@ -569,14 +569,11 @@ public final class TabPanelOverlayController {
             mCurrentLift = (int) a.getAnimatedValue();
             applyLift(mCurrentLift);
         });
-        animator.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(android.animation.Animator animation) {
-                if (mLiftAnimator == animator) {
-                    mLiftAnimator = null;
-                    mCurrentLift = targetLift;
-                    applyLift(mCurrentLift);
-                }
+        AnimatorUtils.onEnd(animator, () -> {
+            if (mLiftAnimator == animator) {
+                mLiftAnimator = null;
+                mCurrentLift = targetLift;
+                applyLift(mCurrentLift);
             }
         });
         mLiftAnimator = animator;

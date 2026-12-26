@@ -176,9 +176,7 @@ public final class TabSwipeGhosts {
             TabTitleLayoutRenderer.setCloseClickable(close,
                     alpha >= TabTitleLayoutRenderer.CLOSE_CLICK_ALPHA);
         } else {
-            close.setVisibility(View.GONE);
-            close.setAlpha(0f);
-            TabTitleLayoutRenderer.setCloseClickable(close, false);
+            TabTitleLayoutRenderer.hideClose(close);
         }
     }
 

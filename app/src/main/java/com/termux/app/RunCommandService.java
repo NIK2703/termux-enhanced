@@ -308,7 +308,10 @@ public class RunCommandService extends Service {
 
     private void runStartForeground() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            setupNotificationChannel();
+            NotificationUtils.setupNotificationChannel(this,
+                TermuxConstants.TERMUX_RUN_COMMAND_NOTIFICATION_CHANNEL_ID,
+                TermuxConstants.TERMUX_RUN_COMMAND_NOTIFICATION_CHANNEL_NAME,
+                NotificationManager.IMPORTANCE_LOW);
             startForeground(TermuxConstants.TERMUX_RUN_COMMAND_NOTIFICATION_ID, buildNotification());
         }
     }
@@ -331,15 +334,6 @@ public class RunCommandService extends Service {
         }
 
         return builder.build();
-    }
-
-    private void setupNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            return;
-        }
-
-        NotificationUtils.setupNotificationChannel(this, TermuxConstants.TERMUX_RUN_COMMAND_NOTIFICATION_CHANNEL_ID,
-            TermuxConstants.TERMUX_RUN_COMMAND_NOTIFICATION_CHANNEL_NAME, NotificationManager.IMPORTANCE_LOW);
     }
 
     public RunCommandService() {}
