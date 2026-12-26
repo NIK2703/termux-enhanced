@@ -13,6 +13,7 @@ import android.widget.OverScroller;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.VisibleForTesting;
 
 import com.termux.R;
 import com.termux.app.TermuxAppConstants;
@@ -494,26 +495,72 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
             return;
         }
         captureCoupledBasePadding();
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
 
         final View child = getChildCount() > 0 ? getChildAt(0) : null;
         if (!(child instanceof ViewGroup)) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             return;
         }
-        final int viewport = getMeasuredWidth() - getPaddingLeft() - getPaddingRight();
+        final ViewGroup row = (ViewGroup) child;
+        final int widthMode = MeasureSpec.getMode(widthMeasureSpec);
+        if (widthMode == MeasureSpec.UNSPECIFIED) {
+            // Without a concrete viewport the ScrollView measures the row at its natural width,
+            // which already contains the row's current padding. Deriving virtual padding from
+            // that width would feed the old padding back into the formula and make UNSPECIFIED
+            // and EXACTLY passes alternate. Leave the padding alone until a real width arrives.
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            return;
+        }
+        final int viewport = MeasureSpec.getSize(widthMeasureSpec)
+                - getPaddingLeft() - getPaddingRight();
         if (viewport <= 0) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
             return;
         }
-        final int[] padding = computeCoupledHorizontalPadding((ViewGroup) child, viewport);
+        if (widthMode == MeasureSpec.EXACTLY) {
+            final int[] padding = computeCoupledHorizontalPaddingFromLayoutParams(row, viewport);
+            if (padding != null) {
+                applyCoupledPadding(row, padding);
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+                return;
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+
+        final int measuredViewport = getMeasuredWidth() - getPaddingLeft() - getPaddingRight();
+        if (measuredViewport <= 0) {
+            return;
+        }
+        final int[] padding = computeCoupledHorizontalPadding(row, measuredViewport);
+        if (applyCoupledPadding(row, padding)) {
+            // The tab row's measured width just changed; run the ScrollView measure again so its
+            // own measured size and scroll range reflect the new virtual padding in this pass.
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        }
+    }
+
+    /** Applies the row's horizontal padding; returns whether it actually changed. */
+    private static boolean applyCoupledPadding(@NonNull View child, @NonNull int[] padding) {
         final int padLeft = padding[0];
         final int padRight = padding[1];
         if (child.getPaddingLeft() == padLeft && child.getPaddingRight() == padRight) {
-            return;
+            return false;
         }
         child.setPadding(padLeft, child.getPaddingTop(), padRight, child.getPaddingBottom());
-        // The tab row's measured width just changed; run the ScrollView measure again so its
-        // own measured size and scroll range reflect the new virtual padding in this pass.
-        super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+        return true;
+    }
+
+    /**
+     * Compute the row's horizontal padding before the first measure pass when every visible
+     * child has an exact width in its layout params. Tab roots always carry their frozen width
+     * in pixels (including width-animation frames) and the add button has a fixed dp width, so
+     * the analytic widths match what the row would measure. Returns null when any visible child
+     * still depends on content measurement, letting the caller fall back to measuring first.
+     */
+    @Nullable
+    private static int[] computeCoupledHorizontalPaddingFromLayoutParams(@NonNull ViewGroup row,
+                                                                        int viewport) {
+        return computeCoupledHorizontalPadding(row, viewport, true);
     }
 
     /**
@@ -521,6 +568,14 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
      * of the row's current padding, so one remeasure converges).
      */
     private static int[] computeCoupledHorizontalPadding(@NonNull ViewGroup row, int viewport) {
+        final int[] padding = computeCoupledHorizontalPadding(row, viewport, false);
+        return padding != null ? padding : new int[]{0, 0};
+    }
+
+    @VisibleForTesting
+    @Nullable
+    static int[] computeCoupledHorizontalPadding(@NonNull ViewGroup row, int viewport,
+                                                 boolean fromLayoutParams) {
         int offset = 0;
         int firstCenter = -1;
         int lastCenter = -1;
@@ -532,12 +587,15 @@ public class ElasticHorizontalScrollView extends HorizontalScrollView implements
             int leftMargin = 0;
             int rightMargin = 0;
             final ViewGroup.LayoutParams lp = child.getLayoutParams();
+            if (fromLayoutParams && (lp == null || lp.width < 0)) {
+                return null;
+            }
             if (lp instanceof ViewGroup.MarginLayoutParams) {
                 final ViewGroup.MarginLayoutParams mlp = (ViewGroup.MarginLayoutParams) lp;
                 leftMargin = mlp.leftMargin;
                 rightMargin = mlp.rightMargin;
             }
-            final int width = child.getMeasuredWidth();
+            final int width = fromLayoutParams ? lp.width : child.getMeasuredWidth();
             final int childLeft = offset + leftMargin;
             final int center = childLeft + width / 2;
             offset += leftMargin + width + rightMargin;

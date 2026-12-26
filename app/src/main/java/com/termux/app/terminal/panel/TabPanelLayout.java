@@ -98,6 +98,10 @@ public class TabPanelLayout extends LinearLayout {
 
     public TabPanelLayout(Context context, @Nullable AttributeSet attrs) {
         super(context, attrs);
+        // The panel holds a single weighted ScrollView. With baseline alignment on, LinearLayout
+        // measures it twice to obtain a baseline: once with UNSPECIFIED specs and again in the
+        // weight pass. The panel has no baseline-aligned siblings, so disable that pre-measure.
+        setBaselineAligned(false);
         mTouchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
     }
 

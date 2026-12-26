@@ -68,6 +68,14 @@ public class TabPanelLayoutTest {
     }
 
     @Test
+    public void baselineAlignmentIsDisabled() {
+        final Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
+        final TabPanelLayout panel = new TabPanelLayout(activity);
+        Assert.assertFalse("weighted ScrollView must not be pre-measured for a baseline",
+                panel.isBaselineAligned());
+    }
+
+    @Test
     public void hiddenStripDoesNotDispatchTouches() {
         final Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         final TabPanelLayout panel = new TabPanelLayout(activity);
