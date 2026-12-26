@@ -25,6 +25,7 @@ import com.termux.app.TermuxService;
 import com.termux.shared.termux.shell.command.runner.terminal.TermuxSession;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.TerminalView;
+import com.termux.app.terminal.io.ImeStateController;
 import com.termux.app.terminal.tabs.TermuxSessionTabsController;
 import com.termux.app.terminal.session.TermuxTerminalSessionActivityClient;
 
@@ -1966,7 +1967,8 @@ public final class SessionPagerManager {
 
         // Point the shared "active terminal view" at this page's view so that getTerminalView()
         // (used by IME, extra keys, context menu, selection, etc.) routes to the visible session.
-        // Only the pointer/listener moves here; UI refresh and focus wait for the deferred apply.
+        // Only the pointer/listener moves here; UI refresh waits for the deferred apply, while
+        // the lightweight input hand-off can run right away for the selected target.
         //
         // null is a legitimate, deliberate outcome: the page may not be bound yet (a jump of two
         // or more pages with offscreenPageLimit == 1). Leaving the activity pointing at the
@@ -1988,8 +1990,8 @@ public final class SessionPagerManager {
         // Capture the main-thread state for the switch worker: publishes the visible session,
         // clears the overview profile override and consumes the one-shot post-start recovery
         // flags. Everything expensive (scheme/font/extra-keys parsing, cwd) runs on the worker;
-        // views, focus, IME relayout and pty size claims are applied on main only once the pager
-        // reaches IDLE (or immediately if it is already idle).
+        // views and pty size claims are applied on main only once the pager reaches IDLE (or
+        // immediately if it is already idle).
         final TermuxTerminalSessionActivityClient client =
                 mActivity.getTermuxTerminalSessionClient();
         final TermuxTerminalSessionActivityClient.PageSwitchInputs inputs =
@@ -2003,12 +2005,19 @@ public final class SessionPagerManager {
                     client.preparePageSelectionOnWorker(inputs);
             return () -> applyPreparedLanding(selected, prepared);
         });
+
+        // The target is known now (ViewPager2 dispatches onPageSelected for the settle target,
+        // never for intermediate pages traversed while a coupled strip fake-drags), so the
+        // panel/focus/IME hand-off can follow the target's remembered state during the settle
+        // instead of waiting for IDLE and the background preparation.
+        client.applyPageSelectionInputsEarly(selected, inputs);
     }
 
     /**
      * Main-thread second phase of a landing: runs only after the pager is IDLE and the worker has
-     * finished. Applies the prepared scheme/font/extra-keys/cwd data, then does the lightweight
-     * UI hand-off (focus/IME, panel visibility, size claims, render window, keyboard restore).
+     * finished. Applies the prepared scheme/font/extra-keys/cwd data, then finishes the deferred
+     * UI work (size claims, render window, keyboard restore). The panel/focus/IME hand-off already
+     * ran in {@link #applyLanding} once the target was selected, except when deferred to resume.
      */
     private void applyPreparedLanding(@NonNull TerminalSession session,
                                       @NonNull TermuxTerminalSessionActivityClient.PreparedPageSelection prepared) {
@@ -2271,10 +2280,18 @@ public final class SessionPagerManager {
             return;
         }
         // Always re-point immediately: routing input/IME to the right view cannot wait for the
-        // settle to finish. The heavier UI refresh, size claim and focus hand-off do wait.
+        // settle to finish. The heavier UI refresh and size claim still wait for IDLE.
         mActivity.setTerminalViewPointer(view);
         if (mTerminalPager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE) {
             mActivity.setPendingBoundActiveView(view);
+            // A far jump binds the chosen page only while the pager is still settling. Complete
+            // the focus/IME hand-off as soon as that positive bind signal arrives instead of
+            // waiting for IDLE; intermediate pages traversed by a coupled strip never match the
+            // active session, so they cannot influence the keyboard state.
+            final ImeStateController ime = mActivity.getImeController();
+            if (ime != null && ime.isSwitchActive() && ime.isSwitchTarget(session)) {
+                mActivity.onActivePageViewAvailable(view);
+            }
             return;
         }
         // The landing's other half: onTerminalPageSelected() could not do this when the page was not

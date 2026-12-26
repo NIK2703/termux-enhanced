@@ -418,6 +418,72 @@ public class ImeStateControllerTest {
                 controller.onPhysicalVisibilityChanged(false, true));
     }
 
+    @Test
+    public void settleTargetReadyDuringSettleAppliesOnlyFinalIntent() {
+        store.setSoftKeyboardVisibleIntent(true);
+        store.setSoftKeyboardIntent(sessionA, true);
+        store.setSoftKeyboardIntent(sessionB, true);
+        store.setSoftKeyboardIntent(sessionC, false);
+        platform.followTabSwitch = true;
+        platform.imeVisible = true;
+        platform.currentFocus = targetView;
+        platform.activeTerminalView = targetView;
+        controller = new ImeStateController(platform, store);
+
+        final View finalPage = stubView();
+        final long token = controller.beginSwitch(sessionC);
+
+        // A coupled strip drive traverses intermediate pages; the old focused page detaches
+        // structurally before the final target is known.
+        platform.currentFocus = null;
+        controller.onViewFocusChanged(targetView, false);
+        controller.onPagerChildDetached(targetView);
+        platform.imeVisible = false;
+        assertEquals(ImeStateController.Cause.STRUCTURAL_DETACH,
+                controller.onPhysicalVisibilityChanged(false, true));
+
+        // Target ready during the settle (before IDLE / background preparation) uses only the
+        // final target's memory; the physical hide already matches its hidden intent, so no
+        // further show/hide is issued.
+        assertFalse(controller.onSwitchTargetReady(token, finalPage));
+        assertFalse(controller.isDesiredVisible());
+        assertTrue(platform.requests.isEmpty());
+        assertTrue(store.isSoftKeyboardIntent(sessionA));
+        assertTrue(store.isSoftKeyboardIntent(sessionB));
+        assertFalse(store.isSoftKeyboardIntent(sessionC));
+    }
+
+    @Test
+    public void offSettleTargetReadyDuringSettleIgnoresIntermediateMemory() {
+        store.setSoftKeyboardVisibleIntent(true);
+        store.setSoftKeyboardIntent(sessionA, false);
+        store.setSoftKeyboardIntent(sessionB, false);
+        store.setSoftKeyboardIntent(sessionC, false);
+        platform.followTabSwitch = false;
+        platform.imeVisible = true;
+        platform.currentFocus = targetView;
+        platform.activeTerminalView = targetView;
+        controller = new ImeStateController(platform, store);
+
+        final View finalPage = stubView();
+        final long token = controller.beginSwitch(sessionC);
+
+        platform.currentFocus = null;
+        controller.onViewFocusChanged(targetView, false);
+        controller.onPagerChildDetached(targetView);
+        platform.imeVisible = false;
+        assertEquals(ImeStateController.Cause.STRUCTURAL_DETACH,
+                controller.onPhysicalVisibilityChanged(false, true));
+
+        // OFF restores the pre-switch desired state once, without consulting intermediate pages.
+        assertTrue(controller.onSwitchTargetReady(token, finalPage));
+        assertTrue(controller.isDesiredVisible());
+        assertEquals(Arrays.asList("show"), platform.requests);
+        assertFalse(store.isSoftKeyboardIntent(sessionA));
+        assertFalse(store.isSoftKeyboardIntent(sessionB));
+        assertFalse(store.isSoftKeyboardIntent(sessionC));
+    }
+
     // ── User override wins over delayed policy ──────────────────────────────
 
     @Test

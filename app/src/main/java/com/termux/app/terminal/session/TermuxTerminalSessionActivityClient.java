@@ -1009,9 +1009,27 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     /**
+     * Main-thread first phase of a page switch: apply the lightweight per-session text-input
+     * state (panel visibility/text/caret and, when not deferred to resume, the focus plan and
+     * IME policy) as soon as the landing target is known, while the pager may still be settling.
+     * Heavy worker-prepared data stays IDLE-gated in
+     * {@link #applyPreparedPageSelection(PreparedPageSelection)}.
+     *
+     * <p>The resume restore path ({@code deferFocusApply}) owns focus/IME itself, so its panel
+     * apply and transaction cancellation stay in the prepared landing at IDLE.</p>
+     */
+    public void applyPageSelectionInputsEarly(@NonNull TerminalSession session,
+                                              @NonNull PageSwitchInputs inputs) {
+        if (mDestroyed || inputs.deferFocusApply) {
+            return;
+        }
+        mActivity.applyTextInputVisibilityForSession(session);
+    }
+
+    /**
      * Main-thread application of a prepared page switch. Must be called while the pager is IDLE.
      * Applies the colour scheme/typeface only when the identity really changed, then updates the
-     * background, text-input panel/focus, cwd history and extra-keys profile.
+     * background, cwd history and extra-keys profile.
      */
     public void applyPreparedPageSelection(@NonNull PreparedPageSelection p) {
         if (mDestroyed) {
@@ -1057,10 +1075,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         if (p.deferFocusApply) {
             // Resume restore owns focus/IME for this landing; do not leave its transaction open.
+            // Non-deferred landings already applied the panel/focus/IME hand-off in
+            // applyPageSelectionInputsEarly(), so only this resume-deferred case runs here.
             mActivity.applyTextInputVisibilityForSession(p.session, false);
             mActivity.cancelTabSwitchInputTransactionFor(p.session);
-        } else {
-            mActivity.applyTextInputVisibilityForSession(p.session);
         }
 
         mActivity.recordCurrentDirectory(p.cwd);
