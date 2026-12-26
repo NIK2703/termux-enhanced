@@ -19,6 +19,12 @@ ext {
         : (System.getenv("TERMUX_ARCH") ?: project.properties.termuxBuildAbis ?: "arm64-v8a").split(',').collect { it.trim() }
 }
 
+// Package tasks delete their previous outputs when a non-incremental build
+// changes the output file name. Remember the release outputs so a single-target
+// build can preserve the APKs produced by the other targets.
+def termuxReleaseApkFileNames = []
+def termuxSingleArchRelease = termuxBuildTarget != null || project.ext.abiList.size() == 1
+
 android {
     namespace = "com.termux"
 
@@ -193,7 +199,11 @@ android {
                 ? (termuxBuildTarget.fileLabel ?: termuxBuildTarget.name)
                 : (abi ? rootProject.ext.termuxAbiFileLabel(abi) : "universal")
             def buildLabel = termuxApkVersionTag ?: variant.buildType.name
-            outputFileName = new File("termux-enhanced_" + buildLabel + "_" + targetLabel + ".apk")
+            def apkFileName = "termux-enhanced_" + buildLabel + "_" + targetLabel + ".apk"
+            outputFileName = new File(apkFileName)
+            if (variant.buildType.name == "release") {
+                termuxReleaseApkFileNames << apkFileName
+            }
         }
     }
 
@@ -209,6 +219,7 @@ android {
 // second app variant and no app/build/outputs/apk/armv84 directory.
 def termuxFullReleaseBuildLabel = termuxApkVersionTag ?: "release"
 def termuxReleaseApkDir = file("$buildDir/outputs/apk/release")
+def termuxReleaseArchiveDir = file("$buildDir/outputs/apk/release-archives")
 def termuxArmV8aReleaseApk = new File(
     termuxReleaseApkDir,
     "termux-enhanced_${termuxFullReleaseBuildLabel}_armv8a.apk"
@@ -381,7 +392,41 @@ def packageFullReleaseArmV84Apk = tasks.register('packageFullReleaseArmV84Apk') 
         ])
         delete signatureFile
 
+        copy {
+            from termuxArmV84ReleaseApk
+            into termuxReleaseArchiveDir
+        }
         logger.lifecycle("Packaged ARMv8.4 release APK: ${termuxArmV84ReleaseApk}")
+    }
+}
+
+def archiveReleaseOutputs = tasks.register('archiveReleaseOutputs') {
+    group = 'build'
+    description = 'Archive release APKs and restore previously built targets after single-target builds'
+    doLast {
+        termuxReleaseArchiveDir.mkdirs()
+        termuxReleaseApkFileNames.unique().each { apkName ->
+            def apk = new File(termuxReleaseApkDir, apkName)
+            if (apk.isFile()) {
+                copy {
+                    from apk
+                    into termuxReleaseArchiveDir
+                }
+            }
+        }
+        if (termuxSingleArchRelease) {
+            copy {
+                from termuxReleaseArchiveDir
+                include "termux-enhanced_${termuxFullReleaseBuildLabel}_*.apk"
+                into termuxReleaseApkDir
+            }
+        }
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name == 'packageRelease') {
+        task.finalizedBy(archiveReleaseOutputs)
     }
 }
 

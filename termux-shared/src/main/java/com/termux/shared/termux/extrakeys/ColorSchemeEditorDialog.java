@@ -62,17 +62,23 @@ public final class ColorSchemeEditorDialog {
 
     public static void show(@NonNull Context context, boolean isNight,
                             @Nullable Runnable onApplied) {
-        show(context, isNight, onApplied, null);
+        show(context, isNight, onApplied, null, null);
+    }
+
+    static void show(@NonNull Context context, boolean isNight,
+                     @Nullable Runnable onApplied, @Nullable Runnable onClosed) {
+        show(context, isNight, onApplied, null, onClosed);
     }
 
     /** Open the editor for an existing user-created scheme (long-press in the picker). */
     static void showForEdit(@NonNull Context context, boolean isNight, @NonNull String entry,
-                            @Nullable Runnable onApplied) {
-        show(context, isNight, onApplied, entry);
+                            @Nullable Runnable onApplied, @Nullable Runnable onClosed) {
+        show(context, isNight, onApplied, entry, onClosed);
     }
 
     private static void show(@NonNull Context context, boolean isNight,
-                             @Nullable Runnable onApplied, @Nullable String editEntry) {
+                             @Nullable Runnable onApplied, @Nullable String editEntry,
+                             @Nullable Runnable onClosed) {
         final Context dialogContext = ColorSchemeUtils.createDialogContext(context);
         final boolean isEdit = editEntry != null && ColorSchemeUtils.isCustomScheme(editEntry)
             && ColorSchemeUtils.customSchemeFile(editEntry) != null
@@ -179,10 +185,12 @@ public final class ColorSchemeEditorDialog {
         });
 
         final ComponentActivity activity = findComponentActivity(context);
+        final Runnable unregisterLaunchers;
         if (activity == null) {
             // The system document picker needs an Activity result registry; copy/paste still work.
             importButton.setVisibility(View.GONE);
             exportButton.setVisibility(View.GONE);
+            unregisterLaunchers = null;
         } else {
             final ActivityResultRegistry registry = activity.getActivityResultRegistry();
             final long requestId = ++sRequestKeyCounter;
@@ -235,11 +243,20 @@ public final class ColorSchemeEditorDialog {
                 exportLauncher.launch(EXPORT_FILE_NAME);
             });
 
-            dialog.setOnDismissListener(d -> {
+            unregisterLaunchers = () -> {
                 importLauncher.unregister();
                 exportLauncher.unregister();
-            });
+            };
         }
+
+        dialog.setOnDismissListener(d -> {
+            if (unregisterLaunchers != null) {
+                unregisterLaunchers.run();
+            }
+            if (onClosed != null) {
+                onClosed.run();
+            }
+        });
 
         dialog.show();
 

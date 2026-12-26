@@ -6,6 +6,7 @@ import android.content.DialogInterface;
 import android.content.res.Resources;
 import android.net.Uri;
 import android.view.ContextThemeWrapper;
+import android.view.View;
 import android.widget.ListAdapter;
 import android.widget.ListView;
 
@@ -758,37 +759,32 @@ public final class ColorSchemeUtils {
      */
     public static void showColorSchemeDialog(Context context, boolean isNight, CharSequence title,
                                              CharSequence notInstalledMessage, Runnable onApplied) {
-        final String[] schemes = listColorSchemes(context, true);
+        final String[] initialSchemes = listColorSchemes(context, true);
         final Context dialogContext = createDialogContext(context);
-        if (schemes == null) {
+        if (initialSchemes == null) {
             showNotInstalledDialog(dialogContext, notInstalledMessage);
             return;
         }
 
-        // Pre-select whatever is currently stored for the theme, so the dialog opens on "Default"
-        // (or the previously chosen Monet variant) rather than an arbitrary row.
-        final String current = getSelectedSchemeName(isNight);
-        int checkedItem = -1;
-        for (int i = 0; i < schemes.length; i++) {
-            if (schemes[i].equals(current)) { checkedItem = i;
-                break; }
-        }
-
+        final String[][] schemesRef = { initialSchemes };
         // Each row is painted in the colors of the scheme it stands for — background, label and the
         // 16-color swatch — so the list previews the schemes instead of merely naming them. This is
         // also why the framework's single-choice rows are replaced by a custom adapter: a
         // framework row cannot carry a per-row background.
-        final ColorSchemePreviewAdapter adapter =
-            new ColorSchemePreviewAdapter(dialogContext, isNight, schemes, checkedItem);
+        final ColorSchemePreviewAdapter[] adapterRef = {
+            createPreviewAdapter(dialogContext, isNight, initialSchemes)
+        };
+        final Runnable[] refreshPicker = new Runnable[1];
 
-        AlertDialog d = showListDialog(dialogContext, title, adapter, (dialog, which) -> {
-            final String selected = schemes[which];
+        final DialogInterface.OnClickListener itemClickListener = (dialog, which) -> {
+            final String selected = schemesRef[0][which];
             if (SCHEME_ADD.equals(selected)) {
-                dialog.dismiss();
-                ColorSchemeEditorDialog.show(context, isNight, onApplied);
+                // Keep the picker open underneath the editor so closing the editor returns to it.
+                ColorSchemeEditorDialog.show(context, isNight, onApplied,
+                    () -> runIfNotNull(refreshPicker[0]));
                 return;
             }
-            adapter.setCheckedPosition(which);
+            adapterRef[0].setCheckedPosition(which);
             final boolean applied = applyStylingScheme(context, isNight, selected);
             if (applied) {
                 persistSelection(isNight, selected);
@@ -797,7 +793,10 @@ public final class ColorSchemeUtils {
                 }
             }
             dialog.dismiss();
-        });
+        };
+
+        final AlertDialog d = showListDialog(dialogContext, title, adapterRef[0],
+            itemClickListener);
 
         // The rows are opaque and painted with the scheme's own background, so the framework's
         // divider would draw a line in a color that belongs to no scheme across the preview strip.
@@ -812,20 +811,65 @@ public final class ColorSchemeUtils {
             // ...and the list must not be allowed to measure itself taller than the dialog, or its
             // last entry ends up drawn past the bottom edge with nothing left to scroll.
             PickerDialogList.boundHeightToWindow(list);
+            // AlertController's setAdapter click wrapper dismisses the dialog after every item
+            // click unless it is a single-choice list. Replace it with our own listener so
+            // "Add color scheme" can open the editor while keeping the picker underneath.
+            list.setOnItemClickListener((parent, view, position, id) ->
+                itemClickListener.onClick(d, position));
+            refreshPicker[0] = () -> {
+                if (!d.isShowing()) {
+                    return;
+                }
+                final String[] updatedSchemes = listColorSchemes(context, true);
+                if (updatedSchemes == null) {
+                    return;
+                }
+                schemesRef[0] = updatedSchemes;
+                adapterRef[0] = createPreviewAdapter(dialogContext, isNight, updatedSchemes);
+                final int firstVisible = list.getFirstVisiblePosition();
+                final View firstChild = list.getChildAt(0);
+                final int firstTop = firstChild != null ? firstChild.getTop() : 0;
+                list.setAdapter(adapterRef[0]);
+                list.setSelectionFromTop(firstVisible, firstTop);
+            };
             // Long-press on a user-created scheme opens the same editor to change its colors or
             // delete it. Built-in / Monet / Termux:Style entries are read-only here.
             list.setOnItemLongClickListener((parent, view, position, id) -> {
-                if (position < 0 || position >= schemes.length) {
+                if (position < 0 || position >= schemesRef[0].length) {
                     return false;
                 }
-                final String selected = schemes[position];
+                final String selected = schemesRef[0][position];
                 if (!isCustomScheme(selected)) {
                     return false;
                 }
-                d.dismiss();
-                ColorSchemeEditorDialog.showForEdit(context, isNight, selected, onApplied);
+                // Keep the picker open underneath the editor so closing the editor returns to it.
+                ColorSchemeEditorDialog.showForEdit(context, isNight, selected, onApplied,
+                    refreshPicker[0]);
                 return true;
             });
+        }
+    }
+
+    @NonNull
+    private static ColorSchemePreviewAdapter createPreviewAdapter(@NonNull Context dialogContext,
+                                                                  boolean isNight,
+                                                                  @NonNull String[] schemes) {
+        // Pre-select whatever is currently stored for the theme, so the dialog opens on "Default"
+        // (or the previously chosen Monet variant) rather than an arbitrary row.
+        final String current = getSelectedSchemeName(isNight);
+        int checkedItem = -1;
+        for (int i = 0; i < schemes.length; i++) {
+            if (schemes[i].equals(current)) {
+                checkedItem = i;
+                break;
+            }
+        }
+        return new ColorSchemePreviewAdapter(dialogContext, isNight, schemes, checkedItem);
+    }
+
+    private static void runIfNotNull(@Nullable Runnable runnable) {
+        if (runnable != null) {
+            runnable.run();
         }
     }
 

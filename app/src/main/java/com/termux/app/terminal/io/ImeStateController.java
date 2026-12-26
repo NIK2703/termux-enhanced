@@ -20,7 +20,9 @@ import com.termux.terminal.TerminalSession;
  * both switch modes.</li>
  * <li><b>Feature policy</b> — {@link SwitchMode#FOLLOW_TARGET} reads the target session's
  * remembered keyboard intent, while {@link SwitchMode#PRESERVE_CURRENT} (toggle OFF) never reads
- * or writes the target's keyboard memory and keeps the logical state from before the switch.</li>
+ * or writes the target's keyboard memory and keeps the logical state from before the switch.
+ * A target whose input panel is open and focused is the exception: its focused panel always asks
+ * for the keyboard, matching the pre-toggle tab-switch behavior.</li>
  * </ul>
  *
  * <p>Structural IME hides caused by a detached page are classified as
@@ -585,6 +587,11 @@ public final class ImeStateController {
             if (mMode == SwitchMode.FOLLOW_TARGET && mTargetSession != null
                     && !mOverviewSelection) {
                 mDesiredVisible = mStateStore.isSoftKeyboardIntent(mTargetSession);
+            } else if (mMode == SwitchMode.PRESERVE_CURRENT && !mOverviewSelection
+                    && hasFocusedInputPanel(mTargetSession)) {
+                // OFF never restores per-session keyboard memory, but a target whose input panel
+                // is already open and focused still gets focus + keyboard immediately on landing.
+                mDesiredVisible = true;
             } else {
                 // PRESERVE_CURRENT (OFF) and overview selection never apply target memory.
                 mDesiredVisible = mDesiredAtBegin;
@@ -595,6 +602,13 @@ public final class ImeStateController {
         // detached can arrive after the target became ready. It is consumed by the next hide and
         // cleared by any user/restore show or a new transaction.
         return syncAfterSwitch(target);
+    }
+
+    /** Whether the session is visibly showing its input panel with focus on that panel. */
+    private boolean hasFocusedInputPanel(@Nullable TerminalSession session) {
+        return session != null
+                && mStateStore.isVisible(session.mHandle)
+                && mStateStore.isFocusOnInput(session);
     }
 
     /** Complete a switch that does not read the target memory (create-append keep-page). */
