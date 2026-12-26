@@ -867,14 +867,17 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         @Nullable final String sessionName;
         final boolean isNight;
         final boolean deferFocusApply;
+        final boolean deferInputHandoff;
         final boolean forceSchemeReapply;
 
         PageSwitchSnapshot(TerminalSession session, @Nullable String sessionName, boolean isNight,
-                           boolean deferFocusApply, boolean forceSchemeReapply) {
+                           boolean deferFocusApply, boolean deferInputHandoff,
+                           boolean forceSchemeReapply) {
             this.session = session;
             this.sessionName = sessionName;
             this.isNight = isNight;
             this.deferFocusApply = deferFocusApply;
+            this.deferInputHandoff = deferInputHandoff;
             this.forceSchemeReapply = forceSchemeReapply;
         }
     }
@@ -893,13 +896,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         @Nullable final String knownTypefaceKey;
 
         PageSwitchInputs(TerminalSession session, @Nullable String sessionName, boolean isNight,
-                         boolean deferFocusApply, boolean forceSchemeReapply,
+                         boolean deferFocusApply, boolean deferInputHandoff,
+                         boolean forceSchemeReapply,
                          boolean reloadExtraKeysMap, @Nullable String lastExtraKeysSessionName,
                          Context appContext, TermuxAppSharedPreferences prefs,
                          TermuxAppSharedProperties properties,
                          @Nullable TermuxTerminalExtraKeys extraKeys,
                          @Nullable String knownTypefaceKey) {
-            super(session, sessionName, isNight, deferFocusApply, forceSchemeReapply);
+            super(session, sessionName, isNight, deferFocusApply, deferInputHandoff,
+                    forceSchemeReapply);
             this.reloadExtraKeysMap = reloadExtraKeysMap;
             this.lastExtraKeysSessionName = lastExtraKeysSessionName;
             this.appContext = appContext;
@@ -907,6 +912,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             this.properties = properties;
             this.extraKeys = extraKeys;
             this.knownTypefaceKey = knownTypefaceKey;
+        }
+
+        /** True when the focus/IME hand-off must wait for the prepared landing at IDLE. */
+        public boolean defersEarlyInputHandoff() {
+            return deferFocusApply || deferInputHandoff;
         }
     }
 
@@ -924,13 +934,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         @Nullable final TermuxTerminalExtraKeys.PreparedSessionProfile extraKeysProfile;
 
         PreparedPageSelection(TerminalSession session, @Nullable String sessionName, boolean isNight,
-                              boolean deferFocusApply, boolean forceSchemeReapply,
+                              boolean deferFocusApply, boolean deferInputHandoff,
+                              boolean forceSchemeReapply,
                               @Nullable String schemeKey, @Nullable String fontKey,
                               @Nullable Typeface newTypeface, @Nullable String cwd,
                               boolean updateExtraKeysSessionName,
                               @Nullable TermuxTerminalExtraKeys extraKeys,
                               @Nullable TermuxTerminalExtraKeys.PreparedSessionProfile extraKeysProfile) {
-            super(session, sessionName, isNight, deferFocusApply, forceSchemeReapply);
+            super(session, sessionName, isNight, deferFocusApply, deferInputHandoff,
+                    forceSchemeReapply);
             this.schemeKey = schemeKey;
             this.fontKey = fontKey;
             this.newTypeface = newTypeface;
@@ -957,12 +969,18 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // post-start scheme re-apply / extra-keys map reload.
         final boolean forceSchemeReapply = mPendingPostStartSchemeReapply;
         final boolean reloadExtraKeysMap = mPendingPostStartRecovery;
+        // While the overview closes, its focus-restore latch is still armed for one frame and
+        // isImeSyncAllowed() is false. Applying the focus/IME hand-off now would retire the switch
+        // transaction before the controller could issue its one show/hide; wait for IDLE instead.
+        final boolean deferInputHandoff = mActivity.isSessionOverviewShowing()
+                || mActivity.isSessionOverviewRestoringFocus();
 
         return new PageSwitchInputs(
                 session,
                 resolveSessionName(session),
                 TermuxActivity.isNightModeActive(),
                 mDeferFocusApplyToResume,
+                deferInputHandoff,
                 forceSchemeReapply,
                 reloadExtraKeysMap,
                 mLastExtraKeysSessionName,
@@ -1004,8 +1022,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
         return new PreparedPageSelection(
                 in.session, in.sessionName, in.isNight, in.deferFocusApply,
-                in.forceSchemeReapply, schemeKey, font.key, font.typeface, cwd,
-                updateExtraKeysSessionName, in.extraKeys, extraKeysProfile);
+                in.deferInputHandoff, in.forceSchemeReapply, schemeKey, font.key,
+                font.typeface, cwd, updateExtraKeysSessionName, in.extraKeys,
+                extraKeysProfile);
     }
 
     /**
@@ -1016,11 +1035,13 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * {@link #applyPreparedPageSelection(PreparedPageSelection)}.
      *
      * <p>The resume restore path ({@code deferFocusApply}) owns focus/IME itself, so its panel
-     * apply and transaction cancellation stay in the prepared landing at IDLE.</p>
+     * apply and transaction cancellation stay in the prepared landing at IDLE. A landing taken
+     * while the overview still holds its focus-restore latch also defers here, because the IME
+     * sync would be blocked during settle and the switch transaction would be retired unused.</p>
      */
     public void applyPageSelectionInputsEarly(@NonNull TerminalSession session,
                                               @NonNull PageSwitchInputs inputs) {
-        if (mDestroyed || inputs.deferFocusApply) {
+        if (mDestroyed || inputs.defersEarlyInputHandoff()) {
             return;
         }
         mActivity.applyTextInputVisibilityForSession(session);
@@ -1028,8 +1049,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     /**
      * Main-thread application of a prepared page switch. Must be called while the pager is IDLE.
-     * Applies the colour scheme/typeface only when the identity really changed, then updates the
-     * background, cwd history and extra-keys profile.
+     * Applies the colour scheme/typeface only when the identity really changed, finishes any
+     * deferred panel/focus/IME hand-off, then updates the background, cwd history and extra-keys
+     * profile.
      */
     public void applyPreparedPageSelection(@NonNull PreparedPageSelection p) {
         if (mDestroyed) {
@@ -1079,6 +1101,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // applyPageSelectionInputsEarly(), so only this resume-deferred case runs here.
             mActivity.applyTextInputVisibilityForSession(p.session, false);
             mActivity.cancelTabSwitchInputTransactionFor(p.session);
+        } else if (p.deferInputHandoff) {
+            // The landing came from a closing overview whose focus-restore latch blocked the IME
+            // sync during settle. The pager is at rest now, so apply the full hand-off here.
+            mActivity.applyTextInputVisibilityForSession(p.session);
         }
 
         mActivity.recordCurrentDirectory(p.cwd);

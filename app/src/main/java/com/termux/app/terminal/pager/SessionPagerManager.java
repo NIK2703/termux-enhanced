@@ -89,6 +89,14 @@ public final class SessionPagerManager {
     @Nullable
     private TerminalSession mLastLandedSession;
 
+    /**
+     * True while the active landing deliberately left the panel/focus/IME hand-off to the
+     * prepared landing at IDLE (resume restore, or an overview close whose focus-restore latch
+     * still blocks IME sync during settle). Bound-page callbacks must not complete that
+     * transaction early.
+     */
+    private boolean mLandingInputHandoffDeferred;
+
     /** The explicit landing currently in flight, if any. */
     private int mPendingLandingIndex = -1;
     private boolean mPendingLandingApplied;
@@ -218,6 +226,7 @@ public final class SessionPagerManager {
 
     private void clearLandedState() {
         mLastLandedSession = null;
+        mLandingInputHandoffDeferred = false;
         mPendingLandingIndex = -1;
         mPendingLandingApplied = false;
         mActivity.clearPendingBoundActiveView();
@@ -1173,6 +1182,9 @@ public final class SessionPagerManager {
                     // The scroll is over, so only the settled page is still on screen. Skipped for
                     // the spurious IDLE a forced commit emits mid-settle: the real one follows.
                     if (!mForcedPickPending) {
+                        // Snapshot before onPagerIdle(): applying the prepared landing may clear
+                        // the flag, but this same callback must still skip the deferred hand-off.
+                        final boolean deferredInput = mLandingInputHandoffDeferred;
                         // Apply any landing result prepared on the switch worker while the
                         // animation was running, now that the pager is at rest.
                         mSwitchCoordinator.onPagerIdle();
@@ -1184,7 +1196,9 @@ public final class SessionPagerManager {
                         TerminalView pendingView = mActivity.consumePendingBoundActiveView();
                         if (pendingView != null && pendingView.getCurrentSession() == getActiveSession()) {
                             reassertLandedPageSize(pendingView);
-                            mActivity.onActivePageViewAvailable(pendingView);
+                            if (!deferredInput) {
+                                mActivity.onActivePageViewAvailable(pendingView);
+                            }
                             mActivity.refreshTerminalViewUi();
                         }
                         // At rest the active session owns the whole band again. The final
@@ -1999,6 +2013,7 @@ public final class SessionPagerManager {
 
         // Coalesce duplicate callbacks for the same page while the deferred apply is in flight.
         mLastLandedSession = selected;
+        mLandingInputHandoffDeferred = inputs.defersEarlyInputHandoff();
 
         mSwitchCoordinator.submit(() -> {
             final TermuxTerminalSessionActivityClient.PreparedPageSelection prepared =
@@ -2047,6 +2062,7 @@ public final class SessionPagerManager {
             mActivity.setTerminalViewPointer(landedView);
         }
         mActivity.getTermuxTerminalSessionClient().applyPreparedPageSelection(prepared);
+        mLandingInputHandoffDeferred = false;
         mActivity.getTermuxTerminalSessionClient().onPagerSettled(false);
 
         // The landing is a positive "this page is now presented" signal. It may be the first time
@@ -2289,7 +2305,8 @@ public final class SessionPagerManager {
             // waiting for IDLE; intermediate pages traversed by a coupled strip never match the
             // active session, so they cannot influence the keyboard state.
             final ImeStateController ime = mActivity.getImeController();
-            if (ime != null && ime.isSwitchActive() && ime.isSwitchTarget(session)) {
+            if (!mLandingInputHandoffDeferred
+                    && ime != null && ime.isSwitchActive() && ime.isSwitchTarget(session)) {
                 mActivity.onActivePageViewAvailable(view);
             }
             return;
@@ -2305,7 +2322,9 @@ public final class SessionPagerManager {
         // session. Without this hand-off the window stays focus-less for the whole visit: tapping
         // the terminal cannot open the keyboard (the show request is issued for a null view) and
         // closing the input panel cannot move focus off its now hidden EditText.
-        mActivity.onActivePageViewAvailable(view);
+        if (!mLandingInputHandoffDeferred) {
+            mActivity.onActivePageViewAvailable(view);
+        }
         mActivity.refreshTerminalViewUi();
     }
 
