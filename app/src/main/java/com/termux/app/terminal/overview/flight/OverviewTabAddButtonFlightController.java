@@ -133,6 +133,12 @@ public final class OverviewTabAddButtonFlightController {
     private int mTargetShadowElevation;
     private int mTargetShadowColor = Color.TRANSPARENT;
     @Nullable private Drawable mPlus;
+    /** Last glyph tint pushed to the cloned plus drawable; avoids redundant valueOf calls. */
+    private boolean mPlusTintApplied;
+    private int mAppliedPlusTint;
+    /** Last glyph size pushed to the morph ghost. */
+    private boolean mPlusSizeApplied;
+    private float mAppliedPlusSize;
 
     public OverviewTabAddButtonFlightController(@NonNull Host host) {
         mHost = host;
@@ -447,6 +453,10 @@ public final class OverviewTabAddButtonFlightController {
         mTargetShadowElevation = endShadowElevation;
         mTargetShadowColor = endShadowColor;
         mPlus = plus;
+        mPlusTintApplied = true;
+        mAppliedPlusTint = startIconTint;
+        mPlusSizeApplied = true;
+        mAppliedPlusSize = startIconSize;
         // The strip copies are built after this point, so their add slot must stay empty
         // until the ghost lands.
         tabButton.setVisibility(View.INVISIBLE);
@@ -749,9 +759,14 @@ public final class OverviewTabAddButtonFlightController {
             // The destination is only a layout anchor until the ghost lands. Keep it out of the
             // paint on every frame so a stray reset elsewhere cannot leave a bare circle at the
             // landing spot while the strip plus is still travelling.
-            target.setAlpha(0f);
+            if (target.getAlpha() != 0f) {
+                target.setAlpha(0f);
+            }
             if (target instanceof ImageView) {
-                ((ImageView) target).setImageAlpha(0);
+                final ImageView targetImage = (ImageView) target;
+                if (targetImage.getImageAlpha() != 0) {
+                    targetImage.setImageAlpha(0);
+                }
             }
             if (target.getVisibility() != View.INVISIBLE) {
                 target.setVisibility(View.INVISIBLE);
@@ -780,8 +795,20 @@ public final class OverviewTabAddButtonFlightController {
 
         final Drawable plus = mPlus;
         if (plus != null) {
-            plus.setTintList(ColorStateList.valueOf(iconTint));
-            morphGhost.setPlusIcon(plus, iconSize);
+            final boolean tintChanged = !mPlusTintApplied || mAppliedPlusTint != iconTint;
+            final boolean sizeChanged = !mPlusSizeApplied
+                    || Float.compare(mAppliedPlusSize, iconSize) != 0;
+            if (tintChanged) {
+                plus.setTintList(ColorStateList.valueOf(iconTint));
+                mPlusTintApplied = true;
+                mAppliedPlusTint = iconTint;
+            }
+            if (tintChanged || sizeChanged) {
+                // setPlusIcon also invalidates the ghost so a tint-only change repaints.
+                morphGhost.setPlusIcon(plus, iconSize);
+                mPlusSizeApplied = true;
+                mAppliedPlusSize = iconSize;
+            }
         }
         morphGhost.setStroke(strokeWidth, mTargetStroke);
         final int shadowElevation = Math.round(SessionOverviewTransitionMath.lerp(
@@ -825,6 +852,10 @@ public final class OverviewTabAddButtonFlightController {
         mSourceShadowColor = Color.TRANSPARENT;
         mTargetShadowElevation = 0;
         mTargetShadowColor = Color.TRANSPARENT;
+        mPlusTintApplied = false;
+        mAppliedPlusTint = Color.TRANSPARENT;
+        mPlusSizeApplied = false;
+        mAppliedPlusSize = 0f;
 
         if (ghost instanceof ImageView) {
             ((ImageView) ghost).setImageDrawable(null);

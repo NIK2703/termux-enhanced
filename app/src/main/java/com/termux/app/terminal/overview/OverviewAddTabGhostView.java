@@ -34,6 +34,12 @@ public final class OverviewAddTabGhostView extends FrameLayout {
     private final Paint mStrokePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF mRect = new RectF();
     private final Path mClipPath = new Path();
+    private boolean mClipPathValid;
+    private float mClipLeft;
+    private float mClipTop;
+    private float mClipRight;
+    private float mClipBottom;
+    private float mClipRadius;
 
     private float mRadius;
     private int mFillColor = Color.TRANSPARENT;
@@ -42,10 +48,27 @@ public final class OverviewAddTabGhostView extends FrameLayout {
     private int mStrokeColor = Color.TRANSPARENT;
     private float mStrokeWidthPx;
     @Nullable private View mCardContent;
+    private boolean mContentAlphaApplied;
+    private float mAppliedContentAlpha;
+    private boolean mContentTransformApplied;
+    private float mContentScaleX;
+    private float mContentScaleY;
+    private float mContentTranslationX;
+    private float mContentTranslationY;
     @Nullable private Drawable mPlusIcon;
     private float mPlusIconSizePx;
+    private boolean mPlusBoundsValid;
+    private int mPlusBoundsLeft;
+    private int mPlusBoundsTop;
+    private int mPlusBoundsRight;
+    private int mPlusBoundsBottom;
+    private boolean mPlusAlphaApplied;
+    private int mAppliedPlusAlpha;
     private int mShadowElevationPx;
     private int mShadowColor = Color.TRANSPARENT;
+    private boolean mShadowApplied;
+    private int mAppliedShadowColor;
+    private float mAppliedShadowElevationPx;
 
     public OverviewAddTabGhostView(@NonNull Context context) {
         super(context);
@@ -71,21 +94,41 @@ public final class OverviewAddTabGhostView extends FrameLayout {
     public void setFlightFrame(float left, float top, float right, float bottom,
                                float radius, int fillColor,
                                float plusAlpha, float contentAlpha) {
+        final float nextRadius = Math.max(0f, radius);
+        final float nextPlusAlpha = SessionOverviewTransitionMath.clamp01(plusAlpha);
+        final float nextContentAlpha = SessionOverviewTransitionMath.clamp01(contentAlpha);
+        final boolean outlineChanged =
+                Float.compare(mRect.left, left) != 0
+                || Float.compare(mRect.top, top) != 0
+                || Float.compare(mRect.right, right) != 0
+                || Float.compare(mRect.bottom, bottom) != 0
+                || Float.compare(mRadius, nextRadius) != 0;
+        final boolean contentChanged = mFillColor != fillColor
+                || Float.compare(mPlusAlpha, nextPlusAlpha) != 0
+                || Float.compare(mContentAlpha, nextContentAlpha) != 0;
         mRect.set(left, top, right, bottom);
-        mRadius = Math.max(0f, radius);
+        mRadius = nextRadius;
         mFillColor = fillColor;
-        mPlusAlpha = SessionOverviewTransitionMath.clamp01(plusAlpha);
-        mContentAlpha = SessionOverviewTransitionMath.clamp01(contentAlpha);
-        // The shadow outline has to follow the morphing shape, not the full-screen view bounds.
-        invalidateOutline();
-        invalidate();
+        mPlusAlpha = nextPlusAlpha;
+        mContentAlpha = nextContentAlpha;
+        if (outlineChanged) {
+            // The shadow outline has to follow the morphing shape, not the full-screen bounds.
+            invalidateOutline();
+        }
+        if (outlineChanged || contentChanged) {
+            invalidate();
+        }
     }
 
     /** The button's stroke at the start, the card's stroke at the end. */
     public void setStroke(float widthPx, int color) {
-        mStrokeWidthPx = Math.max(0f, widthPx);
+        final float nextWidth = Math.max(0f, widthPx);
+        if (Float.compare(mStrokeWidthPx, nextWidth) == 0 && mStrokeColor == color) {
+            return;
+        }
+        mStrokeWidthPx = nextWidth;
         mStrokeColor = color;
-        mStrokePaint.setStrokeWidth(mStrokeWidthPx);
+        mStrokePaint.setStrokeWidth(nextWidth);
         invalidate();
     }
 
@@ -101,8 +144,12 @@ public final class OverviewAddTabGhostView extends FrameLayout {
             removeView(mCardContent);
         }
         mCardContent = content;
+        mContentAlphaApplied = false;
+        mContentTransformApplied = false;
         if (content != null) {
             OverviewGhostStyle.configureNonInteractive(content);
+            content.setPivotX(0f);
+            content.setPivotY(0f);
             if (content.getLayoutParams() != null) {
                 addView(content, content.getLayoutParams());
             } else {
@@ -134,20 +181,40 @@ public final class OverviewAddTabGhostView extends FrameLayout {
     private void applyShadow(float alpha) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             // API 28+ supports an independent shadow colour; keep the elevation and fade alpha.
-            FloatingShadow.setShadowColors(this,
-                    FloatingShadow.withAlphaFraction(mShadowColor, alpha));
-            setElevation(mShadowElevationPx);
+            final int color = FloatingShadow.withAlphaFraction(mShadowColor, alpha);
+            final float elevation = mShadowElevationPx;
+            if (mShadowApplied && mAppliedShadowColor == color
+                    && Float.compare(mAppliedShadowElevationPx, elevation) == 0) {
+                return;
+            }
+            mShadowApplied = true;
+            mAppliedShadowColor = color;
+            mAppliedShadowElevationPx = elevation;
+            FloatingShadow.setShadowColors(this, color);
+            setElevation(elevation);
         } else {
             // Older platforms ignore the shadow colour. Lowering the elevation is the only way
             // to make the platform shadow disappear.
-            setElevation(mShadowElevationPx * alpha);
+            final float elevation = mShadowElevationPx * alpha;
+            if (mShadowApplied
+                    && Float.compare(mAppliedShadowElevationPx, elevation) == 0) {
+                return;
+            }
+            mShadowApplied = true;
+            mAppliedShadowElevationPx = elevation;
+            setElevation(elevation);
         }
     }
 
     /** Set the "+" glyph; unlike the card copy, its size is independent of the flight frame. */
     public void setPlusIcon(@Nullable Drawable icon, float sizePx) {
-        mPlusIcon = icon;
-        mPlusIconSizePx = Math.max(1f, sizePx);
+        final float nextSize = Math.max(1f, sizePx);
+        if (mPlusIcon != icon || Float.compare(mPlusIconSizePx, nextSize) != 0) {
+            mPlusIcon = icon;
+            mPlusIconSizePx = nextSize;
+            mPlusBoundsValid = false;
+            mPlusAlphaApplied = false;
+        }
         invalidate();
     }
 
@@ -164,10 +231,28 @@ public final class OverviewAddTabGhostView extends FrameLayout {
 
         if (mCardContent != null && mContentAlpha > 0f) {
             layoutContentInFrame();
-            mCardContent.setAlpha(mContentAlpha);
+            if (!mContentAlphaApplied
+                    || Float.compare(mAppliedContentAlpha, mContentAlpha) != 0) {
+                mCardContent.setAlpha(mContentAlpha);
+                mContentAlphaApplied = true;
+                mAppliedContentAlpha = mContentAlpha;
+            }
+            if (!mClipPathValid
+                    || Float.compare(mClipLeft, mRect.left) != 0
+                    || Float.compare(mClipTop, mRect.top) != 0
+                    || Float.compare(mClipRight, mRect.right) != 0
+                    || Float.compare(mClipBottom, mRect.bottom) != 0
+                    || Float.compare(mClipRadius, radius) != 0) {
+                mClipPath.reset();
+                mClipPath.addRoundRect(mRect, radius, radius, Path.Direction.CW);
+                mClipPathValid = true;
+                mClipLeft = mRect.left;
+                mClipTop = mRect.top;
+                mClipRight = mRect.right;
+                mClipBottom = mRect.bottom;
+                mClipRadius = radius;
+            }
             canvas.save();
-            mClipPath.reset();
-            mClipPath.addRoundRect(mRect, radius, radius, Path.Direction.CW);
             canvas.clipPath(mClipPath);
             super.dispatchDraw(canvas);
             canvas.restore();
@@ -185,12 +270,23 @@ public final class OverviewAddTabGhostView extends FrameLayout {
         }
         final float scaleX = mRect.width() / content.getWidth();
         final float scaleY = mRect.height() / content.getHeight();
-        content.setPivotX(0f);
-        content.setPivotY(0f);
-        content.setScaleX(scaleX);
-        content.setScaleY(scaleY);
-        content.setTranslationX(mRect.left);
-        content.setTranslationY(mRect.top);
+        final float translationX = mRect.left;
+        final float translationY = mRect.top;
+        if (!mContentTransformApplied
+                || Float.compare(mContentScaleX, scaleX) != 0
+                || Float.compare(mContentScaleY, scaleY) != 0
+                || Float.compare(mContentTranslationX, translationX) != 0
+                || Float.compare(mContentTranslationY, translationY) != 0) {
+            content.setScaleX(scaleX);
+            content.setScaleY(scaleY);
+            content.setTranslationX(translationX);
+            content.setTranslationY(translationY);
+            mContentTransformApplied = true;
+            mContentScaleX = scaleX;
+            mContentScaleY = scaleY;
+            mContentTranslationX = translationX;
+            mContentTranslationY = translationY;
+        }
     }
 
     private void drawPlus(@NonNull Canvas canvas) {
@@ -203,8 +299,23 @@ public final class OverviewAddTabGhostView extends FrameLayout {
         final float cy = mRect.centerY();
         final int left = Math.round(cx - size / 2f);
         final int top = Math.round(cy - size / 2f);
-        plus.setBounds(left, top, left + size, top + size);
-        plus.setAlpha(Math.round(mPlusAlpha * 255f));
+        final int right = left + size;
+        final int bottom = top + size;
+        if (!mPlusBoundsValid || mPlusBoundsLeft != left || mPlusBoundsTop != top
+                || mPlusBoundsRight != right || mPlusBoundsBottom != bottom) {
+            plus.setBounds(left, top, right, bottom);
+            mPlusBoundsValid = true;
+            mPlusBoundsLeft = left;
+            mPlusBoundsTop = top;
+            mPlusBoundsRight = right;
+            mPlusBoundsBottom = bottom;
+        }
+        final int alpha = Math.round(mPlusAlpha * 255f);
+        if (!mPlusAlphaApplied || mAppliedPlusAlpha != alpha) {
+            plus.setAlpha(alpha);
+            mPlusAlphaApplied = true;
+            mAppliedPlusAlpha = alpha;
+        }
         plus.draw(canvas);
     }
 

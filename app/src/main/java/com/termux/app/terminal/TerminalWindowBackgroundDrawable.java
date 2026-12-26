@@ -235,12 +235,13 @@ public final class TerminalWindowBackgroundDrawable extends BaseColorDrawable {
      */
     private void drawProgressPage(Canvas canvas, Rect bounds, ProgressTransition progress,
                                   float dx, float top, float bottom, float width) {
-        final float visibility = progress.visibility();
+        progress.updateNow();
+        final float visibility = progress.currentVisibility();
         if (visibility <= 0f) {
             return;
         }
-        final float left = bounds.left + dx + width * progress.startFraction();
-        final float right = bounds.left + dx + width * progress.endFraction();
+        final float left = bounds.left + dx + width * progress.currentStartFraction();
+        final float right = bounds.left + dx + width * progress.currentEndFraction();
         if (right <= left) {
             return;
         }
@@ -249,7 +250,7 @@ public final class TerminalWindowBackgroundDrawable extends BaseColorDrawable {
         // wallpaper still shows through at exactly the same rate as in the unfilled band.
         final int alpha = Color.alpha(mBaseColor);
         // Mute the progress ink by averaging it with the window base, matching the tab rule.
-        final int target = ColorBlend.averageRgb(progress.color(), mBaseColor);
+        final int target = ColorBlend.averageRgb(progress.currentColor(), mBaseColor);
         final int color = ColorBlend.blend(mBaseColor, target, visibility);
         mPaint.setColor((color & 0x00FFFFFF) | (alpha << 24));
         canvas.drawRect(left, top, right, bottom, mPaint);

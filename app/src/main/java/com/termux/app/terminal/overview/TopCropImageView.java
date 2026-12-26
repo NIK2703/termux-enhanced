@@ -58,6 +58,10 @@ public final class TopCropImageView extends ImageView {
     private boolean mOutsideBorder;
     /** Reused rounded clip for the image when the view outline no longer clips it. */
     private final Path mImageClipPath = new Path();
+    /** Dimensions and radius that currently describe {@link #mImageClipPath}. */
+    private int mImageClipWidth = -1;
+    private int mImageClipHeight = -1;
+    private float mImageClipRadius = -1f;
 
     public TopCropImageView(Context context) {
         this(context, null);
@@ -240,10 +244,16 @@ public final class TopCropImageView extends ImageView {
             // The view outline no longer clips this child. Keep the image itself rounded with
             // the same radius the resting preview uses, then draw the stroke past the bounds.
             if (width > 0 && height > 0) {
-                mImageClipPath.reset();
-                mImageClipPath.addRoundRect(0f, 0f, width, height,
-                        Math.max(0f, mBorderRadius), Math.max(0f, mBorderRadius),
-                        Path.Direction.CW);
+                final float radius = Math.max(0f, mBorderRadius);
+                if (mImageClipWidth != width || mImageClipHeight != height
+                        || Float.compare(mImageClipRadius, radius) != 0) {
+                    mImageClipWidth = width;
+                    mImageClipHeight = height;
+                    mImageClipRadius = radius;
+                    mImageClipPath.reset();
+                    mImageClipPath.addRoundRect(0f, 0f, width, height,
+                            radius, radius, Path.Direction.CW);
+                }
                 final int save = canvas.save();
                 canvas.clipPath(mImageClipPath);
                 super.onDraw(canvas);

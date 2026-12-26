@@ -43,6 +43,7 @@ public final class TerminalPreviewRenderer {
     private static final float MAX_SIZE_FACTOR = 2f;
     private static final float MIN_TEXT_SIZE_PX = 4f;
     private static final int RASTER_CACHE_SIZE = 8;
+    private static final int FIT_TEXT_SIZE_CACHE_SIZE = 8;
     /** One renderer per distinct font/geometry pair; overview and flight need at most two. */
     private static final int RENDERER_CACHE_SIZE = 2;
 
@@ -683,20 +684,87 @@ public final class TerminalPreviewRenderer {
         if (!arePreviewDimensionsValid(preferredTextSizePx, columns, rows, targetWidth, targetHeight)) {
             return preferredTextSizePx;
         }
+        final FitTextKey key = new FitTextKey(preferredTextSizePx, columns, rows,
+                targetWidth, targetHeight, typeface);
+        synchronized (FIT_TEXT_SIZE_CACHE) {
+            final Integer cached = FIT_TEXT_SIZE_CACHE.get(key);
+            if (cached != null) {
+                return cached;
+            }
+        }
         int textSizePx = preferredTextSizePx;
         for (int attempt = 0; attempt < 6; attempt++) {
             final int next = nextPreviewTextSize(textSizePx, columns, rows,
                     targetWidth, targetHeight, typeface);
             if (next <= 0) {
-                return preferredTextSizePx;
+                textSizePx = preferredTextSizePx;
+                break;
             }
             if (next >= textSizePx) {
-                return textSizePx;
+                break;
             }
             textSizePx = next;
         }
+        synchronized (FIT_TEXT_SIZE_CACHE) {
+            FIT_TEXT_SIZE_CACHE.put(key, textSizePx);
+        }
         return textSizePx;
     }
+
+    private static final class FitTextKey {
+        final int preferredTextSize;
+        final int columns;
+        final int rows;
+        final int targetWidth;
+        final int targetHeight;
+        final Typeface typeface;
+
+        FitTextKey(int preferredTextSize, int columns, int rows,
+                   int targetWidth, int targetHeight, Typeface typeface) {
+            this.preferredTextSize = preferredTextSize;
+            this.columns = columns;
+            this.rows = rows;
+            this.targetWidth = targetWidth;
+            this.targetHeight = targetHeight;
+            this.typeface = typeface;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) {
+                return true;
+            }
+            if (!(o instanceof FitTextKey)) {
+                return false;
+            }
+            FitTextKey k = (FitTextKey) o;
+            return preferredTextSize == k.preferredTextSize
+                    && columns == k.columns
+                    && rows == k.rows
+                    && targetWidth == k.targetWidth
+                    && targetHeight == k.targetHeight
+                    && typeface == k.typeface;
+        }
+
+        @Override
+        public int hashCode() {
+            int h = typeface == null ? 0 : System.identityHashCode(typeface);
+            h = 31 * h + preferredTextSize;
+            h = 31 * h + columns;
+            h = 31 * h + rows;
+            h = 31 * h + targetWidth;
+            return 31 * h + targetHeight;
+        }
+    }
+
+    private static final Map<FitTextKey, Integer> FIT_TEXT_SIZE_CACHE =
+            new LinkedHashMap<FitTextKey, Integer>(
+                    FIT_TEXT_SIZE_CACHE_SIZE, 0.75f, true) {
+                @Override
+                protected boolean removeEldestEntry(Map.Entry<FitTextKey, Integer> e) {
+                    return size() > FIT_TEXT_SIZE_CACHE_SIZE;
+                }
+            };
 
     private static boolean arePreviewDimensionsValid(int textSizePx, int columns, int rows,
                                                      int targetWidth, int targetHeight) {
@@ -711,7 +779,7 @@ public final class TerminalPreviewRenderer {
      */
     private static int nextPreviewTextSize(int textSizePx, int columns, int rows,
                                            int targetWidth, int targetHeight, Typeface typeface) {
-        final TerminalMetrics metrics = TerminalMetrics.fromPx(textSizePx, typeface);
+        final TerminalRenderer.Metrics metrics = TerminalRenderer.metrics(textSizePx, typeface);
         if (metrics == null || !hasPositiveGrid(metrics, columns, rows)) {
             return 0;
         }
@@ -727,21 +795,21 @@ public final class TerminalPreviewRenderer {
         return next >= textSizePx ? textSizePx : next;
     }
 
-    private static boolean hasPositiveGrid(TerminalMetrics metrics, int columns, int rows) {
-        return (double) columns * metrics.fontWidthPx > 0d
-                && (double) rows * metrics.lineSpacingPx > 0d;
+    private static boolean hasPositiveGrid(TerminalRenderer.Metrics metrics, int columns, int rows) {
+        return (double) columns * metrics.fontWidth > 0d
+                && (double) rows * metrics.lineSpacing > 0d;
     }
 
-    private static boolean gridFits(TerminalMetrics metrics, int columns, int rows,
+    private static boolean gridFits(TerminalRenderer.Metrics metrics, int columns, int rows,
                                     int targetWidth, int targetHeight) {
-        return (double) columns * metrics.fontWidthPx <= targetWidth
-                && (double) rows * metrics.lineSpacingPx <= targetHeight;
+        return (double) columns * metrics.fontWidth <= targetWidth
+                && (double) rows * metrics.lineSpacing <= targetHeight;
     }
 
-    private static double previewFit(TerminalMetrics metrics, int columns, int rows,
+    private static double previewFit(TerminalRenderer.Metrics metrics, int columns, int rows,
                                      int targetWidth, int targetHeight) {
-        final double gridWidth = (double) columns * metrics.fontWidthPx;
-        final double gridHeight = (double) rows * metrics.lineSpacingPx;
+        final double gridWidth = (double) columns * metrics.fontWidth;
+        final double gridHeight = (double) rows * metrics.lineSpacing;
         return Math.min(targetWidth / gridWidth, targetHeight / gridHeight);
     }
 

@@ -4224,6 +4224,8 @@ public final class SessionOverviewController {
         transition.terminalOutlineRadius = new float[] {cornerRadius};
         transition.terminalOutline =
                 OverviewCardTabMetrics.roundedOutline(transition.terminalOutlineRadius);
+        transition.terminalOutlineRadiusApplied = cornerRadius;
+        transition.terminalOutlineRadiusSet = true;
         ghost.setOutlineProvider(transition.terminalOutline);
     }
 
@@ -4231,7 +4233,14 @@ public final class SessionOverviewController {
         if (transition.terminalOutline == null) {
             return;
         }
+        if (transition.terminalOutlineRadiusSet
+                && Float.compare(transition.terminalOutlineRadiusApplied,
+                        mScratchHoleRadius) == 0) {
+            return;
+        }
         transition.terminalOutlineRadius[0] = mScratchHoleRadius;
+        transition.terminalOutlineRadiusApplied = mScratchHoleRadius;
+        transition.terminalOutlineRadiusSet = true;
         if (transition.terminalGhost != null) {
             transition.terminalGhost.invalidateOutline();
         }
@@ -5692,12 +5701,18 @@ public final class SessionOverviewController {
         final float shadowFade = SessionOverviewTransitionMath.closingShadowAlpha(p);
         final int fadedColor = FloatingShadow.withAlphaFraction(
                 transition.shadowColor, shadowFade);
-        transition.card.views.root.setShadowColor(fadedColor);
-        FloatingShadow.setShadowColors(transition.terminalGhost, fadedColor);
-        if (terminalGhostReady) {
+        if (!transition.ghostShadowColorApplied
+                || transition.appliedGhostShadowColor != fadedColor) {
+            transition.ghostShadowColorApplied = true;
+            transition.appliedGhostShadowColor = fadedColor;
+            transition.card.views.root.setShadowColor(fadedColor);
+            FloatingShadow.setShadowColors(transition.terminalGhost, fadedColor);
+        }
+        if (terminalGhostReady && !transition.cardRootLiftCleared) {
             // Hand the shadow over completely. The ghost is now at the same rect and has the
             // same inherited alpha, so leaving the card's own elevation in place would stack two
             // shadows and make the grid shadow darker than the hover state.
+            transition.cardRootLiftCleared = true;
             transition.card.views.root.setTranslationZ(0f);
         }
     }
@@ -8138,6 +8153,9 @@ public final class SessionOverviewController {
         ViewOutlineProvider terminalOutline;
         /** Corner radius shared with {@link #terminalOutline}; updated in place. */
         float[] terminalOutlineRadius;
+        /** Last radius installed into the outline provider, to skip unchanged frames. */
+        float terminalOutlineRadiusApplied;
+        boolean terminalOutlineRadiusSet;
         /** Window surface blend between the app background and the overview backdrop. */
         int backgroundStart;
         int backgroundEnd;
@@ -8204,6 +8222,11 @@ public final class SessionOverviewController {
         boolean addButtonSourceShadowHandedOff;
         /** True once the resting card outline has been replaced by the flying frame outline. */
         boolean outlineHandoffApplied;
+        /** Last lifted-card shadow colour pushed to the card root and terminal ghost. */
+        boolean ghostShadowColorApplied;
+        int appliedGhostShadowColor;
+        /** True once the lifted card root's Z has been handed over to the terminal ghost. */
+        boolean cardRootLiftCleared;
         float tabBaseAlpha;
         float closeBaseAlpha;
         float scrollToBottomButtonTargetAlpha = 1f;

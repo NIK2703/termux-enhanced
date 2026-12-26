@@ -160,6 +160,47 @@ public final class ProgressTransition {
      * this so it continues the motion it was cloned from instead of freezing half way through it.
      */
     public void copyFrom(@NonNull ProgressTransition source) {
+        copyStateFrom(source);
+        mInvalidate.run();
+    }
+
+    /**
+     * Mirror another transition only when its trajectory changed since the last copy.
+     *
+     * <p>A mirrored transition advances on its own frame callback from the same start time,
+     * duration and endpoints, so repeated copies of an unchanged trajectory would only churn
+     * Choreographer callbacks. A new target, snap or restart changes the trajectory signature
+     * and is copied in full.</p>
+     *
+     * @return true when this transition changed and needs a repaint
+     */
+    public boolean syncFrom(@NonNull ProgressTransition source) {
+        if (!differsFrom(source)) {
+            return false;
+        }
+        copyStateFrom(source);
+        return true;
+    }
+
+    private boolean differsFrom(@NonNull ProgressTransition other) {
+        return Float.compare(mFromStart, other.mFromStart) != 0
+            || Float.compare(mFromEnd, other.mFromEnd) != 0
+            || mFromColor != other.mFromColor
+            || Float.compare(mFromAlpha, other.mFromAlpha) != 0
+            || Float.compare(mToStart, other.mToStart) != 0
+            || Float.compare(mToEnd, other.mToEnd) != 0
+            || mToColor != other.mToColor
+            || Float.compare(mToAlpha, other.mToAlpha) != 0
+            || mTargetState != other.mTargetState
+            || mTargetValue != other.mTargetValue
+            || mTargetColor != other.mTargetColor
+            || mTargetVisible != other.mTargetVisible
+            || mStartTime != other.mStartTime
+            || mDurationMs != other.mDurationMs
+            || mAnimating != other.mAnimating;
+    }
+
+    private void copyStateFrom(@NonNull ProgressTransition source) {
         final long now = SystemClock.uptimeMillis();
         source.update(now);
         mFromStart = source.mFromStart;
@@ -185,7 +226,6 @@ public final class ProgressTransition {
         if (mAnimating) {
             postFrame();
         }
-        mInvalidate.run();
     }
 
     /**
@@ -206,29 +246,33 @@ public final class ProgressTransition {
 
     /**
      * Advance the transition once so a draw can read several fields from the same instant.
-     * The individual getters each advance independently for callers that sample a single field
-     * (or tests); the strip draw samples visibility, both fractions and the colour together and
-     * must not pay four clock reads and four interpolations per frame (or mix two instants).
+     * The individually updating getters below each advance on their own for callers that sample
+     * a single field (or tests); drawers sample visibility, both fractions and the colour together
+     * and must not pay four clock reads and four interpolations per frame (or mix two instants).
      */
-    void updateNow() {
+    public void updateNow() {
         if (mAnimating) {
             update(SystemClock.uptimeMillis());
         }
     }
 
-    float currentVisibility() {
+    /** Visibility after the last {@link #updateNow()} (or getter) call. */
+    public float currentVisibility() {
         return mAlpha;
     }
 
-    float currentStartFraction() {
+    /** Fill start fraction after the last {@link #updateNow()} (or getter) call. */
+    public float currentStartFraction() {
         return mStart;
     }
 
-    float currentEndFraction() {
+    /** Fill end fraction after the last {@link #updateNow()} (or getter) call. */
+    public float currentEndFraction() {
         return mEnd;
     }
 
-    int currentColor() {
+    /** Fill RGB after the last {@link #updateNow()} (or getter) call. */
+    public int currentColor() {
         return mColor;
     }
 

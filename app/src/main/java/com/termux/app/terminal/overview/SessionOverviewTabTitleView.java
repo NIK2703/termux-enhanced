@@ -1,6 +1,7 @@
 package com.termux.app.terminal.overview;
 
 import android.content.Context;
+import android.graphics.Typeface;
 import android.text.TextUtils;
 import android.util.AttributeSet;
 import android.widget.TextView;
@@ -29,6 +30,17 @@ public class SessionOverviewTabTitleView extends FadeTextViewBase {
      * re-wrapping the full title for their own width.
      */
     private boolean mPreRendered;
+    /** Inputs of the last faded render, so unchanged refreshes do not relayout the TextView. */
+    private boolean mRenderedValid;
+    private String mRenderedFullTitle = "";
+    private int mRenderedMaxWidth;
+    private int mRenderedMaxLines;
+    private float mRenderedTextSize;
+    private int mRenderedPaintFlags;
+    private float mRenderedTextScaleX;
+    private float mRenderedLetterSpacing;
+    @Nullable
+    private Typeface mRenderedTypeface;
 
     public SessionOverviewTabTitleView(Context context) {
         this(context, null);
@@ -71,6 +83,7 @@ public class SessionOverviewTabTitleView extends FadeTextViewBase {
      */
     public void setPreRenderedTitle(@Nullable CharSequence title) {
         mPreRendered = true;
+        mRenderedValid = false;
         TextFade.applyPreWrappedContract(this);
         super.setText(title == null ? "" : title, BufferType.SPANNABLE);
     }
@@ -107,12 +120,43 @@ public class SessionOverviewTabTitleView extends FadeTextViewBase {
         // since the last render; clear it and stop platform re-wrapping before the TextView
         // measures the faded prefix.
         TextFade.applyPreWrappedContract(this);
+        if (getWidth() <= 0) {
+            // The pill width is not known until the first layout. Rendering the raw title here
+            // would make TextView build a throwaway full-title layout during measure; wait for
+            // onSizeChanged() and build the faded prefix once at the real width.
+            return;
+        }
         final int maxWidth = getWidth() - getPaddingStart() - getPaddingEnd();
+        final int maxLines = getMaxLines();
+        final float textSize = getTextSize();
+        final int paintFlags = getPaintFlags();
+        final float textScaleX = getTextScaleX();
+        final float letterSpacing = getLetterSpacing();
+        final Typeface typeface = getTypeface();
+        if (mRenderedValid
+                && mRenderedMaxWidth == maxWidth
+                && mRenderedMaxLines == maxLines
+                && mRenderedPaintFlags == paintFlags
+                && Float.compare(mRenderedTextSize, textSize) == 0
+                && Float.compare(mRenderedTextScaleX, textScaleX) == 0
+                && Float.compare(mRenderedLetterSpacing, letterSpacing) == 0
+                && mRenderedTypeface == typeface
+                && TextUtils.equals(mRenderedFullTitle, mFullTitle)) {
+            return;
+        }
         final TabTitleRenderer.TitleRender render =
                 TabTitleRenderer.renderTitle(this, mFullTitle, maxWidth);
-        // renderTitle() also strips a truncation marker added by the title producer and, once
-        // the width is known, fades the last real code points. At width 0 it returns the marker
-        // free title; onSizeChanged() replaces it with the faded prefix after layout.
+        // renderTitle() also strips a truncation marker added by the title producer and fades
+        // the last real code points.
+        mRenderedValid = true;
+        mRenderedFullTitle = mFullTitle;
+        mRenderedMaxWidth = maxWidth;
+        mRenderedMaxLines = maxLines;
+        mRenderedTextSize = textSize;
+        mRenderedPaintFlags = paintFlags;
+        mRenderedTextScaleX = textScaleX;
+        mRenderedLetterSpacing = letterSpacing;
+        mRenderedTypeface = typeface;
         super.setText(render.text, BufferType.SPANNABLE);
     }
 }

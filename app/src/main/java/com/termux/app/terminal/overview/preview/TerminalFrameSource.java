@@ -127,9 +127,9 @@ public final class TerminalFrameSource {
         mTopRowProvider = topRowProvider;
         mImageCache = TerminalImageCache.forSession(session);
         // Flight frames use the same 8-bit format as resting cards: RGB_565 would tint their
-        // light greys green and the colour would pop when the frame lands.
+        // light greys green and the colour would pop when the frame lands. The back buffer is
+        // allocated lazily by obtainBack() only when a second (in-flight) raster is needed.
         mFront = Bitmap.createBitmap(width, height, TerminalPreviewRenderer.BITMAP_CONFIG);
-        mBack = Bitmap.createBitmap(width, height, TerminalPreviewRenderer.BITMAP_CONFIG);
         mFrontRenderWidth = currentRenderWidth();
         mFrontRenderHeight = currentRenderHeight();
         renderFirstFrameSynchronously();

@@ -72,6 +72,12 @@ public final class TabProgressDrawable extends BaseColorDrawable {
 
     private final Paint mPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path mClip = new Path();
+    private boolean mClipValid;
+    private int mClipLeft;
+    private int mClipTop;
+    private int mClipRight;
+    private int mClipBottom;
+    private float mClipRadius;
 
     private int mStrokeWidth;
     private int mStrokeColor = Color.TRANSPARENT;
@@ -337,17 +343,31 @@ public final class TabProgressDrawable extends BaseColorDrawable {
             return;
         }
         final TabProgressDrawable progress = (TabProgressDrawable) source;
-        mProgressState = progress.mProgressState;
-        mProgressValue = progress.mProgressValue;
-        mProgressColor = progress.mProgressColor;
-        mSelectionRatio = progress.mSelectionRatio;
-        mTabStatusColor = progress.mTabStatusColor;
-        mTabStatusInset = progress.mTabStatusInset;
-        mTabStatusRadius = progress.mTabStatusRadius;
-        mTabStatusRunning = progress.mTabStatusRunning;
-        updateTabStatusAnimation();
-        mTransition.copyFrom(progress.mTransition);
-        invalidateSelf();
+        boolean changed = mProgressState != progress.mProgressState
+            || mProgressValue != progress.mProgressValue
+            || mProgressColor != progress.mProgressColor
+            || Float.compare(mSelectionRatio, progress.mSelectionRatio) != 0
+            || mTabStatusColor != progress.mTabStatusColor
+            || Float.compare(mTabStatusInset, progress.mTabStatusInset) != 0
+            || Float.compare(mTabStatusRadius, progress.mTabStatusRadius) != 0
+            || mTabStatusRunning != progress.mTabStatusRunning;
+        if (changed) {
+            mProgressState = progress.mProgressState;
+            mProgressValue = progress.mProgressValue;
+            mProgressColor = progress.mProgressColor;
+            mSelectionRatio = progress.mSelectionRatio;
+            mTabStatusColor = progress.mTabStatusColor;
+            mTabStatusInset = progress.mTabStatusInset;
+            mTabStatusRadius = progress.mTabStatusRadius;
+            mTabStatusRunning = progress.mTabStatusRunning;
+            updateTabStatusAnimation();
+        }
+        if (mTransition.syncFrom(progress.mTransition)) {
+            changed = true;
+        }
+        if (changed) {
+            invalidateSelf();
+        }
     }
 
     @Override
@@ -355,10 +375,11 @@ public final class TabProgressDrawable extends BaseColorDrawable {
         final float radius = effectiveRadius(bounds);
         final int baseAlpha = (Color.alpha(mBaseColor) * mAlpha + 127) / 255;
 
-        final float visibility = mTransition.visibility();
+        mTransition.updateNow();
+        final float visibility = mTransition.currentVisibility();
         final float width = bounds.width();
-        final float left = bounds.left + width * mTransition.startFraction();
-        final float right = bounds.left + width * mTransition.endFraction();
+        final float left = bounds.left + width * mTransition.currentStartFraction();
+        final float right = bounds.left + width * mTransition.currentEndFraction();
         if (visibility <= 0f || right <= left) {
             drawBase(canvas, bounds, radius, baseAlpha);
             drawTabStatus(canvas, bounds);
@@ -373,9 +394,20 @@ public final class TabProgressDrawable extends BaseColorDrawable {
             bounds.left, bounds.top, bounds.right, bounds.bottom, null);
         drawBase(canvas, bounds, radius, baseAlpha);
 
-        mClip.reset();
-        mClip.addRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom,
-            radius, radius, Path.Direction.CW);
+        if (!mClipValid
+                || mClipLeft != bounds.left || mClipTop != bounds.top
+                || mClipRight != bounds.right || mClipBottom != bounds.bottom
+                || Float.compare(mClipRadius, radius) != 0) {
+            mClip.reset();
+            mClip.addRoundRect(bounds.left, bounds.top, bounds.right, bounds.bottom,
+                radius, radius, Path.Direction.CW);
+            mClipValid = true;
+            mClipLeft = bounds.left;
+            mClipTop = bounds.top;
+            mClipRight = bounds.right;
+            mClipBottom = bounds.bottom;
+            mClipRadius = radius;
+        }
         final int clipSave = canvas.save();
         canvas.clipPath(mClip);
         canvas.clipRect(left, bounds.top, right, bounds.bottom);
@@ -385,7 +417,7 @@ public final class TabProgressDrawable extends BaseColorDrawable {
         // At the start of a fade the slice is the tab's own fill; at the end it is the progress
         // ink averaged with that same fill. Only the RGB moves — the alpha stays at the tab
         // fill's value, exactly like the status-bar band keeps its surface alpha.
-        final int target = ColorBlend.averageRgb(mTransition.color(), mBaseColor);
+        final int target = ColorBlend.averageRgb(mTransition.currentColor(), mBaseColor);
         final int fillColor = ColorBlend.blend(mBaseColor, target, visibility);
         mPaint.setColor((fillColor & 0x00FFFFFF) | (baseAlpha << 24));
         canvas.drawRect(left, bounds.top, right, bounds.bottom, mPaint);
