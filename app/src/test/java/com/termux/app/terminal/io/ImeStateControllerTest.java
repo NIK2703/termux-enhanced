@@ -175,7 +175,7 @@ public class ImeStateControllerTest {
     }
 
     @Test
-    public void onOverviewSelectionRestoresTargetKeyboardIntent() {
+    public void onOverviewSelectionKeepsKeyboardHiddenEvenWithTargetVisibleMemory() {
         store.setSoftKeyboardVisibleIntent(false);
         store.setSoftKeyboardIntent(sessionB, true);
         platform.followTabSwitch = true;
@@ -184,10 +184,10 @@ public class ImeStateControllerTest {
         controller = new ImeStateController(platform, store);
 
         long token = controller.beginSwitch(sessionB);
-        assertTrue(controller.onSwitchTargetReady(token, targetView));
+        assertFalse(controller.onSwitchTargetReady(token, targetView));
 
-        assertTrue(controller.isDesiredVisible());
-        assertEquals(Arrays.asList("show"), platform.requests);
+        assertFalse(controller.isDesiredVisible());
+        assertTrue(platform.requests.isEmpty());
     }
 
     // ── ON: FOLLOW_TARGET applies target memory once ───────────────────────────

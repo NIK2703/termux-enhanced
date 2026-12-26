@@ -1804,7 +1804,11 @@ public final class SessionOverviewController {
         final boolean consumedAddButton = mTerminalAddConsumedClose;
         final boolean addButtonAlreadyReturning =
                 isAddButtonAlreadyReturning(animateAddButton, consumedAddButton);
-        mHost.restoreTextInputPanelAfterOverview(!consumedAddButton);
+        // Selecting a terminal from the overview hides the input panel together with the
+        // keyboard; do not bring the panel back behind the closing flight.
+        if (restoreFocus || returnTargetSession == null) {
+            mHost.restoreTextInputPanelAfterOverview(!consumedAddButton);
+        }
         hideOverlayAndRestoreInsets();
         prepareTabAddFlightForClose(animateAddButton, consumedAddButton);
         // The overview no longer owns the grid. Restore pty claims only for the session this

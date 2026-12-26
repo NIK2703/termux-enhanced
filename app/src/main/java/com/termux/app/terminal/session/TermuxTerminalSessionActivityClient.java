@@ -1130,7 +1130,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             mActivity.cancelTabSwitchInputTransactionFor(p.session);
         } else if (p.deferInputHandoff) {
             // The landing came from a closing overview whose focus-restore latch blocked the IME
-            // sync during settle. The pager is at rest now, so apply the full hand-off here.
+            // sync during settle. The pager is at rest now; a terminal selected from the overview
+            // lands with neither the input panel nor the keyboard shown, even if that session
+            // remembered the panel as open.
+            mActivity.getTextInputState().setVisible(p.session.mHandle, false);
+            mActivity.getTextInputState().setFocusOnInput(p.session, false);
             mActivity.applyTextInputVisibilityForSession(p.session);
         }
 

@@ -191,6 +191,8 @@ public final class ImeStateController {
     private boolean mSwitchActive;
     private SwitchMode mMode = SwitchMode.PRESERVE_CURRENT;
     private boolean mDesiredAtBegin;
+    /** The transaction was started while the overview was open or closing. */
+    private boolean mOverviewSelection;
     @Nullable
     private TerminalSession mTargetSession;
     private boolean mUserOverride;
@@ -263,14 +265,11 @@ public final class ImeStateController {
         mSwitchToken = ++mNextSwitchToken;
         mSwitchActive = true;
         mMode = resolveSwitchMode();
-        mDesiredAtBegin = mDesiredVisible;
-        if (mMode == SwitchMode.PRESERVE_CURRENT
-                && (mPlatform.isOverviewShowing() || mPlatform.isOverviewRestoringFocus())) {
-            // The overview already hid the IME. With keyboard-follow disabled, selecting a
-            // terminal from the overview must leave it hidden instead of restoring the
-            // pre-overview state.
-            mDesiredAtBegin = false;
-        }
+        mOverviewSelection = mPlatform.isOverviewShowing()
+                || mPlatform.isOverviewRestoringFocus();
+        // The overview already hid the IME. Selecting a terminal from it leaves the keyboard
+        // hidden instead of restoring the pre-overview state or the target's memory.
+        mDesiredAtBegin = mOverviewSelection ? false : mDesiredVisible;
         mTargetSession = target;
         mUserOverride = false;
         mExpectedStructuralDrop = false;
@@ -320,6 +319,7 @@ public final class ImeStateController {
 
     public void cancelSwitch() {
         mSwitchActive = false;
+        mOverviewSelection = false;
         mExpectedStructuralDrop = false;
         mPendingBoundView = null;
     }
@@ -582,10 +582,11 @@ public final class ImeStateController {
             return false;
         }
         if (!mUserOverride) {
-            if (mMode == SwitchMode.FOLLOW_TARGET && mTargetSession != null) {
+            if (mMode == SwitchMode.FOLLOW_TARGET && mTargetSession != null
+                    && !mOverviewSelection) {
                 mDesiredVisible = mStateStore.isSoftKeyboardIntent(mTargetSession);
             } else {
-                // PRESERVE_CURRENT (OFF): target keyboard memory is deliberately never read.
+                // PRESERVE_CURRENT (OFF) and overview selection never apply target memory.
                 mDesiredVisible = mDesiredAtBegin;
             }
         }
