@@ -7755,16 +7755,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * @param visible true to show, false to hide
      */
     public void setTextInputVisible(boolean visible) {
-        setTextInputVisibleInternal(visible, true);
+        // Opening asks for the keyboard; closing only moves focus to the terminal and leaves
+        // IME visibility untouched (the extra-keys touch-up auto-dismiss runs before the click).
+        setTextInputVisibleInternal(visible, visible);
     }
 
     /**
-     * Set the panel visibility and move focus. When {@code driveKeyboard} is true this is an
-     * explicit user panel action and goes through {@link ImeStateController} as
-     * {@code USER_ACTION}; when false it is only a UI consequence (the IME already hid, or a send
-     * path that keeps the keyboard) and must not issue another IME request.
+     * Set the panel visibility and move focus. Opening the panel may go through
+     * {@link ImeStateController} as an explicit {@code USER_ACTION} show; closing it only saves
+     * the draft and moves focus to the terminal, deliberately leaving IME visibility untouched.
      */
-    private void setTextInputVisibleInternal(boolean visible, boolean driveKeyboard) {
+    private void setTextInputVisibleInternal(boolean visible, boolean driveKeyboardOnShow) {
         // Use the controller dismiss() so the swipe-gesture suppression guard is also cleared.
         if (!visible) {
             dismissInputHelpers();
@@ -7792,7 +7793,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 restoreTextInputForSession(getCurrentSession());
                 if (textInput != null) {
                     textInput.requestFocus();
-                    if (driveKeyboard && mImeController != null) {
+                    if (driveKeyboardOnShow && mImeController != null) {
                         mImeController.showFromUserDeferred(textInput);
                     }
                 }
@@ -7807,9 +7808,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 }
                 if (terminalTarget != null) {
                     terminalTarget.requestFocus();
-                }
-                if (driveKeyboard && mImeController != null) {
-                    mImeController.hideFromUser(terminalTarget);
                 }
             }
         }
