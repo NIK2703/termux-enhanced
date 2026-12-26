@@ -283,6 +283,141 @@ public class ImeStateControllerTest {
         assertTrue(controller.isDesiredVisible());
     }
 
+    @Test
+    public void rapidStripSwitchChainKeepsDetachMarkerAcrossGenerations() {
+        store.setSoftKeyboardVisibleIntent(true);
+        store.setSoftKeyboardIntent(sessionA, true);
+        store.setSoftKeyboardIntent(sessionB, true);
+        platform.followTabSwitch = false;
+        platform.imeVisible = true;
+        platform.currentFocus = targetView;
+        platform.activeTerminalView = targetView;
+        controller = new ImeStateController(platform, store);
+
+        long tokenB = controller.beginSwitch(sessionA);
+        final View middlePage = stubView();
+        platform.activeTerminalView = middlePage;
+        long tokenC = controller.beginSwitch(sessionB);
+        assertNotEquals(tokenB, tokenC);
+
+        // The platform clears focus before RecyclerView reports the old page's detach.
+        platform.currentFocus = null;
+        controller.onViewFocusChanged(targetView, false);
+        controller.onPagerChildDetached(targetView);
+
+        platform.imeVisible = false;
+        assertEquals(ImeStateController.Cause.STRUCTURAL_DETACH,
+                controller.onPhysicalVisibilityChanged(false, true));
+        assertTrue(controller.isDesiredVisible());
+        assertTrue(platform.requests.isEmpty());
+        assertTrue(store.isSoftKeyboardIntent(sessionA));
+        assertTrue(store.isSoftKeyboardIntent(sessionB));
+
+        // The final target reconciles the physically dropped IME once.
+        assertTrue(controller.onSwitchTargetReady(tokenC, middlePage));
+        assertEquals(Arrays.asList("show"), platform.requests);
+        assertTrue(controller.isDesiredVisible());
+    }
+
+    @Test
+    public void newSwitchGenerationDoesNotClearPendingStructuralDetachMarker() {
+        store.setSoftKeyboardVisibleIntent(true);
+        platform.followTabSwitch = false;
+        platform.imeVisible = true;
+        platform.currentFocus = targetView;
+        platform.activeTerminalView = targetView;
+        controller = new ImeStateController(platform, store);
+
+        controller.beginSwitch(sessionA);
+        controller.onPagerChildDetached(targetView);
+
+        // A later intermediate page begins a new token before the platform hide arrives.
+        platform.currentFocus = otherView;
+        long finalToken = controller.beginSwitch(sessionB);
+        platform.imeVisible = false;
+        assertEquals(ImeStateController.Cause.STRUCTURAL_DETACH,
+                controller.onPhysicalVisibilityChanged(false, true));
+        assertTrue(controller.isDesiredVisible());
+
+        assertTrue(controller.onSwitchTargetReady(finalToken, otherView));
+        assertEquals(Arrays.asList("show"), platform.requests);
+    }
+
+    @Test
+    public void latePagerDetachAfterTargetReadyStillClassifiesHideAsStructural() {
+        store.setSoftKeyboardVisibleIntent(true);
+        platform.followTabSwitch = false;
+        platform.imeVisible = true;
+        platform.currentFocus = targetView;
+        platform.activeTerminalView = targetView;
+        controller = new ImeStateController(platform, store);
+
+        long token = controller.beginSwitch(sessionB);
+        final View newPage = stubView();
+        platform.activeTerminalView = newPage;
+        // Target ready while the old IME is still reported up; transaction ends before the
+        // old page's detach and the resulting hide arrive.
+        assertFalse(controller.onSwitchTargetReady(token, newPage));
+        assertFalse(controller.isSwitchActive());
+
+        platform.currentFocus = null;
+        controller.onViewFocusChanged(targetView, false);
+        controller.onPagerChildDetached(targetView);
+        platform.imeVisible = false;
+        assertEquals(ImeStateController.Cause.STRUCTURAL_DETACH,
+                controller.onPhysicalVisibilityChanged(false, true));
+        assertTrue(controller.isDesiredVisible());
+
+        // Mirrors TermuxActivity's structural-hide compensation path.
+        controller.onStructuralHide();
+        assertEquals(Arrays.asList("show"), platform.requests);
+    }
+
+    @Test
+    public void detachingOldPageAfterFocusMovedElsewhereDoesNotMarkStructural() {
+        store.setSoftKeyboardVisibleIntent(true);
+        platform.followTabSwitch = false;
+        platform.imeVisible = true;
+        platform.currentFocus = targetView;
+        platform.activeTerminalView = targetView;
+        controller = new ImeStateController(platform, store);
+
+        controller.beginSwitch(sessionB);
+        final View newPage = stubView();
+        platform.activeTerminalView = newPage;
+        platform.currentFocus = newPage;
+        controller.onViewFocusChanged(newPage, true);
+        // The old page recycles after focus already belongs to the new page.
+        controller.onPagerChildDetached(targetView);
+
+        platform.imeVisible = false;
+        assertEquals(ImeStateController.Cause.USER_ACTION,
+                controller.onPhysicalVisibilityChanged(false, true));
+        controller.onHonestUserVisibilityChange(false);
+        assertFalse(controller.isDesiredVisible());
+    }
+
+    @Test
+    public void pendingPolicyTransitionClearsStructuralMarkerBeforeLaterUserHide() {
+        store.setSoftKeyboardVisibleIntent(true);
+        platform.followTabSwitch = false;
+        platform.imeVisible = true;
+        controller = new ImeStateController(platform, store);
+
+        controller.beginSwitch(sessionB);
+        controller.onStructuralInputTargetDetached();
+        platform.imeVisible = false;
+        assertTrue(controller.syncIfNeeded(targetView, ImeStateController.Cause.SWITCH_POLICY));
+        assertEquals(ImeStateController.Cause.SWITCH_POLICY,
+                controller.onPhysicalVisibilityChanged(true, true));
+        assertTrue(controller.isDesiredVisible());
+
+        // The pending transition consumed the old structural marker; a real hide now is the user.
+        platform.imeVisible = false;
+        assertEquals(ImeStateController.Cause.USER_ACTION,
+                controller.onPhysicalVisibilityChanged(false, true));
+    }
+
     // ── User override wins over delayed policy ──────────────────────────────
 
     @Test
