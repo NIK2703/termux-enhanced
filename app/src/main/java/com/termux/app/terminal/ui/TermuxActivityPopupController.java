@@ -838,9 +838,18 @@ public final class TermuxActivityPopupController {
             mHost.onInputHistoryAction(true, true);
         } else if (selected == MESSAGE_HISTORY_CLEAR_ONLY_TAG) {
             mHost.onInputHistoryAction(false, true);
-        } else if (selected >= 0 && mHistoryEntries != null
-                && selected < mHistoryEntries.size()) {
-            mHost.onHistoryMessagePicked(mHistoryEntries.get(selected));
+        } else if (selected >= 0) {
+            // finishHistoryGesture dismisses the popup before activating the selection, and
+            // dismissal clears mHistoryEntries. Fall back to the live bounded history list so
+            // a hovered row can still be picked.
+            final java.util.List<String> history = mHistoryEntries != null
+                    ? mHistoryEntries
+                    : mMessageHistoryCtrl == null ? null
+                            : mMessageHistoryCtrl.getHistoryList(
+                                    TermuxAppConstants.History.MESSAGE_POPUP_LIMIT);
+            if (history != null && selected < history.size()) {
+                mHost.onHistoryMessagePicked(history.get(selected));
+            }
         }
     }
 
