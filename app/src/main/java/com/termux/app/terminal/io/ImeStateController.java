@@ -201,19 +201,7 @@ public final class ImeStateController {
     @Nullable
     private View mPreviousActiveView;
 
-    /**
-     * View that last owned the window focus/IME (terminal or panel input). Kept across focus
-     * loss because RecyclerView can detach a focused page only after the platform has already
-     * cleared focus from it; a newer focus gain or transaction replaces it.
-     */
-    @Nullable
-    private View mImeOwnerView;
-
-    /**
-     * Set when the pager detaches a view that owned the IME/focus target. Sticky across
-     * transaction generations until the platform's hide arrives or an explicit user/restore
-     * action supersedes it.
-     */
+    /** Set when the pager detaches the view that owned the IME/focus target. */
     private boolean mExpectedStructuralDrop;
 
     /** Expected completion of a controller-issued show/hide; not automatically a user action. */
@@ -278,13 +266,8 @@ public final class ImeStateController {
         mDesiredAtBegin = mDesiredVisible;
         mTargetSession = target;
         mUserOverride = false;
-        // Do NOT clear mExpectedStructuralDrop here: a page detached during an earlier
-        // transaction in this rapid switch chain may not have delivered its IME hide yet.
-        final View focusNow = mPlatform.getCurrentFocus();
-        if (focusNow != null) {
-            mImeOwnerView = focusNow;
-        }
-        mPreviousFocusView = focusNow;
+        mExpectedStructuralDrop = false;
+        mPreviousFocusView = mPlatform.getCurrentFocus();
         mPreviousActiveView = mPlatform.getActiveTerminalView();
         mPendingBoundView = null;
         return mSwitchToken;
@@ -354,42 +337,37 @@ public final class ImeStateController {
     public void onViewFocusChanged(@Nullable View view, boolean hasFocus) {
         if (hasFocus) {
             mPreviousFocusView = view;
-            mImeOwnerView = view;
         } else if (mPreviousFocusView == view) {
-            // Keep mImeOwnerView: focus is often cleared just before the page's detach callback
-            // arrives, and that detach is what must be recognized as structural.
             mPreviousFocusView = null;
         }
     }
 
     /** Called by the pager when a child page is detached/recycled. */
     public void onPagerChildDetached(@Nullable View child) {
-        if (child == null) {
+        if (!mSwitchActive || child == null) {
             return;
         }
-        final View focusedNow = mPlatform.getCurrentFocus();
-        if (focusedNow != null) {
-            mImeOwnerView = focusedNow;
+        final View focused = mPlatform.getCurrentFocus();
+        final View focusAtBegin = mPreviousFocusView;
+        boolean served = false;
+        if (focusAtBegin != null) {
+            served = child == focusAtBegin || containsView(child, focusAtBegin);
+        } else if (mPreviousActiveView != null) {
+            served = child == mPreviousActiveView;
         }
-        final View owner = mImeOwnerView != null ? mImeOwnerView : mPreviousActiveView;
-        final boolean served = containsView(child, owner);
+        if (!served && focused != null) {
+            served = child == focused || containsView(child, focused);
+        }
         if (served) {
             mExpectedStructuralDrop = true;
-            if (containsView(child, mImeOwnerView)) {
-                mImeOwnerView = null;
-            }
-        }
-        if (mPreviousFocusView != null && containsView(child, mPreviousFocusView)) {
-            mPreviousFocusView = null;
-        }
-        if (mPreviousActiveView != null && containsView(child, mPreviousActiveView)) {
-            mPreviousActiveView = null;
         }
     }
 
     /** Called by the pager when the view that owns focus/IME is detached/recycled. */
     public void onStructuralInputTargetDetached() {
-        mExpectedStructuralDrop = true;
+        if (mSwitchActive) {
+            mExpectedStructuralDrop = true;
+        }
     }
 
     private static boolean containsView(@NonNull View parent, @Nullable View other) {
@@ -552,13 +530,7 @@ public final class ImeStateController {
             if (mPolicyActionVisibility == visible) {
                 final Cause cause = mPolicyActionCause;
                 mPolicyActionPending = false;
-                if (changed) {
-                    // A real transition was observed, whichever side it belongs to; any older
-                    // structural-drop expectation has now been settled or superseded.
-                    mExpectedStructuralDrop = false;
-                    return cause;
-                }
-                return null;
+                return changed ? cause : null;
             }
             if (changed) {
                 // A different value than requested means the pending action was superseded.
