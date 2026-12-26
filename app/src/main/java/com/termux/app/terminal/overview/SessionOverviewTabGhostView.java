@@ -138,14 +138,34 @@ public final class SessionOverviewTabGhostView extends FrameLayout {
     public void setFlightWidth(int width) {
         final int w = Math.max(0, width);
         final ViewGroup.LayoutParams raw = getLayoutParams();
+        final boolean resized;
         if (raw instanceof FrameLayout.LayoutParams) {
             final FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) raw;
-            if (params.width != w) {
+            resized = params.width != w;
+            if (resized) {
+                // Mutate the params in place so a later traversal keeps the same width, but do
+                // not call setLayoutParams: that requests a full traversal every animation frame.
                 params.width = w;
-                setLayoutParams(params);
             }
+        } else {
+            resized = false;
         }
         applyCloseEnd(w);
+        if (!resized) {
+            return;
+        }
+        if (isLayoutRequested() || !isLaidOut()) {
+            // The pending traversal lays the root and its children out from the updated params.
+            return;
+        }
+        // Move the root frame directly. FrameLayout.onLayout repositions the fixed-size title and
+        // close child for the new width without measuring or regenerating any text.
+        final FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) raw;
+        final int left = params.leftMargin;
+        final int top = params.topMargin;
+        final int height = params.height >= 0 ? params.height : Math.max(0, getHeight());
+        layout(left, top, left + w, top + height);
+        invalidateOutline();
     }
 
     private int layoutWidth() {
@@ -163,11 +183,9 @@ public final class SessionOverviewTabGhostView extends FrameLayout {
         final int left = isRtl()
                 ? mCloseEndInset
                 : Math.max(0, tabWidth - mCloseEndInset - mCloseWidth);
-        if (mCloseParams.leftMargin == left) {
-            return;
-        }
+        // Updated in place; the root's own layout pass (or setCloseBounds' params hand-off)
+        // positions the cross. setLayoutParams here would request layout on every frame.
         mCloseParams.leftMargin = left;
-        mClose.setLayoutParams(mCloseParams);
     }
 
     private boolean isRtl() {

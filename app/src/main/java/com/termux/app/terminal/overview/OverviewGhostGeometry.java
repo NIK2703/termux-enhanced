@@ -74,14 +74,45 @@ public final class OverviewGhostGeometry {
         return params;
     }
 
-    /** Reuse one LayoutParams object per view; a frame never allocates a new one. */
+    /**
+     * Reuse one LayoutParams object per view; a frame never allocates a new one.
+     *
+     * <p>Once the ghost is attached and laid out, the new rect is applied directly as the view's
+     * frame instead of going through {@link View#setLayoutParams}. Calling that every animation
+     * frame raises {@code requestLayout()} and makes the whole decor hierarchy measure and lay out
+     * again, including the text views that do not move. The layout params are still updated in
+     * place, so any later traversal (for example a size or style hand-off) lays the ghost out at
+     * the same rect.</p>
+     */
     public static void layoutGhost(@NonNull View ghost, @NonNull Rect rect,
                             @NonNull FrameLayout.LayoutParams params) {
-        params.width = Math.max(0, rect.width());
-        params.height = Math.max(0, rect.height());
+        final int width = Math.max(0, rect.width());
+        final int height = Math.max(0, rect.height());
+        final boolean paramsAttached = ghost.getLayoutParams() == params;
+        final boolean unchanged = paramsAttached
+                && params.width == width && params.height == height
+                && params.leftMargin == rect.left && params.topMargin == rect.top;
+        if (unchanged) {
+            return;
+        }
+        params.width = width;
+        params.height = height;
         params.leftMargin = rect.left;
         params.topMargin = rect.top;
-        ghost.setLayoutParams(params);
+        if (!paramsAttached) {
+            ghost.setLayoutParams(params);
+            return;
+        }
+        if (ghost.isLayoutRequested() || !ghost.isLaidOut()) {
+            // A pending traversal will apply the mutated params itself.
+            return;
+        }
+        final int oldWidth = ghost.getWidth();
+        final int oldHeight = ghost.getHeight();
+        ghost.layout(rect.left, rect.top, rect.left + width, rect.top + height);
+        if (oldWidth != width || oldHeight != height) {
+            ghost.invalidateOutline();
+        }
     }
 
     /** Write the interpolated rect into {@code out} so the animator allocates nothing per frame. */
