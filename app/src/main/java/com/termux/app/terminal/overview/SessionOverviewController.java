@@ -98,6 +98,10 @@ public final class SessionOverviewController {
     private final ImeOpeningPreparation mOpeningPreparation;
     private final OverviewCardTabMetrics mCardTabMetrics;
     private final OverviewCardBinder mCardBinder;
+    @Nullable
+    private OverviewTabGhostBuilder mTabGhostBuilder;
+    @Nullable
+    private TabStripMetrics.Ops mTabGhostBuilderOps;
     private final OverviewAddButtonMorphController mAddButtonMorph;
     private final OverviewPreviewScheduler mPreviewScheduler;
     private final OverviewInsetsController mInsetsController;
@@ -3488,6 +3492,7 @@ public final class SessionOverviewController {
             final SessionOverviewCardView.Card active = findCard(mHost.getCurrentSession());
             if (active != null) {
                 transition.activeCard = active;
+                transition.terminalBorderColor = mCardBinder.cardBorderColor(active);
                 // The live source, not the card sitting in its final slot, owns the visual for
                 // the duration of the flight.
                 mCardBinder.setOutlineSuppressed(active, true);
@@ -3976,8 +3981,13 @@ public final class SessionOverviewController {
     }
 
     private OverviewTabGhostBuilder tabGhostBuilder() {
-        return new OverviewTabGhostBuilder(mHost.getContext(), mViews.ghostLayer,
-                mViews.tabPanel, mViews.newSessionTabButton, mHost.getTabsStripOps());
+        final TabStripMetrics.Ops ops = mHost.getTabsStripOps();
+        if (mTabGhostBuilder == null || mTabGhostBuilderOps != ops) {
+            mTabGhostBuilderOps = ops;
+            mTabGhostBuilder = new OverviewTabGhostBuilder(mHost.getContext(), mViews.ghostLayer,
+                    mViews.tabPanel, mViews.newSessionTabButton, ops);
+        }
+        return mTabGhostBuilder;
     }
 
     /**
@@ -4221,9 +4231,12 @@ public final class SessionOverviewController {
     private static void installTerminalOutline(@NonNull TopCropImageView ghost,
                                                @NonNull FlightGhosts transition,
                                                float cornerRadius) {
-        transition.terminalOutlineRadius = new float[] {cornerRadius};
-        transition.terminalOutline =
-                OverviewCardTabMetrics.roundedOutline(transition.terminalOutlineRadius);
+        if (transition.terminalOutline == null) {
+            transition.terminalOutlineRadius = new float[1];
+            transition.terminalOutline =
+                    OverviewCardTabMetrics.roundedOutline(transition.terminalOutlineRadius);
+        }
+        transition.terminalOutlineRadius[0] = cornerRadius;
         transition.terminalOutlineRadiusApplied = cornerRadius;
         transition.terminalOutlineRadiusSet = true;
         ghost.setOutlineProvider(transition.terminalOutline);
@@ -4251,7 +4264,7 @@ public final class SessionOverviewController {
         // scheme-text-coloured highlight, not the translucent resting-card stroke.
         final SessionOverviewCardView.Card activeCard = transition.activeCard;
         applyFlightBorder(transition.terminalGhost, mCardStrokeWidth,
-                mCardBinder.cardBorderColor(activeCard), mScratchHoleRadius,
+                transition.terminalBorderColor, mScratchHoleRadius,
                 SessionOverviewTransitionMath.frameOutlineAlpha(p));
         transition.terminalGhost.setAlpha(SessionOverviewTransitionMath.ghostAlpha(p));
         // The hole stays until cleanup. Near the end the cut-out is tinted back to the overview
@@ -4833,6 +4846,7 @@ public final class SessionOverviewController {
         }
         mViews.ghostLayer.addView(ghost);
         transition.terminalGhost = ghost;
+        transition.terminalBorderColor = mCardBinder.cardBorderColor(transition.card);
         if (addButtonSource) {
             // The source ghost is a sibling above the whole ghost layer for the crossfade. Keep
             // its shadow until the terminal ghost is laid out; if that happens before the first
@@ -7321,11 +7335,11 @@ public final class SessionOverviewController {
             applyFlightBorder(transition.terminalGhost,
                     SessionOverviewAddButtonTerminalMath.strokeWidth(p,
                             transition.addButtonSource.strokeWidth, mCardStrokeWidth),
-                    mCardBinder.cardBorderColor(transition.card), radius,
+                    transition.terminalBorderColor, radius,
                     SessionOverviewAddButtonTerminalMath.terminalBorderAlpha(p));
         } else {
             applyFlightBorder(transition.terminalGhost, mCardStrokeWidth,
-                    mCardBinder.cardBorderColor(transition.card), radius,
+                    transition.terminalBorderColor, radius,
                     SessionOverviewTransitionMath.closingFrameOutlineAlpha(p));
         }
     }
@@ -8156,6 +8170,8 @@ public final class SessionOverviewController {
         /** Last radius installed into the outline provider, to skip unchanged frames. */
         float terminalOutlineRadiusApplied;
         boolean terminalOutlineRadiusSet;
+        /** Outline colour captured for the terminal ghost; it does not change during a flight. */
+        int terminalBorderColor;
         /** Window surface blend between the app background and the overview backdrop. */
         int backgroundStart;
         int backgroundEnd;

@@ -19,7 +19,6 @@ import com.termux.view.TerminalPreviewRenderer.GridRaster;
 import com.termux.app.terminal.overview.SessionOverviewCardView;
 import com.termux.app.terminal.overview.SessionOverviewGridView;
 
-import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -189,10 +188,7 @@ public final class OverviewPreviewScheduler {
         final long delay = SessionOverviewPreviewThrottle.remainingDelayMs(
                 card.render.previewLastSubmitMs, now, mHost.previewIntervalMs());
         if (delay > 0L) {
-            postRetry(card, delay,
-                    () -> { if (mHost.cards().contains(card)) {
-                        request(card);
-                    } });
+            postRetry(card, delay);
             return;
         }
 
@@ -470,8 +466,7 @@ public final class OverviewPreviewScheduler {
      * Post one throttled retry for a card. At most one retry is pending per card, and the
      * Runnable is kept on the card so output bursts do not allocate a new lambda every pass.
      */
-    private void postRetry(@NonNull SessionOverviewCardView.Card card, long delayMs,
-                           @NonNull Runnable retry) {
+    private void postRetry(@NonNull SessionOverviewCardView.Card card, long delayMs) {
         final SessionOverviewGridView grid = mHost.grid();
         if (card.render.previewRetryPosted || grid == null) {
             return;
@@ -480,7 +475,9 @@ public final class OverviewPreviewScheduler {
         if (card.render.previewRetryRunnable == null) {
             card.render.previewRetryRunnable = () -> {
                 card.render.previewRetryPosted = false;
-                retry.run();
+                if (mHost.cards().contains(card)) {
+                    request(card);
+                }
             };
         }
         grid.postDelayed(card.render.previewRetryRunnable, delayMs);
@@ -522,9 +519,10 @@ public final class OverviewPreviewScheduler {
         if (mImageListeners.isEmpty()) {
             return;
         }
-        for (TerminalSession session : new ArrayList<>(mImageListeners.keySet())) {
-            stopObservingSession(session);
+        for (Map.Entry<TerminalSession, Runnable> entry : mImageListeners.entrySet()) {
+            TerminalImageCache.forSession(entry.getKey()).removeListener(entry.getValue());
         }
+        mImageListeners.clear();
     }
 
     /**
@@ -534,7 +532,7 @@ public final class OverviewPreviewScheduler {
     @NonNull
     private TerminalImageCache imageCacheFor(@NonNull TerminalSession session) {
         final TerminalImageCache cache = TerminalImageCache.forSession(session);
-        if (!mImageListeners.containsKey(session)) {
+        if (mImageListeners.get(session) == null) {
             final Runnable listener = () -> onSessionImagesDecoded(session);
             mImageListeners.put(session, listener);
             cache.addListener(listener);

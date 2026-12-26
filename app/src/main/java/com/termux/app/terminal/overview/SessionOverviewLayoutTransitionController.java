@@ -42,8 +42,13 @@ public final class SessionOverviewLayoutTransitionController {
     private boolean mClamped;
 
     private int mGeneration;
-    @Nullable
-    private Runnable mBeginRunnable;
+    private int mBeginRunGeneration;
+    private boolean mBeginScheduled;
+    private final Runnable mBeginRunnable = () -> {
+        if (mSeeded && mBeginScheduled && mBeginRunGeneration == mGeneration) {
+            begin();
+        }
+    };
     @Nullable
     private ValueAnimator mAnimator;
 
@@ -60,7 +65,7 @@ public final class SessionOverviewLayoutTransitionController {
         mScrollView = scrollView;
         mLayoutListener = (view, left, top, right, bottom,
                            oldLeft, oldTop, oldRight, oldBottom) -> {
-            if (!mSeeded || mBeginRunnable == null) {
+            if (!mSeeded || !mBeginScheduled) {
                 return;
             }
             view.removeOnLayoutChangeListener(mLayoutListener);
@@ -95,10 +100,12 @@ public final class SessionOverviewLayoutTransitionController {
         }
 
         mCards.clear();
-        mFromX = new float[count];
-        mFromY = new float[count];
-        mStartX = new float[count];
-        mStartY = new float[count];
+        if (mFromX.length < count) {
+            mFromX = new float[count];
+            mFromY = new float[count];
+            mStartX = new float[count];
+            mStartY = new float[count];
+        }
         for (int i = 0; i < count; i++) {
             final View view = cards.get(i);
             mCards.add(view);
@@ -128,12 +135,8 @@ public final class SessionOverviewLayoutTransitionController {
         mTargetScrollY = targetScrollY;
         mSeeded = true;
 
-        final int generation = ++mGeneration;
-        mBeginRunnable = () -> {
-            if (generation == mGeneration) {
-                begin();
-            }
-        };
+        mBeginRunGeneration = ++mGeneration;
+        mBeginScheduled = true;
         if (mGrid.isLayoutRequested()) {
             // A removal seeds before the traversal. Waiting for the actual layout keeps the old
             // centres on screen and lets the scroll view report its clamp before the animation
@@ -179,7 +182,7 @@ public final class SessionOverviewLayoutTransitionController {
             return;
         }
         mSeeded = false;
-        mBeginRunnable = null;
+        mBeginScheduled = false;
         mGrid.removeOnLayoutChangeListener(mLayoutListener);
 
         final int offset = resolveBeginScrollOffset();
@@ -278,9 +281,9 @@ public final class SessionOverviewLayoutTransitionController {
         if (!isActive()) {
             return;
         }
-        final List<View> views = new ArrayList<>(mCards);
-        cancel();
-        resetVisualOffsets(views);
+        cancel(false);
+        resetVisualOffsets(mCards);
+        mCards.clear();
     }
 
     /** Drop state without animating; used when another plan is about to seed from live bounds. */
@@ -289,21 +292,21 @@ public final class SessionOverviewLayoutTransitionController {
     }
 
     private void cancel() {
+        cancel(true);
+    }
+
+    private void cancel(boolean clearCards) {
         mGeneration++;
+        mBeginScheduled = false;
         mGrid.removeOnLayoutChangeListener(mLayoutListener);
-        if (mBeginRunnable != null) {
-            mGrid.removeCallbacks(mBeginRunnable);
-            mBeginRunnable = null;
-        }
+        mGrid.removeCallbacks(mBeginRunnable);
         final ValueAnimator animator = mAnimator;
         mAnimator = null;
         SessionOverviewMotion.cancel(animator);
         mSeeded = false;
-        mCards.clear();
-        mFromX = new float[0];
-        mFromY = new float[0];
-        mStartX = new float[0];
-        mStartY = new float[0];
+        if (clearCards) {
+            mCards.clear();
+        }
     }
 
     private void resetVisualOffsets(@NonNull Iterable<View> views) {

@@ -98,6 +98,8 @@ public final class OverviewAddTabFlightController {
     private boolean mButtonRevealed;
     private int mSessionCountBefore;
     private float mSourceRadius;
+    /** Target card outline colour, read once when the morph starts; it does not animate. */
+    private int mCardBorderColor;
     /** Exact live button paint captured before the real view is hidden. */
     private int mButtonFill = Color.TRANSPARENT;
     private int mButtonStroke = Color.TRANSPARENT;
@@ -393,6 +395,7 @@ public final class OverviewAddTabFlightController {
         // one continuous stroke that starts as the button's hairline and ends as the card's
         // outline. The preview keeps the same emulator raster the real card already owns.
         ghost.setCardContent(createCardGhostContent(card));
+        mCardBorderColor = mHost.cardBinder().cardBorderColor(card);
 
         final ValueAnimator animator = SessionOverviewMotion.newProgressAnimator(
                 AddTabMath.FLIGHT_DURATION_MS);
@@ -510,7 +513,7 @@ public final class OverviewAddTabFlightController {
         final float strokeWidth = AddTabMath.strokeWidth(
                 p, mButtonStrokeWidth, mHost.cardStrokeWidth());
         final int strokeColor = SessionOverviewTransitionMath.blendColor(
-                mButtonStroke, mHost.cardBinder().cardBorderColor(card), p);
+                mButtonStroke, mCardBorderColor, p);
 
         ghost.setStroke(strokeWidth, strokeColor);
         ghost.setShadowAlpha(AddTabMath.shadowAlpha(p));
