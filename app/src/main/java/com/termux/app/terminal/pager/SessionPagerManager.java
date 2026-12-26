@@ -138,6 +138,17 @@ public final class SessionPagerManager {
             return -1;
         }
 
+        final TerminalSession landingSession = terminalSessionAt(service, index);
+        if (landingSession == null) {
+            return -1;
+        }
+        // Start the input transaction before the pager moves. A create flow that began a
+        // null-target transaction gets its freshly created session adopted here instead of
+        // starting a new generation, and a sync that stays on the landed page starts nothing.
+        if (!isLandedSameSession(landingSession, force)) {
+            mActivity.beginTabSwitchInputTransaction(landingSession);
+        }
+
         mPendingLandingIndex = index;
         mPendingLandingApplied = false;
         jumpToLanding(index, animate, force);
@@ -208,7 +219,8 @@ public final class SessionPagerManager {
         mLastLandedSession = null;
         mPendingLandingIndex = -1;
         mPendingLandingApplied = false;
-        mPendingBoundActiveView = null;
+        mActivity.clearPendingBoundActiveView();
+        mActivity.cancelTabSwitchInputTransaction();
         mSwitchCoordinator.cancel();
     }
 
@@ -1016,22 +1028,28 @@ public final class SessionPagerManager {
         mActivity = activity;
         mTerminalPager = pager;
         mSwitchCoordinator = new SessionSwitchCoordinator(pager);
-        mSwitchCoordinator.setOnAborted(this::clearSwitchGuardIfAtRest);
+        mSwitchCoordinator.setOnAborted(this::onSwitchPreparationAborted);
     }
 
-    /** Clear the IME guard only when no landing is still preparing and the pager is at rest. */
-    private void clearSwitchGuardIfAtRest() {
+    /** A failed/superseded worker result ends its input transaction without a landing. */
+    private void onSwitchPreparationAborted() {
+        mActivity.cancelTabSwitchInputTransaction();
+        clearUiPageSwitchIfAtRest();
+    }
+
+    /** Clear the UI-only page-switch latch once no landing is pending and the pager is at rest. */
+    private void clearUiPageSwitchIfAtRest() {
         if (mTerminalPager == null || mSwitchCoordinator.hasPending()) {
             return;
         }
         if (mTerminalPager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE) {
             return;
         }
-        postClearSwitchGuardWhenIdle();
+        postClearUiPageSwitchWhenIdle();
     }
 
-    /** Post the IME guard release once the pager is at rest and no landing is pending. */
-    private void postClearSwitchGuardWhenIdle() {
+    /** Post the UI-only page-switch latch release once the pager is at rest. */
+    private void postClearUiPageSwitchWhenIdle() {
         mTerminalPager.post(() -> {
             if (mTerminalPager.getScrollState() == ViewPager2.SCROLL_STATE_IDLE
                     && !mSwitchCoordinator.hasPending()) {
@@ -1039,11 +1057,6 @@ public final class SessionPagerManager {
             }
         });
     }
-
-    /** A page bound to the active session while the pager was still moving; focus is handed
-     *  over once the pager reaches IDLE. */
-    @Nullable
-    private TerminalView mPendingBoundActiveView;
 
     /**
      * Initialise the horizontal session pager. The adapter starts empty; sessions are pushed in
@@ -1089,7 +1102,12 @@ public final class SessionPagerManager {
                 }
 
                 @Override
-                public void onChildViewDetachedFromWindow(@NonNull View child) { }
+                public void onChildViewDetachedFromWindow(@NonNull View child) {
+                    // A structural detach of the page that owned focus/IME during a switch is
+                    // marked on the active transaction so the platform's HIDE is classified as
+                    // STRUCTURAL_DETACH instead of a user action.
+                    mActivity.onPagerChildDetached(child);
+                }
             };
             attachRv.addOnChildAttachStateChangeListener(mChildAttachListener);
         }
@@ -1162,8 +1180,7 @@ public final class SessionPagerManager {
                         setRenderWindowForPage(mTerminalPager.getCurrentItem());
                         // A page bound for the active session mid-settle got its pointer updated
                         // immediately; its size claim and focus hand-off wait until here.
-                        TerminalView pendingView = mPendingBoundActiveView;
-                        mPendingBoundActiveView = null;
+                        TerminalView pendingView = mActivity.consumePendingBoundActiveView();
                         if (pendingView != null && pendingView.getCurrentSession() == getActiveSession()) {
                             reassertLandedPageSize(pendingView);
                             mActivity.onActivePageViewAvailable(pendingView);
@@ -1176,26 +1193,21 @@ public final class SessionPagerManager {
                     }
                 }
 
-                // Suppress IME hide/show churn for the ENTIRE swipe, not just around
-                // onPageSelected(). Note onPageSelected() runs at the START of the settle
-                // (first scroll frame after DRAGGING->SETTLING), so the guard must be tied to
-                // the scroll states themselves: raise on DRAGGING/SETTLING, lower on IDLE
-                // (posted so a late focus event is not cleared mid-flight). Otherwise the old
-                // page's focus listener hides the keyboard mid-swipe — the keyboard flicker.
+                // UI-only page-switch latch for the tab strip's drag/click guards: raised for
+                // the whole gesture (DRAGGING/SETTLING) and lowered once the pager is at rest.
+                // It has no IME role; keyboard decisions live in ImeStateController.
                 if (state == ViewPager2.SCROLL_STATE_DRAGGING
                         || state == ViewPager2.SCROLL_STATE_SETTLING) {
                     mActivity.setTerminalPageSwitchInProgress(true);
                 } else if (state == ViewPager2.SCROLL_STATE_IDLE) {
-                    // Not the real end when a forced commit is armed: stopping the pager's own
-                    // scroll emits a spurious IDLE, and dropping the guard there would let the
-                    // old page hide the keyboard mid-settle. The real IDLE still lowers it.
+                    // A forced commit emits a spurious IDLE before the real one; keep the latch
+                    // up until the settle truly ends.
                     if (mForcedPickPending) {
                         mActivity.setTerminalPageSwitchInProgress(true);
                     } else if (!mSwitchCoordinator.hasPending()) {
-                        postClearSwitchGuardWhenIdle();
+                        postClearUiPageSwitchWhenIdle();
                     }
-                    // Otherwise the prepared landing (or its abort callback) clears the guard
-                    // after the deferred focus/IME apply, never inside the settle.
+                    // Otherwise the prepared landing (or its abort callback) clears the latch.
                     // onPageScrolled() owns the floating button's margin while the pager
                     // scrolls; without this a cancelled swipe would leave it at a stale offset.
                     mTerminalPager.post(() -> mActivity.updateFloatingButtonMargin());
@@ -1925,12 +1937,13 @@ public final class SessionPagerManager {
             return;
         }
 
+        // This landing really changes the active page: begin (or continue) its input transaction
+        // before any active index/view/panel mutation.
+        mActivity.beginTabSwitchInputTransaction(selected);
+
         persistLeavingScrollPosition(selected);
 
-        // Mark a page switch in progress so the per-page focus listener suppresses IME
-        // hide/show churn while the old page loses focus and the new one gains it. Without it,
-        // the focus listener of the page being left would pop the IME and the freshly-landed
-        // page would re-show it a frame later — the keyboard flicker when switching tabs.
+        // UI-only latch for the tab strip animation/click guards.
         mActivity.setTerminalPageSwitchInProgress(true);
 
         // Preserve the panel text of the session we are LEAVING BEFORE we re-point it at the
@@ -2004,7 +2017,8 @@ public final class SessionPagerManager {
         }
         // The landing may have been superseded (closed session, later selection).
         if (mLastLandedSession != session) {
-            clearSwitchGuardIfAtRest();
+            mActivity.cancelTabSwitchInputTransactionFor(session);
+            clearUiPageSwitchIfAtRest();
             return;
         }
         TermuxService service = mActivity.getTermuxService();
@@ -2013,7 +2027,8 @@ public final class SessionPagerManager {
             if (mLastLandedSession == session) {
                 mLastLandedSession = null;
             }
-            clearSwitchGuardIfAtRest();
+            mActivity.cancelTabSwitchInputTransactionFor(session);
+            clearUiPageSwitchIfAtRest();
             return;
         }
 
@@ -2040,13 +2055,9 @@ public final class SessionPagerManager {
 
         mActivity.refreshTerminalViewUi();
 
-        // Clear the IME guard only AFTER the focus change requested by the deferred apply is
-        // delivered — requestFocus() posts the focus transition to the main looper, so it runs
-        // AFTER this method returns. Clearing synchronously would let the old page's
-        // onFocusChange(false) hide the keyboard mid-switch. onPageScrollStateChanged(IDLE) also
-        // posts a clear (harmless, idempotent) for the swipe path; the explicit/startup path
-        // relies on this one.
-        postClearSwitchGuardWhenIdle();
+        // Release the UI-only page-switch latch once the landing is applied. The IME transaction
+        // has its own token and completes from the focus plan / target-ready callback.
+        postClearUiPageSwitchWhenIdle();
 
         // A keyboard restore may have been deferred until an active page exists
         // (cold start: onResume ran before the service connected and bound page 0).
@@ -2088,8 +2099,7 @@ public final class SessionPagerManager {
         return position;
     }
 
-    private boolean settleSameSessionIfLanded(int position, boolean force,
-                                              @NonNull TerminalSession selected) {
+    private boolean isLandedSameSession(@NonNull TerminalSession selected, boolean force) {
         if (force || selected != mLastLandedSession) {
             return false;
         }
@@ -2097,7 +2107,12 @@ public final class SessionPagerManager {
         // A null view is a deliberate "page not bound yet" state from the first landing:
         // onPageBound() will re-point it as soon as the page exists. Re-running the full
         // landing here would repeat onSessionPageSelected() for the same session.
-        if (currentView != null && currentView.getCurrentSession() != selected) {
+        return currentView == null || currentView.getCurrentSession() == selected;
+    }
+
+    private boolean settleSameSessionIfLanded(int position, boolean force,
+                                              @NonNull TerminalSession selected) {
+        if (!isLandedSameSession(selected, force)) {
             return false;
         }
         // The same session is already landed; only its numeric index may have moved
@@ -2109,9 +2124,9 @@ public final class SessionPagerManager {
             setRenderWindowForPage(position);
             // A reorder moves the active tab to a new numeric page while keeping the same
             // session, so this early return can be the only landing callback. Release the
-            // page-switch guard here too, or the tab strip stays locked after the drop.
+            // UI-only page-switch latch here too, or the tab strip stays locked after the drop.
             if (!mSwitchCoordinator.hasPending()) {
-                postClearSwitchGuardWhenIdle();
+                postClearUiPageSwitchWhenIdle();
             }
         }
         return true;
@@ -2259,7 +2274,7 @@ public final class SessionPagerManager {
         // settle to finish. The heavier UI refresh, size claim and focus hand-off do wait.
         mActivity.setTerminalViewPointer(view);
         if (mTerminalPager.getScrollState() != ViewPager2.SCROLL_STATE_IDLE) {
-            mPendingBoundActiveView = view;
+            mActivity.setPendingBoundActiveView(view);
             return;
         }
         // The landing's other half: onTerminalPageSelected() could not do this when the page was not
@@ -2631,7 +2646,8 @@ public final class SessionPagerManager {
      */
     public void destroy() {
         mSwitchCoordinator.destroy();
-        mPendingBoundActiveView = null;
+        mActivity.clearPendingBoundActiveView();
+        mActivity.cancelTabSwitchInputTransaction();
         if (mPrefs != null) {
             mPrefs.unregisterOnSharedPreferenceChangeListener(mPrefsListener);
             mPrefs = null;

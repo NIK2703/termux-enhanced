@@ -79,7 +79,7 @@ public final class SessionUiStateStore {
         public boolean focusOnInput;
         /** Whether the soft keyboard SHOULD be open for this session (per-session restore intent). */
         public boolean hasKeyboardIntent = false;
-        public boolean keyboardIntent = true;
+        public boolean keyboardIntent = false;
         /** TerminalView.mTopRow at save time (0 == follow-the-bottom). */
         public int scrollTopRow;
         /** activeTranscriptRows() at save time, for proportional remap on restore. */
@@ -89,8 +89,10 @@ public final class SessionUiStateStore {
 
     private final HashMap<String, SessionUiState> mStates = new HashMap<>();
 
-    /** Global: whether the soft keyboard SHOULD be visible (restore intent). */
-    private boolean mSoftKeyboardVisibleIntent = true;
+    /** Global: whether the soft keyboard SHOULD be visible (restore intent). Default hidden. */
+    private boolean mSoftKeyboardVisibleIntent = false;
+    /** Whether keyboard intents are tracked at all (controlled by keyboard_state_follow_tab_switch). */
+    private boolean mKeyboardIntentTrackingEnabled = true;
     /** Active session index recorded at save time (Bundle restore path). */
     private int mActiveSessionIndex = -1;
 
@@ -215,12 +217,35 @@ public final class SessionUiStateStore {
 
     // ── Global state ────────────────────────────────────────────────────
 
+    /**
+     * Globally enable or disable keyboard-intent recording. When disabled, already recorded
+     * keyboard intents are cleared and reads return the hidden default, so no keyboard state
+     * is recorded or applied while the feature option is off.
+     */
+    public void setKeyboardIntentTrackingEnabled(boolean enabled) {
+        mKeyboardIntentTrackingEnabled = enabled;
+        if (!enabled) {
+            mSoftKeyboardVisibleIntent = false;
+            for (SessionUiState s : mStates.values()) {
+                s.hasKeyboardIntent = false;
+                s.keyboardIntent = false;
+            }
+        }
+    }
+
+    public boolean isKeyboardIntentTrackingEnabled() {
+        return mKeyboardIntentTrackingEnabled;
+    }
+
     public void setSoftKeyboardVisibleIntent(boolean visible) {
+        if (!mKeyboardIntentTrackingEnabled) {
+            return;
+        }
         mSoftKeyboardVisibleIntent = visible;
     }
 
     public boolean isSoftKeyboardVisibleIntent() {
-        return mSoftKeyboardVisibleIntent;
+        return mKeyboardIntentTrackingEnabled && mSoftKeyboardVisibleIntent;
     }
 
     // ── Per-session keyboard intent ─────────────────────────────────────
@@ -231,7 +256,7 @@ public final class SessionUiStateStore {
      * in progress) reach this.
      */
     public void setSoftKeyboardIntent(@Nullable TerminalSession session, boolean visible) {
-        if (session == null) {
+        if (!mKeyboardIntentTrackingEnabled || session == null) {
             return;
         }
         SessionUiState s = state(session.mHandle);
@@ -241,10 +266,13 @@ public final class SessionUiStateStore {
 
     /**
      * Read the per-session keyboard intent. Falls back to the global intent for
-     * sessions that have no recorded one (e.g. freshly created), so a brand-new
-     * tab inherits "what the user was doing".
+     * sessions that have no recorded one (e.g. freshly created); both default to hidden.
+     * While keyboard-intent tracking is disabled, always returns the hidden default.
      */
     public boolean isSoftKeyboardIntent(@Nullable TerminalSession session) {
+        if (!mKeyboardIntentTrackingEnabled) {
+            return false;
+        }
         SessionUiState s = existingState(session);
         if (s == null || !s.hasKeyboardIntent) {
             return mSoftKeyboardVisibleIntent;
@@ -288,7 +316,7 @@ public final class SessionUiStateStore {
      */
     public void clearAll() {
         mStates.clear();
-        mSoftKeyboardVisibleIntent = true;
+        mSoftKeyboardVisibleIntent = false;
         mActiveSessionIndex = -1;
     }
 
@@ -305,9 +333,11 @@ public final class SessionUiStateStore {
         restoreCaret(savedInstanceState.getBundle(ARG_TEXT_INPUT_CARET_PER_SESSION));
         restoreScroll(savedInstanceState.getBundle(ARG_SCROLL_ROWS_PER_SESSION),
             savedInstanceState.getBundle(ARG_SCROLL_TOP_PER_SESSION));
-        restoreKeyboardIntent(savedInstanceState.getBundle(ARG_KB_INTENT_PER_SESSION));
-        if (savedInstanceState.containsKey(ARG_SOFT_KEYBOARD_VISIBLE)) {
-            mSoftKeyboardVisibleIntent = savedInstanceState.getBoolean(ARG_SOFT_KEYBOARD_VISIBLE, true);
+        if (mKeyboardIntentTrackingEnabled) {
+            restoreKeyboardIntent(savedInstanceState.getBundle(ARG_KB_INTENT_PER_SESSION));
+            if (savedInstanceState.containsKey(ARG_SOFT_KEYBOARD_VISIBLE)) {
+                mSoftKeyboardVisibleIntent = savedInstanceState.getBoolean(ARG_SOFT_KEYBOARD_VISIBLE, false);
+            }
         }
         mActiveSessionIndex = savedInstanceState.getInt(ARG_ACTIVE_SESSION_INDEX, -1);
     }
@@ -401,7 +431,9 @@ public final class SessionUiStateStore {
             caretBundle = withInt(caretBundle, key, s.caret >= 0, s.caret);
             scrollRowBundle = withScrollTop(scrollRowBundle, key, s);
             scrollRowsBundle = withScrollRows(scrollRowsBundle, key, s);
-            kbBundle = withBoolean(kbBundle, key, s.hasKeyboardIntent, s.keyboardIntent);
+            if (mKeyboardIntentTrackingEnabled) {
+                kbBundle = withBoolean(kbBundle, key, s.hasKeyboardIntent, s.keyboardIntent);
+            }
         }
 
         putIfNotNull(outState, ARG_TEXT_INPUT_PER_SESSION, textBundle);
@@ -410,9 +442,13 @@ public final class SessionUiStateStore {
         putIfNotNull(outState, ARG_TEXT_INPUT_CARET_PER_SESSION, caretBundle);
         putIfNotNull(outState, ARG_SCROLL_TOP_PER_SESSION, scrollRowBundle);
         putIfNotNull(outState, ARG_SCROLL_ROWS_PER_SESSION, scrollRowsBundle);
-        putIfNotNull(outState, ARG_KB_INTENT_PER_SESSION, kbBundle);
-
-        outState.putBoolean(ARG_SOFT_KEYBOARD_VISIBLE, mSoftKeyboardVisibleIntent);
+        if (mKeyboardIntentTrackingEnabled) {
+            putIfNotNull(outState, ARG_KB_INTENT_PER_SESSION, kbBundle);
+            outState.putBoolean(ARG_SOFT_KEYBOARD_VISIBLE, mSoftKeyboardVisibleIntent);
+        } else {
+            outState.remove(ARG_KB_INTENT_PER_SESSION);
+            outState.remove(ARG_SOFT_KEYBOARD_VISIBLE);
+        }
         outState.putInt(ARG_ACTIVE_SESSION_INDEX, mActiveSessionIndex);
     }
 

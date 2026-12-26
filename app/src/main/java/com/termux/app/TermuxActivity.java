@@ -60,6 +60,7 @@ import com.termux.app.terminal.pager.SessionPagerManager;
 import com.termux.app.terminal.overview.SessionOverviewController;
 import com.termux.app.terminal.panel.TabPanelOverlayController;
 import com.termux.app.terminal.shared.TabPanelOverTerminalMode;
+import com.termux.app.terminal.io.ImeStateController;
 import com.termux.app.terminal.io.TermuxTerminalExtraKeys;
 import com.termux.shared.activities.ReportActivity;
 import com.termux.shared.activity.ActivityUtils;
@@ -611,9 +612,6 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     /** Debounced snapshot-persist runnable; see {@link #saveSessionSnapshot()}. */
     private final Runnable mSaveSnapshotRunnable = this::saveSessionSnapshotIfDirty;
 
-    /** Closes the "just resumed" IME-suppression window; see {@link #mJustResumed}. */
-    private final Runnable mClearJustResumedRunnable = () -> mJustResumed = false;
-
     /**
      * Single-threaded daemon executor that resolves the current session's working directory
      * (a /proc/&lt;pid&gt;/cwd readlink) off the UI thread during tab switches (P3-2). The result
@@ -865,24 +863,9 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     private ImeVisibilityDetector mImeDetector;
 
     /**
-     * True for a short window right after onStart(), i.e. just after the app
-     * returned from the background / was recreated. Used to suppress the
-     * IME-hidden auto-close of the text input panel: on return the system may
-     * emit transient "IME visible -> hidden" insets frames (especially if the
-     * keyboard was active before backgrounding, or on a config change). Without
-     * this guard the panel would be closed by that spurious transition. The flag
-     * is cleared shortly after by a delayed handler, so normal in-foreground
-     * keyboard dismissal still closes the panel as expected.
-     */
-    private boolean mJustResumed = false;
-
-    /**
-     * True while a pager page switch is in progress (an instant tab click -> setCurrentItem, or the
-     * smooth settle of a swipe / programmatic animated switch). While set, the per-page focus listener
-     * ({@code TermuxTerminalViewClient.registerTerminalViewFocusListener}) suppresses ALL IME
-     * show/hide churn so the old page losing focus mid-switch cannot pop the keyboard.
-     * {@link #onTerminalPageSelected(int)} is the single authority that re-asserts the keyboard
-     * for the landed page and clears this flag. See scenario #InputPanel6.
+     * UI-only page-switch latch consumed by the tab strip renderer/controller. The IME path no
+     * longer uses it as a suppression guard: switch keyboard behaviour is owned by
+     * {@link ImeStateController} and a tokenized switch transaction.
      */
     private boolean mTerminalPageSwitchInProgress = false;
 
@@ -915,123 +898,6 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     }
 
     /**
-     * True for a bounded window while a tab is being CREATED. The adapter rebuild that carries the
-     * new session detaches the served IME target, so the system fires an IME HIDE of its own — with
-     * the new page already focused and attached, so the {@code systemDrop} heuristic in
-     * {@link #onImeVisibilityChanged(boolean)} cannot recognise it as spurious.
-     *
-     * <p>Without this guard that HIDE is treated as an honest user action and written into the
-     * keyboard intent — both globally and for the landed session — which is what made the keyboard
-     * state memory collapse when tabs were opened one after another: the first creation overwrote
-     * the intent to "hidden", the second new tab inherited "hidden", and from then on every tab
-     * came up without a keyboard. {@link #removeFinishedSession} already carries the same guard for
-     * the close path (there it protects the LANDED session's memory).
-     */
-    private boolean mSessionUiChurn = false;
-    private final Runnable mEndSessionUiChurnRunnable = () -> {
-        // The create-specific exemptions live exactly as long as the rebuild window: past it the
-        // tab's panel / focus / keyboard state is its own, not something it inherited.
-        clearSessionUiChurnState();
-    };
-
-    private void clearSessionUiChurnState() {
-        mSessionUiChurn = false;
-        mKbStateCreateInProgress = false;
-        mKbStateInheritedSessionHandle = null;
-    }
-
-    /**
-     * True from just before a session is added ({@code createNewSession()}) until the create
-     * rebuild window closes — i.e. while the pager is still absorbing the new page.
-     *
-     * <p>Two things go wrong inside that window and both need to know a create is in flight:
-     * <ul>
-     * <li>{@link #applyTextInputVisibilityForSession} resolves a session with no recorded panel
-     *     state from the CURRENT session's record, but by the time the create reconcile runs
-     *     {@link #getCurrentSession()} already points at the new, unrecorded session — so the
-     *     fallback reads "hidden" and CLOSES the panel the user was typing in, which takes the
-     *     IME down with it (the focused EditText inside the container goes GONE).</li>
-     * <li>The "keyboard state follows tab switch = OFF" correction must not treat the newly
-     *     created tab as a switch at all (see {@link #mKbStateInheritedSessionHandle}).</li>
-     * </ul>
-     * The flag is raised by {@code TermuxTerminalSessionActivityClient.createNewSession()} and
-     * lowered by {@link #mEndSessionUiChurnRunnable}, so a missed teardown cannot strand it.
-     */
-    private boolean mKbStateCreateInProgress = false;
-
-    /** Raise the tab-create window (see {@link #mKbStateCreateInProgress}). */
-    public void beginKbStateCreate() {
-        mKbStateCreateInProgress = true;
-    }
-
-    /** Whether a tab is currently being added and its rebuild has not settled yet. */
-    public boolean isKbStateCreateInProgress() {
-        return mKbStateCreateInProgress;
-    }
-
-    /** Drop the tab-create window early (create aborted before a session was produced). */
-    public void endKbStateCreate() {
-        mKbStateCreateInProgress = false;
-    }
-
-    /**
-     * Open the create/close rebuild window for {@code timeoutMs}. Self-clearing on a posted
-     * runnable, so a missed teardown can never leave the intent recording switched off forever.
-     */
-    public void beginSessionUiChurn(long timeoutMs) {
-        mSessionUiChurn = true;
-        // A tab being created supersedes the cold-start hide policy: the new page inherits the
-        // keyboard state, so a pending startup re-assert must not close what it inherits.
-        cancelStartupSoftKeyboardReassert();
-        android.view.View decor = getWindow() != null ? getWindow().getDecorView() : null;
-        if (decor != null) {
-            decor.removeCallbacks(mEndSessionUiChurnRunnable);
-            decor.postDelayed(mEndSessionUiChurnRunnable, timeoutMs);
-        }
-    }
-
-    /**
-     * Handle of the session whose panel / focus / keyboard state was just seeded from the LIVE
-     * state by {@code TermuxTerminalSessionActivityClient.createNewSession()} — a tab that was
-     * created a moment ago and deliberately mirrors what the user was looking at.
-     *
-     * <p>Read by {@link #applyTextInputVisibilityForSession}: the "keyboard state follows tab
-     * switch = OFF" correction below must not second-guess an inherited state, because it is not
-     * a switch at all — the new tab already IS the state that was on screen. The correction
-     * consults the live IME reading, and inside the tab-create rebuild that reading is taken while
-     * the pager has detached the served view, so a keyboard that is in fact still up reads as
-     * down; acting on it closed the open keyboard on every new tab with the option OFF.</p>
-     */
-    @Nullable
-    private String mKbStateInheritedSessionHandle = null;
-
-    /**
-     * Mark {@code session} as having inherited the live panel / focus / keyboard state from a tab
-     * create, exempting it from the "keyboard state follows tab switch = OFF" correction until the
-     * rebuild has settled (see {@link #mKbStateInheritedSessionHandle}).
-     */
-    public void setKbStateInheritedFromCreate(@Nullable TerminalSession session) {
-        mKbStateInheritedSessionHandle = session != null ? session.mHandle : null;
-    }
-
-    /**
-     * Retire the inherited-state exemption once it has served its purpose, so a later switch back
-     * to that tab goes through the normal correction again. It lives exactly as long as the
-     * tab-create window: a reconcile for a DIFFERENT session retires it immediately, and so does
-     * a reconcile for the inherited session itself once the rebuild has settled — past that point
-     * the tab's state is its own, not something it inherited.
-     */
-    private void retireKbStateInheritance(@Nullable TerminalSession session) {
-        if (mKbStateInheritedSessionHandle == null) {
-            return;
-        }
-        boolean inherited = session != null && session.mHandle.equals(mKbStateInheritedSessionHandle);
-        if (!inherited || !mSessionUiChurn) {
-            mKbStateInheritedSessionHandle = null;
-        }
-    }
-
-    /**
      * Whether the ViewPager2 is currently animating a page scroll — i.e. its scroll state is
      * DRAGGING (finger down) or SETTLING (the settle animation), as opposed to IDLE.
      *
@@ -1044,9 +910,9 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      *
      * While this is true, {@code onPageScrolled()} is the SOLE owner of the floating toggle
      * button's marginEnd and the settled-state writers must keep their hands off it. Deliberately
-     * separate from {@link #mTerminalPageSwitchInProgress}: that one is an IME-suppression flag
-     * whose lifetime is tied to focus delivery, not to the scroll animation, so reusing it here
-     * left the button unguarded for most of the settle.
+     * separate from {@link #mTerminalPageSwitchInProgress}: that one is a UI-only tab-switch latch
+     * whose lifetime is tied to landing/focus delivery, not to the scroll animation, so reusing it
+     * here left the button unguarded for most of the settle.
      */
     public boolean isPagerScrollInProgress() {
         androidx.viewpager2.widget.ViewPager2 pager = getTerminalPager();
@@ -1059,6 +925,14 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      * instance of this activity, so a per-instance store gave the two windows two independent
      * views of one session. */
     private final SessionUiStateStore mTextInputState = SessionUiStateStore.shared();
+
+    /** Single owner of logical IME state, switch policy and structural-drop classification. */
+    @Nullable
+    private ImeStateController mImeController;
+
+    public ImeStateController getImeController() {
+        return mImeController;
+    }
 
     private float mTerminalToolbarDefaultHeight;
 
@@ -1087,8 +961,10 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     /** Pref key (in termux_prefs) holding the L3 (process-death) UI state JSON. */
     private static final String PREF_UI_STATE_JSON = "ui_state_json";
 
-    /** Keyboard-restore intent captured in onResume (before any insets churn). */
-    private boolean mKeyboardRestoreIntent = true;
+    /** Keyboard-restore intent captured in onResume (before any insets churn). Default hidden. */
+    private boolean mKeyboardRestoreIntent = false;
+    /** True when a restore is the explicit cold-start show policy, not a stored keyboard state. */
+    private boolean mKeyboardRestoreForcedVisible = false;
     /** True while a deferred keyboard/focus restore is waiting for window focus or a bound page. */
     private boolean mPendingKeyboardRestore = false;
     /** Latch: raised while the post-resume keyboard restore is in flight. */
@@ -1197,11 +1073,6 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
             mIsActivityRecreated = savedInstanceState.getBoolean(ARG_ACTIVITY_RECREATED, false);
         }
 
-        // Restore per-session text input state saved before recreation.
-        if (savedInstanceState != null) {
-            mTextInputState.restoreFromBundle(savedInstanceState);
-        }
-
         // Delete ReportInfo serialized object files from cache older than N days
         int cleanupDays = getResources().getInteger(R.integer.report_cleanup_days);
         ReportActivity.deleteReportInfoFilesOlderThanXDays(this, cleanupDays, false);
@@ -1291,6 +1162,15 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             mIsInvalidState = true;
             return;
         }
+
+        // Apply the keyboard-state option before restoring UI state, so a disabled keyboard
+        // memory subsystem never reads or seeds keyboard intents from a saved Bundle.
+        syncKeyboardIntentTracking();
+        // Restore per-session UI state saved before recreation.
+        if (savedInstanceState != null) {
+            mTextInputState.restoreFromBundle(savedInstanceState);
+        }
+        mImeController = new ImeStateController(this, mTextInputState);
 
         setMargins();
 
@@ -1624,16 +1504,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         applyExtraKeysToKeyboardVisibility();
 
-        // Open the "just resumed" window: suppress the IME-hidden auto-close of
-        // the panel until the transient post-return insets frames have settled.
-        // Cleared after a short delay so ordinary keyboard dismissal still works.
-        mJustResumed = true;
-        // Reuse one handler + one runnable instance: removeCallbacks collapses repeated
-        // start/stops, so a stale timer from a previous onStart can never clear a window
-        // opened by a newer one.
-        mMainHandler.removeCallbacks(mClearJustResumedRunnable);
-        mMainHandler.postDelayed(mClearJustResumedRunnable, 400);
-
         if (mTermuxTerminalSessionActivityClient != null)
         {
             mTermuxTerminalSessionActivityClient.onStart();
@@ -1701,6 +1571,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
         final boolean returningFromBackground = mStopped;
         mStopped = false;
+        syncKeyboardIntentTracking();
         final boolean revealAfterUnlock = mRevealTabPanelOnResume;
         mRevealTabPanelOnResume = false;
 
@@ -1934,10 +1805,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         TermuxTerminalNotificationDispatcher.clearVisibleSession(this);
 
-        // Drop the resume-scoped timers: nothing they do is meaningful while backgrounded, and
-        // leaving them queued meant a relayout / latch flip firing mid-backgrounding.
-        mMainHandler.removeCallbacks(mClearJustResumedRunnable);
-
         dismissHistoryPopupsForStop();
 
         // Remember, for the current session, whether focus was on the input panel
@@ -2112,14 +1979,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * transient keyboard/churn latches they would have cleared.
      */
     private void cancelDestroyedActivityCallbacks() {
-        android.view.View decor = getWindow() != null ? getWindow().getDecorView() : null;
-        if (decor != null) {
-            decor.removeCallbacks(mEndSessionUiChurnRunnable);
-        }
-        clearSessionUiChurnState();
         mPendingKeyboardRestore = false;
         mRestoringKeyboard = false;
+        mKeyboardRestoreForcedVisible = false;
         mResumeFocusRestore = false;
+        if (mImeController != null) {
+            mImeController.cancelSwitch();
+        }
     }
 
     /**
@@ -2171,8 +2037,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         setFocusOnInputForCurrentSession(resumeFocusWasOnInput);
 
         // Capture the keyboard intent NOW — before any insets churn of the resume frames can
-        // overwrite it (onImeVisibilityChanged is guarded by mJustResumed/mRestoringKeyboard,
-        // but keep the read here too). Per-session memory first: THIS session's own "keyboard
+        // overwrite it (the controller classifies restore-time events as RESTORE, but keep the
+        // read here too). Per-session memory first: THIS session's own "keyboard
         // was open" record; the global flag is only the fallback for sessions without one.
         final boolean kbIntent = mTextInputState.isSoftKeyboardIntent(currentSession);
         // Slot + text ONLY, no focus/IME: focus and keyboard are driven exclusively by
@@ -2395,6 +2261,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private void scheduleKeyboardRestoreForResumedSession(boolean kbIntent) {
         mKeyboardRestoreIntent = kbIntent;
+        mKeyboardRestoreForcedVisible = false;
         if (getActiveTerminalView() == null && !isTextInputVisible()) {
             mPendingKeyboardRestore = true;
             return;
@@ -2412,6 +2279,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (isSessionOverviewShowing()) {
             mPendingKeyboardRestore = false;
             mRestoringKeyboard = false;
+            mKeyboardRestoreForcedVisible = false;
             return;
         }
         if (!hasWindowFocus()) {
@@ -2446,31 +2314,31 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // Re-read the live intent: a hide (or show) that landed while this restore was
             // waiting for layout/focus must win over the snapshot taken in onResume().
             final boolean kbIntentNow = mKeyboardRestoreIntent
-                    && (session == null || mTextInputState.isSoftKeyboardIntent(session));
+                    && (mKeyboardRestoreForcedVisible
+                        || session == null
+                        || mTextInputState.isSoftKeyboardIntent(session));
 
-            if (kbIntentNow && !kbDisabled) {
-                // SHOW_IMPLICIT is ignored while ALWAYS_HIDDEN is set; an explicit show intent
-                // makes the window showable first.
-                KeyboardUtils.setSoftInputModeAdjustResize(this);
-                target.requestFocus();
-                KeyboardUtils.showSoftKeyboard(this, target);
-            } else {
-                // The user hid the keyboard before backgrounding (or it is disabled): keep it
-                // hidden.
-                target.requestFocus();
-                KeyboardUtils.hideSoftKeyboard(this, target);
+            final boolean desiredVisible = kbIntentNow && !kbDisabled;
+            target.requestFocus();
+            if (mImeController != null) {
+                // The restore path is its own explicit owner (Cause.RESTORE), not a switch-policy
+                // decision and not a user tap.
+                mImeController.applyRestore(target, desiredVisible);
             }
             mPendingKeyboardRestore = false;
             mRestoringKeyboard = false;
+            mKeyboardRestoreForcedVisible = false;
         }, 6);
     }
 
     /**
      * Cold-start keyboard show: {@link #runKeyboardRestore()} with the intent forced visible, since
-     * with "hide on startup" OFF there is no remembered intent to read.
+     * with "hide on startup" OFF there is no remembered intent to read and keyboard-intent
+     * tracking may be disabled.
      */
     public void runKeyboardRestoreForStartup() {
         mKeyboardRestoreIntent = true;
+        mKeyboardRestoreForcedVisible = true;
         runKeyboardRestore();
     }
 
@@ -2647,6 +2515,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 view.post(() -> whenViewLaidOut(view, action, attemptsLeft - 1));
             }
         });
+    }
+
+    /**
+     * Keyboard-intent tracking is the feature behind keyboard_state_follow_tab_switch: when the
+     * option is off the whole keyboard-state memory is disabled (no recording, hidden default).
+     */
+    private void syncKeyboardIntentTracking() {
+        final boolean enabled = mPreferences != null
+                && mPreferences.isKeyboardStateFollowTabSwitch();
+        if (mTextInputState != null) {
+            mTextInputState.setKeyboardIntentTrackingEnabled(enabled);
+        }
     }
 
     private void reloadProperties() {
@@ -3484,7 +3364,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             boolean hideKeyboard = hideKeyboardAfterSend && mPreferences.shouldTextInputHideKeyboardOnSend();
 
             if (hidePanel) {
-                setTextInputVisible(false);
+                // Hide only the panel: SEND_INPUT may keep the keyboard even when the panel
+                // closes, so the keyboard decision is made separately below.
+                setTextInputVisibleInternal(false, false);
                 // When the keyboard is also being hidden and the extra keys panel
                 // is tied to the keyboard (the keyboard-only mode, or the landscape-aware
                 // mode in landscape), collapse the extra keys panel directly so we don't briefly flash
@@ -3495,7 +3377,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             }
 
             if (hideKeyboard) {
-                mTermuxTerminalViewClient.hideSoftKeyboardAfterSend();
+                if (mTermuxTerminalViewClient != null) {
+                    mTermuxTerminalViewClient.hideSoftKeyboardAfterSend();
+                } else if (mImeController != null) {
+                    mImeController.hideFromUser(getActiveTerminalView());
+                }
             }
         } else {
             mTermuxTerminalSessionActivityClient.removeFinishedSession(session);
@@ -5627,8 +5513,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             editText.requestFocus();
         }
         saveTextInputForCurrentSession();
-        if (panelWasVisible && showKeyboard) {
-            editText.post(() -> KeyboardUtils.showSoftKeyboard(this, editText));
+        if (panelWasVisible && showKeyboard && mImeController != null) {
+            mImeController.showFromUserDeferred(editText);
         }
     }
 
@@ -7409,50 +7295,100 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 || mImeDetector != null && mImeDetector.isImeVisible();
     }
 
-    private boolean isImeTransitionInProgress(boolean imeVisible) {
-        // A system-driven IME drop (NOT a user action) fires when the pager rebuild detaches
-        // the served view: closing a tab, or the rebind right after creating one. Detection:
-        // the window's focused view is null or not attached. In that state the intent must
-        // NOT be recorded — the event belongs to the OLD session being torn down, but
-        // getCurrentSession() already points at the LANDED one, so a "hidden" write here
-        // clobbers the landed session's memory before its reconcile can restore it.
-        View focusedNow = getCurrentFocus();
-        boolean systemDrop = !imeVisible
-                && (focusedNow == null || !focusedNow.isAttachedToWindow());
-        // Not an honest user action to record/react to:
-        //  - mIsPaused / mJustResumed: background or transient post-return insets;
-        //  - mRestoringKeyboard / mPendingKeyboardRestore: restore path is still applying;
-        //  - page switch / mSessionUiChurn: no IME churn mid-switch or create/close rebuild;
-        //  - systemDrop: served view detached by close/create rebind — the HIDE belongs to
-        //    the old session, but getCurrentSession() already points at the landed one, so
-        //    recording "hidden" would clobber the landed session's keyboard memory.
-        return isActivityTransitioning() || isUiTransitioning() || systemDrop;
-    }
-
-    /**
-     * Whether a HIDE belongs to the platform rather than the user: backgrounded/unfocused
-     * window, temporary overview hide/hand-off, a detached served view, or the tab-create/close
-     * rebuild (where the platform drops the IME as the old page is detached). Unlike
-     * {@link #isImeTransitionInProgress(boolean)} this deliberately ignores the page-switch
-     * latch and restore latches — a user hide during them is still a real intent.
-     */
-    private boolean isImeHideTransitionInProgress() {
-        if (mIsPaused || !hasWindowFocus() || isSessionOverviewShowing()
-                || isSessionOverviewRestoringFocus() || mSessionUiChurn
-                || mKbStateCreateInProgress) {
-            return true;
-        }
+    /** True when the view currently holding focus is gone/detached (structural IME drop). */
+    public boolean isFocusedInputDetached() {
         View focusedNow = getCurrentFocus();
         return focusedNow == null || !focusedNow.isAttachedToWindow();
     }
 
-    private boolean isActivityTransitioning() {
-        return mIsPaused || mJustResumed || mRestoringKeyboard || mPendingKeyboardRestore;
+    /** Whether the controller may issue a corrective show/hide right now. */
+    public boolean isImeSyncAllowed() {
+        return !mIsPaused && hasWindowFocus() && !isSessionOverviewShowing()
+                && !isSessionOverviewRestoringFocus() && !isFinishing();
     }
 
-    private boolean isUiTransitioning() {
-        return isTerminalPageSwitchInProgress() || mSessionUiChurn
-                || isSessionOverviewShowing() || isSessionOverviewRestoringFocus();
+    /** Current servable IME target, derived from the independent panel/focus plan. */
+    @Nullable
+    public View getImeSyncTarget() {
+        final TerminalSession session = getCurrentSession();
+        if (isTextInputVisible() && isFocusOnInputForSession(session)) {
+            final EditText input = getTerminalToolbarTextInput();
+            if (input != null && input.isAttachedToWindow()) {
+                return input;
+            }
+        }
+        final TerminalView terminalView = getActiveTerminalView();
+        if (terminalView != null && terminalView.isAttachedToWindow()) {
+            return terminalView;
+        }
+        final EditText input = getTerminalToolbarTextInput();
+        if (input != null && isTextInputVisible() && input.isAttachedToWindow()) {
+            return input;
+        }
+        return null;
+    }
+
+    /** Start the keyboard/input transaction before the active session/index changes. */
+    public long beginTabSwitchInputTransaction(@Nullable TerminalSession target) {
+        return mImeController != null ? mImeController.beginOrContinueSwitch(target) : 0L;
+    }
+
+    /** Bind the newly created session to an in-flight create transaction. */
+    public boolean updateTabSwitchInputTransactionTarget(long token,
+                                                         @Nullable TerminalSession target) {
+        return mImeController != null && mImeController.updateSwitchTarget(token, target);
+    }
+
+    /** Cancel the current transaction when a structural flow ends without landing. */
+    public void cancelTabSwitchInputTransaction() {
+        if (mImeController != null) {
+            mImeController.cancelSwitch();
+        }
+    }
+
+    /** Pager notification: the view that owned focus/IME is being detached/recycled. */
+    public void onStructuralInputTargetDetached() {
+        if (mImeController != null) {
+            mImeController.onStructuralInputTargetDetached();
+        }
+    }
+
+    /** Pager notification: a page child was detached/recycled during a switch. */
+    public void onPagerChildDetached(@Nullable View child) {
+        if (mImeController != null) {
+            mImeController.onPagerChildDetached(child);
+        }
+    }
+
+    /** Remember the active page bound while the pager is still moving; consumes on IDLE. */
+    public void setPendingBoundActiveView(@Nullable View view) {
+        if (mImeController != null) {
+            mImeController.setPendingBoundActiveView(view);
+        }
+    }
+
+    @Nullable
+    public TerminalView consumePendingBoundActiveView() {
+        final View view = mImeController != null ? mImeController.consumePendingBoundActiveView() : null;
+        return view instanceof TerminalView ? (TerminalView) view : null;
+    }
+
+    public void clearPendingBoundActiveView() {
+        if (mImeController != null) {
+            mImeController.clearPendingBoundActiveView();
+        }
+    }
+
+    /** End a create transaction that stays on the current page without applying target policy. */
+    public boolean finishTabSwitchInputTransactionPreservingState(long token) {
+        return mImeController != null && mImeController.finishSwitchPreservingDesired(token);
+    }
+
+    /** Cancel an abandoned landing only if its transaction still targets that session. */
+    public void cancelTabSwitchInputTransactionFor(@Nullable TerminalSession target) {
+        if (mImeController != null) {
+            mImeController.cancelSwitchIfTarget(target);
+        }
     }
 
     private void recordImeIntentIfHonest(boolean inTransition, boolean imeVisible) {
@@ -7482,6 +7418,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     private void onImeVisibilityChanged(boolean imeVisible) {
         boolean wasVisible = mSoftKeyboardVisible;
         mSoftKeyboardVisible = imeVisible;
+        final ImeStateController.Cause cause = mImeController != null
+                ? mImeController.onPhysicalVisibilityChanged(imeVisible, imeVisible != wasVisible)
+                : null;
 
         if (imeVisible != wasVisible) {
             if (imeVisible) {
@@ -7491,17 +7430,24 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 // (panel open, restore retry) would be silently ignored.
                 KeyboardUtils.setSoftInputModeAdjustResize(this);
             }
-            final boolean inTransition = isImeTransitionInProgress(imeVisible);
-            // A hide is the user's decision whenever the window is active and the served view is
-            // still attached. Page-switch and restore latches must not swallow it, otherwise the
-            // stale "visible" intent lets a later restore or switch pop the keyboard back up.
-            final boolean intentInTransition = imeVisible
-                    ? inTransition
-                    : isImeHideTransitionInProgress();
-            recordImeIntentIfHonest(intentInTransition, imeVisible);
-            if (shouldCollapseTextInput(inTransition, wasVisible, imeVisible)) {
-                dismissAutoCompleteSuggestions();
-                setTextInputVisible(false);
+
+            final boolean honestUser = cause == ImeStateController.Cause.USER_ACTION;
+
+            if (honestUser) {
+                if (mImeController != null) {
+                    mImeController.onHonestUserVisibilityChange(imeVisible);
+                }
+                recordImeIntentIfHonest(false, imeVisible);
+                if (shouldCollapseTextInput(false, wasVisible, imeVisible)) {
+                    dismissAutoCompleteSuggestions();
+                    setTextInputVisibleInternal(false, false);
+                }
+            } else if (cause == ImeStateController.Cause.STRUCTURAL_DETACH
+                    && mImeController != null) {
+                // The platform dropped the IME because our pager detached the focused page.
+                // Do not write memory/close the panel; restore only the logical state after the
+                // switch target is ready.
+                mImeController.onStructuralHide();
             }
         }
 
@@ -7806,6 +7752,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * @param visible true to show, false to hide
      */
     public void setTextInputVisible(boolean visible) {
+        setTextInputVisibleInternal(visible, true);
+    }
+
+    /**
+     * Set the panel visibility and move focus. When {@code driveKeyboard} is true this is an
+     * explicit user panel action and goes through {@link ImeStateController} as
+     * {@code USER_ACTION}; when false it is only a UI consequence (the IME already hid, or a send
+     * path that keeps the keyboard) and must not issue another IME request.
+     */
+    private void setTextInputVisibleInternal(boolean visible, boolean driveKeyboard) {
         // Use the controller dismiss() so the swipe-gesture suppression guard is also cleared.
         if (!visible) {
             dismissInputHelpers();
@@ -7828,31 +7784,46 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // one place the button is told to get out of the panel's way.
             updateToggleTextInputButtonIcon();
 
+            final EditText textInput = getTerminalToolbarTextInput();
             if (visible) {
                 restoreTextInputForSession(getCurrentSession());
-                EditText textInput = getTerminalToolbarTextInput();
                 if (textInput != null) {
                     textInput.requestFocus();
-                    // Clear SOFT_INPUT_STATE_ALWAYS_HIDDEN so SHOW_IMPLICIT below is not ignored.
-                    KeyboardUtils.setSoftInputModeAdjustResize(this);
-                    textInput.post(() -> KeyboardUtils.showSoftKeyboard(this, textInput));
+                    if (driveKeyboard && mImeController != null) {
+                        mImeController.showFromUserDeferred(textInput);
+                    }
                 }
             } else {
                 // Save for THIS session (force: the panel is its authority at hide time).
                 saveTextInputForCurrentSession();
                 // Focus the live terminal view (not the cached pointer — after a 2+ tab jump the
                 // cache is null and the hidden EditText would keep the IME, swallowing input).
-                // The focus listener never schedules an IME show, so this cannot pop the keyboard.
                 final TerminalView terminalTarget = getActiveTerminalView();
+                if (textInput != null && textInput.hasFocus()) {
+                    textInput.clearFocus();
+                }
                 if (terminalTarget != null) {
                     terminalTarget.requestFocus();
-                } else {
-                    final EditText hiddenInput = getTerminalToolbarTextInput();
-                    if (hiddenInput != null && hiddenInput.hasFocus()) {
-                        hiddenInput.clearFocus();
-                    }
+                }
+                if (driveKeyboard && mImeController != null) {
+                    mImeController.hideFromUser(terminalTarget);
                 }
             }
+        }
+    }
+
+    @Override
+    public void hideSoftKeyboardForOverview(@Nullable android.view.View target) {
+        if (mImeController != null) {
+            mImeController.hideForOverview(target);
+        }
+    }
+
+    @Override
+    public void restoreSoftKeyboardForOverview(@Nullable android.view.View target,
+                                               boolean showKeyboard) {
+        if (mImeController != null) {
+            mImeController.restoreAfterOverview(target, showKeyboard);
         }
     }
 
@@ -7864,6 +7835,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      *
      * @return true if the panel was visible and has been hidden.
      */
+    @Override
     public boolean hideTextInputPanelForOverview() {
         final boolean wasVisible = isTextInputVisible();
         if (wasVisible) {
@@ -8112,12 +8084,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * Does not re-record per-session state.
      */
     public void applyTextInputVisibilityForSession(@Nullable TerminalSession session, boolean applyFocus) {
-        // The TARGET session's own keyboard memory decides whether the keyboard comes up
-        // when focus lands on it — and whether it is actively hidden when switching to a
-        // session where it was closed. Sessions without a recorded memory fall back to the
-        // global intent. Keeps the tab-switch path consistent with the resume path.
-        applyTextInputVisibilityForSession(session, applyFocus,
-                mTextInputState.isSoftKeyboardIntent(session));
+        applyTextInputVisibilityForSession(session, applyFocus, false);
     }
 
     /** Apply per-session panel visibility with focus move (tab switch). */
@@ -8126,10 +8093,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     /**
-     * As {@link #applyTextInputVisibilityForSession(TerminalSession, boolean)}, but lets the
-     * caller decide whether the keyboard should be shown when focus lands on the panel
-     * (the resume path passes the persisted keyboard intent so a keyboard hidden by the
-     * user before backgrounding is not popped back up).
+     * Apply the per-session panel state (visibility/text/caret) and, when {@code applyFocus} is
+     * true, run the focus plan. Keyboard show/hide is owned solely by {@link ImeStateController}
+     * and happens only after the target is ready.
+     *
+     * <p>The third parameter is kept for the resume call site; it no longer drives an inline IME
+     * reconcile, because the controller resolves the switch policy from the source of truth.</p>
      */
     public void applyTextInputVisibilityForSession(@Nullable TerminalSession session,
                                                    boolean applyFocus,
@@ -8139,10 +8108,6 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
 
-        // Cold start + "hide keyboard on startup": default keyboard intent is "visible", which
-        // would pop the IME after the startup hide (gate: isStartupSoftKeyboardHidePending).
-        final boolean showKeyboardIfFocused =
-                shouldShowKeyboardIfFocused(showKeyboardIfFocusedParam);
         final boolean visible = resolveTextInputVisible(session, textInputContainer);
 
         // Record resolved visibility so isTextInputVisible()/onBackPressed() stay authoritative
@@ -8157,29 +8122,19 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         restoreTextInputForSession(session);
 
         if (applyFocus) {
-            applySwitchFocus(session, visible, showKeyboardIfFocused);
+            applyFocusPlanForSession(session, visible);
         }
         updateToggleTextInputButtonIcon();
     }
 
-    private boolean shouldShowKeyboardIfFocused(boolean requested) {
-        return requested && !(mTermuxTerminalViewClient != null
-                && mTermuxTerminalViewClient.isStartupSoftKeyboardHidePending());
-    }
-
     /**
-     * Resolve the panel state for this session. No record + tab create: falling back to the
-     * CURRENT record would read "hidden" for the new session and CLOSE the panel the user was
-     * typing in (IME drops with the EditText). Use what is on screen instead so the create
-     * reconcile is a no-op for the panel.
+     * Resolve the panel state for this session. A session without a record falls back to the
+     * currently displayed state; newly created sessions are seeded before their landing.
      */
     private boolean resolveTextInputVisible(@Nullable TerminalSession session,
                                             @NonNull View textInputContainer) {
         if (session != null && mTextInputState.hasVisible(session.mHandle)) {
             return mTextInputState.isVisible(session.mHandle);
-        }
-        if (mKbStateCreateInProgress) {
-            return textInputContainer.getVisibility() == View.VISIBLE;
         }
         return isTextInputVisible();
     }
@@ -8190,144 +8145,56 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
     }
 
-    private void applySwitchFocus(@Nullable TerminalSession session, boolean visible,
-                                  boolean showKeyboardIfFocused) {
-        // "Keyboard follows tab switch" toggle. ON: land on the target session's remembered
-        // keyboard state. OFF: never change keyboard state on a switch (an open-panel tab
-        // switched onto from a hidden-keyboard tab CLOSES the panel instead of opening
-        // without a keyboard). A tab freshly created inherits the live state on purpose —
-        // exempt from OFF: its IME reading is taken while the served view is detached and
-        // would report "hidden" for a keyboard that is still up (create used to close it).
-        final boolean followKbOnSwitch = mPreferences.isKeyboardStateFollowTabSwitch();
-        final boolean inheritedFromCreate = mKbStateCreateInProgress
-                || session != null && session.mHandle.equals(mKbStateInheritedSessionHandle);
-        retireKbStateInheritance(session);
+    /**
+     * Focus routing is independent of keyboard policy: the panel is shown/hidden by its own
+     * per-session state, and focus follows the remembered panel-vs-terminal target. The IME sync
+     * is requested only after the chosen target is laid out and focused; it is then handled once
+     * by the controller using the transaction's mode.
+     */
+    private void applyFocusPlanForSession(@Nullable TerminalSession session, boolean panelVisible) {
+        final boolean panelTarget = panelVisible && isFocusOnInputForSession(session);
+        final long token = mImeController != null ? mImeController.getSwitchToken() : 0L;
 
-        boolean panelVisible = visible;
-        if (shouldClosePanelOnSwitch(session, visible, followKbOnSwitch, inheritedFromCreate)) {
-            recordTextInputVisible(session, false);
-            setTextInputPanelVisible(false);
-            panelVisible = false;
-        }
-
-        // On switch, restore where focus was last for this session:
-        // on the panel (with keyboard) or on the terminal.
-        if (panelVisible && isFocusOnInputForSession(session)) {
-            focusTextInputOnSwitch(showKeyboardIfFocused, followKbOnSwitch);
-        } else {
-            focusTerminalOnSwitch(showKeyboardIfFocused, followKbOnSwitch);
-        }
-    }
-
-    private boolean shouldClosePanelOnSwitch(@Nullable TerminalSession session, boolean visible,
-                                             boolean followKbOnSwitch, boolean inheritedFromCreate) {
-        if (followKbOnSwitch || inheritedFromCreate) {
-            return false;
-        }
-        return visible && isFocusOnInputForSession(session) && !computeImeVisibility();
-    }
-
-    private void focusTextInputOnSwitch(boolean showKeyboardIfFocused, boolean followKbOnSwitch) {
-        final EditText textInput = getTerminalToolbarTextInput();
-        if (textInput == null) {
+        if (panelTarget) {
+            final EditText textInput = getTerminalToolbarTextInput();
+            if (textInput == null) {
+                return;
+            }
+            whenViewLaidOut(textInput, () -> {
+                if (mImeController != null && token != mImeController.getSwitchToken()) {
+                    return;
+                }
+                textInput.requestFocus();
+                if (mImeController != null) {
+                    mImeController.onSwitchTargetReady(token, textInput);
+                }
+            }, 6);
             return;
         }
-        // Wait for real sizes so requestFocus/showSoftInput hit a served
-        // view instead of a zero-sized (unservable) one.
-        whenViewLaidOut(textInput, () -> {
-            textInput.requestFocus();
-            applySwitchKeyboardIntent(textInput, showKeyboardIfFocused, followKbOnSwitch);
+
+        final TerminalView terminalView = getActiveTerminalView();
+        if (terminalView == null) {
+            // The page is not bound yet (far jump). onActivePageViewAvailable() will finish the
+            // focus hand-off and the transaction when its positive bind/attach signal arrives.
+            return;
+        }
+        whenViewLaidOut(terminalView, () -> {
+            if (!terminalView.isAttachedToWindow()) {
+                return;
+            }
+            if (mImeController != null && token != mImeController.getSwitchToken()) {
+                return;
+            }
+            setFocusOnInputForCurrentSession(false);
+            final EditText hiddenInput = getTerminalToolbarTextInput();
+            if (hiddenInput != null && hiddenInput.hasFocus()) {
+                hiddenInput.clearFocus();
+            }
+            terminalView.requestFocus();
+            if (mImeController != null) {
+                mImeController.onSwitchTargetReady(token, terminalView);
+            }
         }, 6);
-    }
-
-    private void applySwitchKeyboardIntent(@NonNull EditText textInput,
-                                           boolean showKeyboardIfFocused,
-                                           boolean followKbOnSwitch) {
-        if (!followKbOnSwitch) {
-            // Toggle OFF: the keyboard state must not change on a switch. Focus stays where the
-            // panel/terminal hand-off put it; the IME is left alone.
-            return;
-        }
-        if (showKeyboardIfFocused) {
-            // Explicit show intent: ensure the window is not left in
-            // SOFT_INPUT_STATE_ALWAYS_HIDDEN from a resume-with-hidden-intent.
-            if (prepareSoftKeyboardForCurrentSession()) {
-                KeyboardUtils.showSoftKeyboard(this, textInput);
-            }
-            return;
-        }
-        // Keyboard must stay hidden on this session. Nothing schedules IME
-        // shows any more, so the hide below simply sticks.
-        KeyboardUtils.hideSoftKeyboard(TermuxActivity.this, textInput);
-    }
-
-    private void focusTerminalOnSwitch(boolean showKeyboardIfFocused, boolean followKbOnSwitch) {
-        // Panel hidden / terminal focused: focus the terminal — UNLESS the panel EditText
-        // still holds focus (it is a pager sibling; stealing focus makes a later long-press
-        // on the panel bubble the terminal menu instead of selecting a word).
-        final EditText currentInput = getTerminalToolbarTextInput();
-        if (currentInput == null || !currentInput.hasFocus()) {
-            // Focus listener never schedules an IME show — focusing cannot pop the keyboard.
-            if (mTerminalView != null) {
-                mTerminalView.requestFocus();
-            }
-        }
-        reconcileKeyboardAfterSwitch(currentInput, showKeyboardIfFocused, followKbOnSwitch);
-    }
-
-    /**
-     * Per-session keyboard reconcile (toggle ON). Against the TARGET session's memory:
-     * IME up + target hidden -> hide; IME down + target open -> show once; otherwise leave the
-     * IME alone. Toggle OFF leaves the IME untouched in every case.
-     */
-    private void reconcileKeyboardAfterSwitch(@Nullable EditText currentInput,
-                                              boolean showKeyboardIfFocused,
-                                              boolean followKbOnSwitch) {
-        final boolean imeVisibleNow = computeImeVisibility();
-        if (!followKbOnSwitch) {
-            // Toggle OFF: never change the keyboard state on a switch.
-            return;
-        }
-        if (!showKeyboardIfFocused) {
-            if (imeVisibleNow) {
-                KeyboardUtils.hideSoftKeyboard(this,
-                        currentInput != null ? currentInput : mTerminalView);
-            }
-            return;
-        }
-        if (!imeVisibleNow) {
-            showKeyboardAfterSwitch(currentInput);
-        }
-    }
-
-    private void showKeyboardAfterSwitch(@Nullable EditText currentInput) {
-        if (KeyboardUtils.shouldSoftKeyboardBeDisabled(this,
-                mPreferences.isSoftKeyboardEnabled(),
-                mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware())) {
-            return;
-        }
-        // SHOW_IMPLICIT is ignored while SOFT_INPUT_STATE_ALWAYS_HIDDEN is set;
-        // an open-intent is an explicit user intent — make the window showable first.
-        if (!prepareSoftKeyboardForCurrentSession()) {
-            return;
-        }
-        final View showTarget = mTerminalView != null ? mTerminalView : currentInput;
-        if (showTarget != null) {
-            KeyboardUtils.showSoftKeyboard(this, showTarget);
-        }
-    }
-
-    /**
-     * Verify the target session still wants the keyboard and make the window able to show it.
-     * Returns false when the user hid the keyboard while the session switch was pending.
-     */
-    private boolean prepareSoftKeyboardForCurrentSession() {
-        TerminalSession current = getCurrentSession();
-        if (current != null && !mTextInputState.isSoftKeyboardIntent(current)) {
-            return false;
-        }
-        KeyboardUtils.setSoftInputModeAdjustResize(this);
-        return true;
     }
 
     private boolean hasFocusedInput() {
@@ -8338,15 +8205,37 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     /**
      * Hand focus (and the IME target) to the active page's view once it is bound/attached.
      *
-     * <p>Cannot live in the switch landing: a jump of 2+ pages has no active view yet
-     * ({@code offscreenPageLimit == 1}) and the left page detaches, clearing window focus —
-     * tapping the terminal cannot open the keyboard until a positive "page is here" signal.
-     * Only moves focus; never shows/hides the IME (see {@code registerTerminalViewFocusListener}).
+     * <p>For an in-flight switch transaction this finishes the pending focus plan and asks the
+     * controller to apply the switch policy once. Outside a transaction (e.g. stale pointer
+     * recovery) it only moves focus and never shows/hides the IME.</p>
      */
     public void onActivePageViewAvailable(@NonNull TerminalView view) {
         if (mIsPaused) {
             return;
         }
+        final TerminalSession current = getCurrentSession();
+        final boolean panelTarget = isTextInputVisible() && isFocusOnInputForSession(current);
+        if (mImeController != null && mImeController.isSwitchActive()
+                && mImeController.isSwitchTarget(current) && !panelTarget) {
+            final long token = mImeController.getSwitchToken();
+            whenViewLaidOut(view, () -> {
+                if (!mImeController.isSwitchActive()
+                        || token != mImeController.getSwitchToken()
+                        || !view.isAttachedToWindow()) {
+                    return;
+                }
+                if (isTextInputVisible() && isFocusOnInputForSession(getCurrentSession())) {
+                    return;
+                }
+                setFocusOnInputForCurrentSession(false);
+                if (!view.hasFocus()) {
+                    view.requestFocus();
+                }
+                mImeController.onSwitchTargetReady(token, view);
+            }, 6);
+            return;
+        }
+
         if (view.hasFocus()) {
             return;
         }

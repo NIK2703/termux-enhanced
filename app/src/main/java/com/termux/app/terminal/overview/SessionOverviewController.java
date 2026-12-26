@@ -462,6 +462,11 @@ public final class SessionOverviewController {
         }
 
         @Override
+        public void restoreSoftKeyboardForOverview(@Nullable View target, boolean showKeyboard) {
+            mHost.restoreSoftKeyboardForOverview(target, showKeyboard);
+        }
+
+        @Override
         public void applyTerminalGrid(@NonNull TerminalView terminal) {
             applyGridToSession(terminalGridForViewport(terminal), mHost.getCurrentSession());
         }
@@ -1495,7 +1500,7 @@ public final class SessionOverviewController {
         mShowing = true;
         dismissTransientPopupsForOverview();
         final View focused = mHost.getCurrentFocus();
-        KeyboardUtils.hideSoftKeyboard(mHost.getContext(), focused != null ? focused : mViews.overlay);
+        mHost.hideSoftKeyboardForOverview(focused != null ? focused : mViews.overlay);
         // The keyboard may already have finished hiding while this method was running. Check the
         // settled state once instead of waiting for a layout callback that has already fired.
         // This call may even complete the opening immediately; the request was accepted either
@@ -1655,8 +1660,7 @@ public final class SessionOverviewController {
         // is then empty in the strip copies and only the flying copy paints.
         mTabAddFlight.prepare(false);
         mHost.hideTextInputPanelForOverview();
-        KeyboardUtils.hideSoftKeyboard(mHost.getContext(),
-                focused != null ? focused : mViews.overlay);
+        mHost.hideSoftKeyboardForOverview(focused != null ? focused : mViews.overlay);
         // The card is the terminal, not the whole content area. Match the terminal grid before
         // the first measure so the opening flight already has exact thumbnail targets. The
         // window surface fades from the live terminal alpha to the +20-point overview alpha;
@@ -3248,7 +3252,7 @@ public final class SessionOverviewController {
         this.mAddButtonVisibility.updateForSessionLimit();
         this.mAddButtonMorph.syncTranslation();
         this.mViews.overlay.requestFocus();
-        com.termux.shared.view.KeyboardUtils.hideSoftKeyboard(this.mHost.getContext(), this.mViews.overlay);
+        this.mHost.hideSoftKeyboardForOverview(this.mViews.overlay);
         if (this.mViews.grid != null) {
             updateGridAspect();
             this.mPreviewScheduler.markResizedDirty();
@@ -8321,6 +8325,8 @@ public final class SessionOverviewController {
             boolean isShowing();
 
             void setRestoringFocus(boolean restoring);
+
+            void restoreSoftKeyboardForOverview(@Nullable View target, boolean showKeyboard);
         }
 
         private final Host mHost;
@@ -8374,9 +8380,11 @@ public final class SessionOverviewController {
             if (showKeyboard) {
                 target.post(() -> {
                     if (!mHost.isShowing() && target.isAttachedToWindow()) {
-                        KeyboardUtils.showSoftKeyboard(mHost.context(), target);
+                        mHost.restoreSoftKeyboardForOverview(target, true);
                     }
                 });
+            } else {
+                mHost.restoreSoftKeyboardForOverview(target, false);
             }
         }
 

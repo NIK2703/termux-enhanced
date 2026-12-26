@@ -1,5 +1,6 @@
 package com.termux.app.terminal.session;
 
+import com.termux.app.terminal.io.ImeStateController;
 import com.termux.app.TermuxAppConstants;
 
 import android.annotation.SuppressLint;
@@ -185,13 +186,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     private final BellPlayer mBellPlayer = new BellPlayer();
 
     private static final String LOG_TAG = "TermuxTerminalSessionActivityClient";
-
-    /**
-     * How long the tab-create rebuild window (see {@code TermuxActivity.beginSessionUiChurn})
-     * suppresses keyboard-intent recording. Must cover the adapter rebuild, the page switch, the
-     * per-session reconcile and the bounded post-switch re-assert (300 ms) that may follow it.
-     */
-    private static final long SESSION_UI_CHURN_MS = 900L;
 
     public TermuxTerminalSessionActivityClient(TermuxActivity activity) {
         this.mActivity = activity;
@@ -1062,7 +1056,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         updateBackgroundColor();
 
         if (p.deferFocusApply) {
+            // Resume restore owns focus/IME for this landing; do not leave its transaction open.
             mActivity.applyTextInputVisibilityForSession(p.session, false);
+            mActivity.cancelTabSwitchInputTransactionFor(p.session);
         } else {
             mActivity.applyTextInputVisibilityForSession(p.session);
         }
@@ -1439,28 +1435,17 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             + "' getDefaultWD='" + mActivity.getProperties().getDefaultWorkingDirectory() + "'");
 
         // ── Capture the state the new tab must inherit, BEFORE anything is rebuilt ─────────────
-        // createTermuxSession() notifies the session list synchronously, so the pager runs the
-        // new page's keyboard reconcile INSIDE the call below — before anything is seeded. That
-        // reconcile falls back to the GLOBAL keyboard intent; if it disagrees with the real IME
-        // state it hides/shows the keyboard, and the second reconcile (from setCurrentSession(),
-        // reading the seeded record) undoes it — visible keyboard flicker on every new tab.
-        // Seeding the real state here makes both reconciles no-ops.
-        final boolean inheritedKeyboard = mActivity.computeImeVisibility();
+        // The new session is initialized explicitly from the current logical desired IME state,
+        // panel visibility and focus target — never from the raw physical IME visibility, which
+        // can report "hidden" while the pager is rebuilding. The create runs inside a tokenized
+        // switch transaction: a structural detach during the rebuild is classified and does not
+        // write keyboard memory or collapse the panel.
+        final ImeStateController imeController = mActivity.getImeController();
+        final boolean inheritedKeyboard = imeController != null
+                ? imeController.isDesiredVisible() : mActivity.computeImeVisibility();
         final boolean inheritedPanel = mActivity.isTextInputVisible();
         final TerminalSession outgoingSession = mActivity.getCurrentSession();
         final boolean inheritedFocusOnInput = mActivity.isFocusOnInputForSession(outgoingSession);
-        seedInheritedKeyboardIntent(inheritedKeyboard, outgoingSession);
-
-        // Open the rebuild window before the session is added: adding it rebuilds the adapter and
-        // can detach the served IME target, and the system's resulting IME HIDE must not be
-        // recorded as a keyboard intent (see TermuxActivity.beginSessionUiChurn).
-        mActivity.beginSessionUiChurn(SESSION_UI_CHURN_MS);
-        // Mark the create itself as in flight. The reconcile that runs INSIDE the call below sees
-        // the new session as current while it still has no per-session record, and both the panel
-        // fallback and the "keyboard state follows tab switch = OFF" correction would misread that
-        // as "this tab has no open panel / no open keyboard" (see
-        // TermuxActivity.isKbStateCreateInProgress). The window closes with the churn runnable.
-        mActivity.beginKbStateCreate();
 
         // The session list is notified inside createTermuxSession(), before this method selects
         // the new session. Tell the strip that this appended tab is the one about to become
@@ -1472,6 +1457,14 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         final boolean keepCurrentPage =
                 selectMode == NewSessionSelectMode.APPEND_WITHOUT_SELECT
                         && outgoingSession != null;
+
+        // Begin the input transaction before the session list can trigger a landing. A create
+        // that keeps the current page targets the current session and completes without policy
+        // below; a select/caller-managed create starts without a target and adopts the new
+        // session once it exists.
+        final long createToken = mActivity.beginTabSwitchInputTransaction(
+                keepCurrentPage ? outgoingSession : null);
+
         TermuxSessionTabsController tabs = mActivity.getTermuxSessionTabsController();
         preparePendingSelection(keepCurrentPage, outgoingSession, tabs);
         TermuxSession newTermuxSession;
@@ -1480,28 +1473,32 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                     isFailSafe, sessionName);
         } catch (RuntimeException e) {
             clearPendingSelection(keepCurrentPage, tabs);
+            mActivity.cancelTabSwitchInputTransaction();
             throw e;
         }
         if (newTermuxSession == null) {
             clearPendingSelection(keepCurrentPage, tabs);
-            mActivity.endKbStateCreate();
+            mActivity.cancelTabSwitchInputTransaction();
             return null;
         }
         TerminalSession newTerminalSession = newTermuxSession.getTerminalSession();
-        // Seed the new tab with the captured state, so the reconcile authority
-        // (applyTextInputVisibilityForSession) has a per-session record that matches what the user
-        // was looking at instead of the "current panel" fallback, which races the switch.
+        if (newTerminalSession == null) {
+            clearPendingSelection(keepCurrentPage, tabs);
+            mActivity.cancelTabSwitchInputTransaction();
+            return null;
+        }
+        // Bind the freshly created session to the in-flight create transaction (a pager landing
+        // triggered inside createTermuxSession() may already have adopted it).
+        mActivity.updateTabSwitchInputTransactionTarget(createToken, newTerminalSession);
+        // Seed the new tab from the captured state, so its first panel/focus/IME application
+        // matches what the user was looking at.
         mActivity.getTextInputState().setSoftKeyboardIntent(newTerminalSession, inheritedKeyboard);
         mActivity.getTextInputState().setVisible(newTerminalSession.mHandle, inheritedPanel);
         mActivity.getTextInputState().setFocusOnInput(newTerminalSession,
                 inheritedPanel && inheritedFocusOnInput);
-        // The new tab mirrors the live state by construction, so exempt it from the
-        // "keyboard state follows tab switch = OFF" correction while the create rebuild settles:
-        // that correction reads the live IME, which reports "hidden" while the pager has the
-        // served view detached, and closed the inherited open keyboard on every new tab.
-        mActivity.setKbStateInheritedFromCreate(newTerminalSession);
         // CALLER_MANAGED (right-swipe gesture): the caller handles selection, pager bookkeeping,
-        // and its own right-edge reveal, so just hand back the session.
+        // and its own right-edge reveal, so just hand back the session. Its landing completes
+        // the transaction.
         if (selectMode == NewSessionSelectMode.CALLER_MANAGED) {
             return newTermuxSession;
         }
@@ -1512,6 +1509,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // title, with a 250ms fallback.
         armEndScrollForNewSession(newTerminalSession);
         bindNewSession(tabs, newTerminalSession, service, keepCurrentPage, allowColdStart);
+        if (keepCurrentPage) {
+            // No landing/focus plan runs for an append that stays on the current page; finish
+            // the transaction preserving the current desired state and reconcile once.
+            mActivity.finishTabSwitchInputTransactionPreservingState(createToken);
+        }
         return newTermuxSession;
     }
 
@@ -1555,14 +1557,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             workingDirectory = mActivity.getFilesDir().getAbsolutePath() + "/home";
         }
         return workingDirectory;
-    }
-
-    private void seedInheritedKeyboardIntent(boolean inheritedKeyboard,
-                                             @Nullable TerminalSession outgoingSession) {
-        mActivity.getTextInputState().setSoftKeyboardVisibleIntent(inheritedKeyboard);
-        if (outgoingSession != null) {
-            mActivity.getTextInputState().setSoftKeyboardIntent(outgoingSession, inheritedKeyboard);
-        }
     }
 
     private void clearPendingSelection(boolean keepCurrentPage,
@@ -1783,20 +1777,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         mActivity.clearTextInputForSession(finishedSession);
         TerminalStateSnapshotStore.shared().removeForSession(finishedSession);
 
-        // Suppress IME/focus churn for the whole close sequence. The pager rebuild detaches
-        // the closed page's view (the served IME target), which fires a focus LOSS and an
-        // imeChange HIDE on the main looper. Without the guard those run with
-        // mTerminalPageSwitchInProgress already false, so the focus listener hides the IME
-        // and — worse — the HIDE is treated as an honest user action and OVERWRITES the
-        // LANDED session's keyboard intent to "hidden" before its reconcile runs (the
-        // "keyboard state not restored after closing a tab" bug). The landed session's own
-        // reconcile then restores its remembered state untouched.
-        mActivity.setTerminalPageSwitchInProgress(true);
-        // Same reasoning for the bounded intent-recording window: the page-switch flag above is
-        // cleared one frame after the reconcile, which can be BEFORE the system delivers the IME
-        // HIDE caused by detaching the closed page's view.
-        mActivity.beginSessionUiChurn(SESSION_UI_CHURN_MS);
-
         // Decide the heir BEFORE the removal, while both neighbours are still in the list (the
         // returned index would be meaningless after the shift). Closing the active tab lands on
         // its right neighbour (pickHeir); a background close keeps the session the user is on —
@@ -1804,6 +1784,14 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         final TerminalSession active = mActivity.getCurrentSession();
         final boolean closingIsActive = active == finishedSession;
         final TerminalSession target = closingIsActive ? pickHeir(service, finishedSession) : active;
+
+        // An active close is a switch to the heir: begin its transaction before the pager park
+        // and adapter rebuild, so the platform's structural IME HIDE from detaching the closed
+        // page is classified as STRUCTURAL_DETACH and never overwrites memory or closes the panel.
+        // A background close is not a switch and leaves the keyboard policy untouched.
+        if (closingIsActive && target != null) {
+            mActivity.beginTabSwitchInputTransaction(target);
+        }
 
         // An animated close already used the tap-style switch after detaching its tab. This
         // fallback covers a session that exits without that path (natural exit, or no tab view):
@@ -1822,6 +1810,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         int size = service.getTermuxSessionsSize();
         if (size == 0) {
             // There are no sessions to show, so finish the activity.
+            mActivity.cancelTabSwitchInputTransaction();
             TermuxActivityUtils.finishActivityIfNotFinishing(mActivity);
         } else {
             // For a background close the target is the session the user is on: its page may shift
@@ -1829,12 +1818,6 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // pager — but on the SAME session, which is why the user sees no switch.
             termuxSessionListNotifyUpdated(target);
         }
-
-        // The deferred page-switch bookkeeping runs on a posted runnable, AFTER this method
-        // returns. Clear the close-suppression flag in a posted runnable as well so it stays
-        // raised for the whole close+reconcile window.
-        mActivity.getWindow().getDecorView().post(() ->
-                mActivity.setTerminalPageSwitchInProgress(false));
     }
 
     public void termuxSessionListNotifyUpdated() {

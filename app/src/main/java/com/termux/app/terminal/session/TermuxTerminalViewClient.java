@@ -365,14 +365,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     private void showSoftKeyboardForTerminalTap(TerminalView terminalView) {
-        if (!KeyboardUtils.areDisableSoftKeyboardFlagsSet(mActivity)) {
-            // A tap is an explicit show request: clear a leftover SOFT_INPUT_STATE_ALWAYS_HIDDEN
-            // from the cold-start hide / bubble suppression first, or it works against the show.
-            // ADJUST_RESIZE also keeps the window resizing (ALWAYS_HIDDEN alone replaces it).
-            KeyboardUtils.setSoftInputModeAdjustResize(mActivity);
-            KeyboardUtils.showSoftKeyboard(mActivity, terminalView);
-        } else
-        {
+        if (!KeyboardUtils.areDisableSoftKeyboardFlagsSet(mActivity)
+                && mActivity.getImeController() != null) {
+            mActivity.getImeController().showFromUser(terminalView);
+        } else {
             Logger.logVerbose(LOG_TAG, "Not showing soft keyboard for terminal tap since it is disabled");
         }
     }
@@ -1157,25 +1153,24 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
             if (!KeyboardUtils.areDisableSoftKeyboardFlagsSet(mActivity)) {
                 Logger.logVerbose(LOG_TAG, "Disabling soft keyboard on toggle");
                 mActivity.getPreferences().setSoftKeyboardEnabled(false);
-                KeyboardUtils.disableSoftKeyboard(mActivity, terminalView);
+                KeyboardUtils.setDisableSoftKeyboardFlags(mActivity);
+                if (mActivity.getImeController() != null) {
+                    mActivity.getImeController().hideForDisabledKeyboard(terminalView);
+                }
             } else {
                 // Also request focus, which setSoftKeyboardState skipped at startup while disabled,
                 // or the toggle won't show the keyboard after switching back. #2112
                 Logger.logVerbose(LOG_TAG, "Enabling soft keyboard on toggle");
                 mActivity.getPreferences().setSoftKeyboardEnabled(true);
                 KeyboardUtils.clearDisableSoftKeyboardFlags(mActivity);
-                // Clear SOFT_INPUT_STATE_ALWAYS_HIDDEN (may be left by a resume-with-hidden-intent)
-                // so the show below is not silently ignored.
-                KeyboardUtils.setSoftInputModeAdjustResize(mActivity);
-                if (mShowSoftKeyboardOnTogglePending) {
-                    mShowSoftKeyboardOnTogglePending = false;
-                    // Just back from another app: the window may not be focused yet, so request
-                    // focus first; one show is issued, with no retry loop.
-                    terminalView.requestFocus();
-                    KeyboardUtils.showSoftKeyboard(mActivity, terminalView);
-                } else
-                {
-                    KeyboardUtils.showSoftKeyboard(mActivity, terminalView);
+                if (mActivity.getImeController() != null) {
+                    if (mShowSoftKeyboardOnTogglePending) {
+                        mShowSoftKeyboardOnTogglePending = false;
+                        // Just back from another app: the window may not be focused yet, so request
+                        // focus first; one show is issued, with no retry loop.
+                        terminalView.requestFocus();
+                    }
+                    mActivity.getImeController().showFromUser(terminalView);
                 }
             }
         }
@@ -1183,14 +1178,16 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         else {
             if (!mActivity.getPreferences().isSoftKeyboardEnabled()) {
                 Logger.logVerbose(LOG_TAG, "Maintaining disabled soft keyboard on toggle");
-                KeyboardUtils.disableSoftKeyboard(mActivity, terminalView);
+                KeyboardUtils.setDisableSoftKeyboardFlags(mActivity);
+                if (mActivity.getImeController() != null) {
+                    mActivity.getImeController().hideForDisabledKeyboard(terminalView);
+                }
             } else {
                 Logger.logVerbose(LOG_TAG, "Showing/Hiding soft keyboard on toggle");
                 KeyboardUtils.clearDisableSoftKeyboardFlags(mActivity);
-                // toggleSoftInput(SHOW_FORCED) can be suppressed by ALWAYS_HIDDEN on some
-                // builds; a user toggle is an explicit intent — restore the normal mode first.
-                KeyboardUtils.setSoftInputModeAdjustResize(mActivity);
-                KeyboardUtils.toggleSoftKeyboard(mActivity);
+                if (mActivity.getImeController() != null) {
+                    mActivity.getImeController().toggleFromUser(terminalView);
+                }
             }
         }
     }
@@ -1228,7 +1225,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     private boolean applyDisabledSoftKeyboard(@NonNull TerminalView terminalView,
                                               boolean isStartup) {
         Logger.logVerbose(LOG_TAG, "Maintaining disabled soft keyboard");
-        KeyboardUtils.disableSoftKeyboard(mActivity, terminalView);
+        KeyboardUtils.setDisableSoftKeyboardFlags(mActivity);
+        if (mActivity.getImeController() != null) {
+            mActivity.getImeController().hideForDisabledKeyboard(terminalView);
+        }
         terminalView.requestFocus();
         // Delay only needed when onCreate() runs (exit via double back), not when merely
         // switching back from another app and re-enabling via the toggle.
@@ -1269,7 +1269,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     private void applyStartupHiddenState(@NonNull TerminalView terminalView) {
         // Required to keep keyboard hidden at app startup while the window gains focus.
         KeyboardUtils.setSoftKeyboardAlwaysHiddenFlags(mActivity);
-        KeyboardUtils.hideSoftKeyboard(mActivity, terminalView);
+        if (mActivity.getImeController() != null) {
+            mActivity.getImeController().hideFromRestore(terminalView, false);
+        }
         terminalView.requestFocus();
         // Record the intent as hidden so later startup reconciles agree with the hide.
         mActivity.getTextInputState().setSoftKeyboardVisibleIntent(false);
@@ -1308,8 +1310,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         // On resume-after-background / recreate the keyboard RESTORE path (runKeyboardRestore)
         // is the single authority — no show is requested here. Cold start asks once; there is no
         // retry loop.
-        if (!restoreFromState) {
-            KeyboardUtils.showSoftKeyboard(mActivity, terminalView);
+        if (!restoreFromState && mActivity.getImeController() != null) {
+            mActivity.getImeController().showFromRestore(terminalView, true);
         }
     }
 
@@ -1447,8 +1449,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
      *
      * <p>Read by {@link TermuxActivity#applyTextInputVisibilityForSession} to stop the startup
      * per-session IME reconcile from popping the keyboard: a fresh session has no recorded intent,
-     * so {@code isSoftKeyboardIntent()} falls back to the default {@code true} and the reconcile
-     * (which runs AFTER the hide) would show the keyboard.
+     * so {@code isSoftKeyboardIntent()} falls back to the hidden default and the reconcile
+     * cannot use it to re-show the keyboard.
      *
      * <p>A bubble cold start reports {@code true} too, and it stays true for the whole cold start
      * rather than only until the first "page is live", because the pager re-runs the reconcile while
@@ -1483,85 +1485,24 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         terminalView.setOnFocusChangeListener(new View.OnFocusChangeListener() {
             @Override
             public void onFocusChange(View view, boolean hasFocus) {
-                // During a page switch OR a keyboard restore, the shared IME and panel/focus
-                // bookkeeping are owned by onTerminalPageSelected() / runKeyboardRestore(). Suppress
-                // ALL churn here, BEFORE any side effect: the old page losing focus mid-switch, or
-                // the restore's requestFocus(), must not pop the keyboard, close the panel, or
-                // clobber the per-session focus flag — kills the +500ms show leak and the
-                // panel/focus clobber on resume. (Fixes #InputPanel6, keeps #InputPanel5 intact.)
-                if (shouldSuppressFocusChurn()) {
-                    Logger.logVerbose(LOG_TAG, "Suppressing soft keyboard churn: switch/restore in progress");
-                    return;
+                // The focus listener never decides IME visibility: it only reports the focus
+                // change to the single IME owner and keeps the per-session focus memory coherent.
+                if (mActivity.getImeController() != null) {
+                    mActivity.getImeController().onViewFocusChanged(view, hasFocus);
                 }
-
-                // This listener deliberately does NOT schedule a keyboard show. It used to answer a
-                // focus change with a blind 500 ms delayed show (removed) that any "keep hidden"
-                // path could forget to cancel — leaving the IME popping up after the user had
-                // closed the panel. Every show is now requested explicitly by the path that owns
-                // the intent (panel open, terminal tap, tab-switch reconcile, resume restore,
-                // KEYBOARD toggle).
                 final boolean textInputViewHasFocus = isTextInputViewFocused();
-
-                if (hasFocus || textInputViewHasFocus) {
-                    handleTerminalFocusGained(hasFocus, textInputViewHasFocus);
-                    return;
+                if (hasFocus && !textInputViewHasFocus) {
+                    // Terminal got focus (not the panel): remember input goes to terminal.
+                    mActivity.setFocusOnInputForCurrentSession(false);
                 }
-                if (mActivity.isKbStateCreateInProgress()) {
-                    // A tab is being created: rebuilding the adapter detaches the served IME target
-                    // and makes the replaced page lose focus — a spurious change that must NOT hide
-                    // the keyboard (the create inherits the live keyboard state on purpose, see
-                    // TermuxActivity.isKbStateCreateInProgress / createNewSession). This is the ONLY
-                    // difference vs the right-swipe path: the swipe commits the placeholder IN PLACE
-                    // (no pager move, no focus loss); the "+" button selects the new page via
-                    // setCurrentSession(), which moves the pager and drops the old focus — measured:
-                    // `FOCUS HIDE kb ... switchInProg=false create=true` followed by re-asserts
-                    // targeting the hidden panel EditText, so the keyboard stayed down on every
-                    // "+"-created tab.
-                    Logger.logVerbose(LOG_TAG, "Skipping soft keyboard hide: tab create in progress");
-                    return;
-                }
-                if (terminalView != mActivity.getTerminalView()) {
-                    // Fallback for the non-switching case (detached/recycled page losing focus
-                    // outside a tracked switch): skip the hide when the losing view is no longer active.
-                    Logger.logVerbose(LOG_TAG, "Skipping soft keyboard hide on focus change: page no longer active (switched)");
-                    return;
-                }
-                if (!terminalView.isAttachedToWindow()) {
-                    // Pager detach/recycle is not a user action: the page losing focus while being
-                    // torn down must not hide the keyboard.
-                    Logger.logVerbose(LOG_TAG, "Skipping soft keyboard hide on focus change: view detached");
-                    return;
-                }
-                Logger.logVerbose(LOG_TAG, "Hiding soft keyboard on focus change");
-                KeyboardUtils.hideSoftKeyboard(mActivity, terminalView);
+                Logger.logVerbose(LOG_TAG, "Focus moved to the terminal or the input panel");
             }
         });
-    }
-
-    private boolean shouldSuppressFocusChurn() {
-        return mActivity.isTerminalPageSwitchInProgress() || mActivity.isRestoringKeyboard()
-                || mActivity.isSessionOverviewRestoringFocus()
-                || mActivity.isSessionOverviewShowing();
     }
 
     private boolean isTextInputViewFocused() {
         final EditText textInputView = mActivity.findViewById(R.id.terminal_toolbar_text_input);
         return textInputView != null && textInputView.hasFocus();
-    }
-
-    private void handleTerminalFocusGained(boolean hasFocus, boolean textInputViewHasFocus) {
-        // Terminal got focus (not the panel): remember input goes to terminal.
-        if (hasFocus && !textInputViewHasFocus) {
-            mActivity.setFocusOnInputForCurrentSession(false);
-            View container = mActivity.findViewById(
-                    com.termux.R.id.terminal_toolbar_text_input_container);
-            if (!mActivity.isTextInputPanelOverTerminal()
-                    && container != null
-                    && container.getVisibility() == View.VISIBLE) {
-                mActivity.setTextInputVisible(false);
-            }
-        }
-        Logger.logVerbose(LOG_TAG, "Focus moved to the terminal or the input panel");
     }
 
     /**
@@ -1571,10 +1512,9 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
      */
     public void hideSoftKeyboardAfterSend() {
         TerminalView terminalView = mActivity.getTerminalView();
-        if (terminalView == null) {
-            return;
+        if (mActivity.getImeController() != null) {
+            mActivity.getImeController().hideFromUser(terminalView);
         }
-        KeyboardUtils.hideSoftKeyboard(mActivity, terminalView);
     }
 
     public void setTerminalCursorBlinkerState(boolean start) {

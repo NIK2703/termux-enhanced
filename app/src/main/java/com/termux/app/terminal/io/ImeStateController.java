@@ -1,0 +1,683 @@
+package com.termux.app.terminal.io;
+
+import android.view.View;
+import android.view.ViewGroup;
+
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+
+import com.termux.app.TermuxActivity;
+import com.termux.shared.view.KeyboardUtils;
+import com.termux.terminal.TerminalSession;
+
+/**
+ * Single owner of the logical soft-keyboard state and of tab-switch keyboard policy.
+ *
+ * <p>The controller separates two concerns:
+ * <ul>
+ * <li><b>Infrastructure</b> — keeping the physical IME aligned with {@link #mDesiredVisible}
+ * across structural pager operations (detach/recycle, create/close rebuild). This is active in
+ * both switch modes.</li>
+ * <li><b>Feature policy</b> — {@link SwitchMode#FOLLOW_TARGET} reads the target session's
+ * remembered keyboard intent, while {@link SwitchMode#PRESERVE_CURRENT} (toggle OFF) never reads
+ * or writes the target's keyboard memory and keeps the logical state from before the switch.</li>
+ * </ul>
+ *
+ * <p>Structural IME hides caused by a detached page are classified as
+ * {@link Cause#STRUCTURAL_DETACH}: they do not change {@link #mDesiredVisible}, do not write
+ * per-session keyboard intent, and do not collapse the input panel.</p>
+ */
+public final class ImeStateController {
+
+    public enum Cause {
+        USER_ACTION,
+        STRUCTURAL_DETACH,
+        SWITCH_POLICY,
+        RESTORE,
+        BACKGROUND,
+        OVERVIEW
+    }
+
+    public enum SwitchMode {
+        FOLLOW_TARGET,
+        PRESERVE_CURRENT
+    }
+
+    /** Window/platform operations the controller needs; production is {@link ActivityPlatform}. */
+    interface Platform {
+        boolean isFollowTabSwitchEnabled();
+        boolean computeImeVisibility();
+        boolean isImeSyncAllowed();
+        boolean isFocusedInputDetached();
+        boolean isOverviewShowing();
+        boolean isOverviewRestoringFocus();
+        boolean isRestoringKeyboard();
+        boolean isPendingKeyboardRestore();
+        boolean canShowForUser();
+        void prepareAdjustResize();
+        void showKeyboard(@NonNull View target);
+        void hideKeyboard(@NonNull View target);
+        @Nullable View resolveSyncTarget(@Nullable View explicitTarget);
+        @Nullable View resolveIssueTarget(@Nullable View explicitTarget);
+        @Nullable View getCurrentFocus();
+        @Nullable View getActiveTerminalView();
+        boolean postStructuralSync(@NonNull Runnable action);
+    }
+
+    private static final class ActivityPlatform implements Platform {
+        private final TermuxActivity mActivity;
+
+        ActivityPlatform(@NonNull TermuxActivity activity) {
+            mActivity = activity;
+        }
+
+        @Override
+        public boolean isFollowTabSwitchEnabled() {
+            return mActivity.getPreferences() != null
+                    && mActivity.getPreferences().isKeyboardStateFollowTabSwitch();
+        }
+
+        @Override
+        public boolean computeImeVisibility() {
+            return mActivity.computeImeVisibility();
+        }
+
+        @Override
+        public boolean isImeSyncAllowed() {
+            return mActivity.isImeSyncAllowed();
+        }
+
+        @Override
+        public boolean isFocusedInputDetached() {
+            return mActivity.isFocusedInputDetached();
+        }
+
+        @Override
+        public boolean isOverviewShowing() {
+            return mActivity.isSessionOverviewShowing();
+        }
+
+        @Override
+        public boolean isOverviewRestoringFocus() {
+            return mActivity.isSessionOverviewRestoringFocus();
+        }
+
+        @Override
+        public boolean isRestoringKeyboard() {
+            return mActivity.isRestoringKeyboard();
+        }
+
+        @Override
+        public boolean isPendingKeyboardRestore() {
+            return mActivity.isPendingKeyboardRestore();
+        }
+
+        @Override
+        public boolean canShowForUser() {
+            return !KeyboardUtils.areDisableSoftKeyboardFlagsSet(mActivity)
+                    && !KeyboardUtils.shouldSoftKeyboardBeDisabled(mActivity,
+                            mActivity.getPreferences().isSoftKeyboardEnabled(),
+                            mActivity.getPreferences().isSoftKeyboardEnabledOnlyIfNoHardware());
+        }
+
+        @Override
+        public void prepareAdjustResize() {
+            KeyboardUtils.setSoftInputModeAdjustResize(mActivity);
+        }
+
+        @Override
+        public void showKeyboard(@NonNull View target) {
+            KeyboardUtils.showSoftKeyboard(mActivity, target);
+        }
+
+        @Override
+        public void hideKeyboard(@NonNull View target) {
+            KeyboardUtils.hideSoftKeyboard(mActivity, target);
+        }
+
+        @Nullable
+        @Override
+        public View resolveSyncTarget(@Nullable View explicitTarget) {
+            if (explicitTarget != null && explicitTarget.isAttachedToWindow()) {
+                return explicitTarget;
+            }
+            return mActivity.getImeSyncTarget();
+        }
+
+        @Nullable
+        @Override
+        public View resolveIssueTarget(@Nullable View explicitTarget) {
+            View resolved = resolveSyncTarget(explicitTarget);
+            if (resolved == null && mActivity.getWindow() != null) {
+                resolved = mActivity.getWindow().getDecorView();
+            }
+            return resolved;
+        }
+
+        @Nullable
+        @Override
+        public View getCurrentFocus() {
+            return mActivity.getCurrentFocus();
+        }
+
+        @Nullable
+        @Override
+        public View getActiveTerminalView() {
+            return mActivity.getActiveTerminalView();
+        }
+
+        @Override
+        public boolean postStructuralSync(@NonNull Runnable action) {
+            final View decor = mActivity.getWindow() != null
+                    ? mActivity.getWindow().getDecorView() : null;
+            if (decor == null) {
+                return false;
+            }
+            decor.post(action);
+            return true;
+        }
+    }
+
+    private final Platform mPlatform;
+    private final SessionUiStateStore mStateStore;
+
+    /** Logical desired IME visibility. Only user actions, restore and ON switch policy change it. */
+    private boolean mDesiredVisible;
+    /** Last physical visibility reported by the window insets. */
+    private boolean mPhysicalVisible;
+
+    private long mNextSwitchToken;
+    private long mSwitchToken;
+    private boolean mSwitchActive;
+    private SwitchMode mMode = SwitchMode.PRESERVE_CURRENT;
+    private boolean mDesiredAtBegin;
+    @Nullable
+    private TerminalSession mTargetSession;
+    private boolean mUserOverride;
+
+    /** View that owned focus/IME when the current structural transaction started. */
+    @Nullable
+    private View mPreviousFocusView;
+    @Nullable
+    private View mPreviousActiveView;
+
+    /** Set when the pager detaches the view that owned the IME/focus target. */
+    private boolean mExpectedStructuralDrop;
+
+    /** Expected completion of a controller-issued show/hide; not automatically a user action. */
+    private boolean mPolicyActionPending;
+    private boolean mPolicyActionVisibility;
+    private Cause mPolicyActionCause = Cause.SWITCH_POLICY;
+
+    private boolean mStructuralSyncPosted;
+
+    /** Active page view bound while the pager was moving; consumed at IDLE. */
+    @Nullable
+    private View mPendingBoundView;
+
+    public ImeStateController(@NonNull TermuxActivity activity,
+                              @NonNull SessionUiStateStore stateStore) {
+        this(new ActivityPlatform(activity), stateStore);
+    }
+
+    ImeStateController(@NonNull Platform platform, @NonNull SessionUiStateStore stateStore) {
+        mPlatform = platform;
+        mStateStore = stateStore;
+        mDesiredVisible = stateStore.isSoftKeyboardVisibleIntent();
+    }
+
+    public boolean isDesiredVisible() {
+        return mDesiredVisible;
+    }
+
+    public boolean isPhysicalVisible() {
+        return mPhysicalVisible;
+    }
+
+    /** Explicit restore/startup seed that must not count as a switch-policy decision. */
+    public void setDesiredVisibleForRestore(boolean desired) {
+        mDesiredVisible = desired;
+        mPolicyActionPending = false;
+    }
+
+    /** Idempotent query used by the activity when writing startup/capture state. */
+    public void syncDesiredFromStoredIntent() {
+        mDesiredVisible = mStateStore.isSoftKeyboardVisibleIntent();
+    }
+
+    /**
+     * POLICY: return the mode for the next switch. This is the only place the user preference
+     * is read for keyboard-follow behaviour.
+     */
+    public SwitchMode resolveSwitchMode() {
+        return mPlatform.isFollowTabSwitchEnabled()
+                ? SwitchMode.FOLLOW_TARGET
+                : SwitchMode.PRESERVE_CURRENT;
+    }
+
+    /**
+     * Start a switch transaction before the active session/index changes. The transaction snapshots
+     * the mode and starts a fresh generation; callbacks from older generations become no-ops.
+     */
+    public long beginSwitch(@Nullable TerminalSession target) {
+        mSwitchToken = ++mNextSwitchToken;
+        mSwitchActive = true;
+        mMode = resolveSwitchMode();
+        mDesiredAtBegin = mDesiredVisible;
+        mTargetSession = target;
+        mUserOverride = false;
+        mExpectedStructuralDrop = false;
+        mPreviousFocusView = mPlatform.getCurrentFocus();
+        mPreviousActiveView = mPlatform.getActiveTerminalView();
+        mPendingBoundView = null;
+        return mSwitchToken;
+    }
+
+    /**
+     * Continue the active transaction when it already targets this session (structural sync
+     * followed by the landing it belongs to), otherwise start a new generation.
+     */
+    public long beginOrContinueSwitch(@Nullable TerminalSession target) {
+        if (mSwitchActive && (mTargetSession == target || mTargetSession == null)) {
+            if (mTargetSession == null && target != null) {
+                mTargetSession = target;
+            }
+            return mSwitchToken;
+        }
+        return beginSwitch(target);
+    }
+
+    public long getSwitchToken() {
+        return mSwitchToken;
+    }
+
+    public boolean isSwitchActive() {
+        return mSwitchActive;
+    }
+
+    public boolean isSwitchTarget(@Nullable TerminalSession session) {
+        return mSwitchActive && session != null && session == mTargetSession;
+    }
+
+    /**
+     * Bind the freshly created session to an in-flight create transaction once the service has
+     * constructed it. Returns false when the transaction was superseded.
+     */
+    public boolean updateSwitchTarget(long token, @Nullable TerminalSession target) {
+        if (!mSwitchActive || token != mSwitchToken) {
+            return false;
+        }
+        mTargetSession = target;
+        return true;
+    }
+
+    public void cancelSwitch() {
+        mSwitchActive = false;
+        mExpectedStructuralDrop = false;
+        mPendingBoundView = null;
+    }
+
+    /** Pending bound active view, kept with the transaction instead of a global pager flag. */
+    public void setPendingBoundActiveView(@Nullable View view) {
+        mPendingBoundView = view;
+    }
+
+    @Nullable
+    public View consumePendingBoundActiveView() {
+        final View view = mPendingBoundView;
+        mPendingBoundView = null;
+        return view;
+    }
+
+    public void clearPendingBoundActiveView() {
+        mPendingBoundView = null;
+    }
+
+    /** Focus listener notification; it never decides IME visibility itself. */
+    public void onViewFocusChanged(@Nullable View view, boolean hasFocus) {
+        if (hasFocus) {
+            mPreviousFocusView = view;
+        } else if (mPreviousFocusView == view) {
+            mPreviousFocusView = null;
+        }
+    }
+
+    /** Called by the pager when a child page is detached/recycled. */
+    public void onPagerChildDetached(@Nullable View child) {
+        if (!mSwitchActive || child == null) {
+            return;
+        }
+        final View focused = mPlatform.getCurrentFocus();
+        final View focusAtBegin = mPreviousFocusView;
+        boolean served = false;
+        if (focusAtBegin != null) {
+            served = child == focusAtBegin || containsView(child, focusAtBegin);
+        } else if (mPreviousActiveView != null) {
+            served = child == mPreviousActiveView;
+        }
+        if (!served && focused != null) {
+            served = child == focused || containsView(child, focused);
+        }
+        if (served) {
+            mExpectedStructuralDrop = true;
+        }
+    }
+
+    /** Called by the pager when the view that owns focus/IME is detached/recycled. */
+    public void onStructuralInputTargetDetached() {
+        if (mSwitchActive) {
+            mExpectedStructuralDrop = true;
+        }
+    }
+
+    private static boolean containsView(@NonNull View parent, @Nullable View other) {
+        if (other == null) {
+            return false;
+        }
+        if (parent == other) {
+            return true;
+        }
+        if (parent instanceof ViewGroup) {
+            ViewGroup group = (ViewGroup) parent;
+            for (int i = 0; i < group.getChildCount(); i++) {
+                if (containsView(group.getChildAt(i), other)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    /** Explicit user show request (tap, panel open, keyboard toggle, etc.). */
+    public void showFromUser(@Nullable View target) {
+        if (!mPlatform.canShowForUser()) {
+            return;
+        }
+        markUserOverride(true);
+        requestVisibility(true, target, Cause.USER_ACTION);
+    }
+
+    /**
+     * Explicit user show that must wait for a freshly shown panel to be laid out. The logical
+     * intent is updated immediately so a switch transaction sees the user override.
+     */
+    public void showFromUserDeferred(@Nullable View target) {
+        if (!mPlatform.canShowForUser() || target == null) {
+            return;
+        }
+        markUserOverride(true);
+        target.post(() -> {
+            if (mDesiredVisible && mPlatform.canShowForUser()
+                    && target.isAttachedToWindow()
+                    && !mPlatform.computeImeVisibility()) {
+                issueRequest(true, target, Cause.USER_ACTION);
+            }
+        });
+    }
+
+    /** Explicit user hide request (send action, Back/panel close, etc.). */
+    public void hideFromUser(@Nullable View target) {
+        markUserOverride(false);
+        requestVisibility(false, target, Cause.USER_ACTION);
+    }
+
+    /** Explicit user show/hide toggle (KEYBOARD button / shortcut). */
+    public void toggleFromUser(@Nullable View target) {
+        final boolean visible = mPlatform.computeImeVisibility();
+        if (visible) {
+            hideFromUser(target);
+        } else {
+            showFromUser(target);
+        }
+    }
+
+    private void markUserOverride(boolean desiredVisible) {
+        mDesiredVisible = desiredVisible;
+        mUserOverride = true;
+        mExpectedStructuralDrop = false;
+        mPolicyActionPending = false;
+    }
+
+    /** Set the logical restore/startup intent and issue one request only when it differs. */
+    private void alignToDesired(@Nullable View target, boolean desired, Cause cause) {
+        mDesiredVisible = desired;
+        mExpectedStructuralDrop = false;
+        mPolicyActionPending = false;
+        if (mPlatform.computeImeVisibility() != desired) {
+            issueRequest(desired, target, cause);
+        }
+    }
+
+    /** Apply an explicit restore/startup intent and align the physical IME once. */
+    public void applyRestore(@Nullable View target, boolean desired) {
+        alignToDesired(target, desired, Cause.RESTORE);
+    }
+
+    /** Hide the IME on behalf of the overview without changing the logical user intent. */
+    public void hideForOverview(@Nullable View target) {
+        if (!mPlatform.computeImeVisibility()) {
+            return;
+        }
+        issueRequest(false, target, Cause.OVERVIEW);
+    }
+
+    /** Restore focus/IME after the overview closes; {@code showKeyboard} is the pre-overview state. */
+    public void restoreAfterOverview(@Nullable View target, boolean showKeyboard) {
+        alignToDesired(target, showKeyboard, Cause.OVERVIEW);
+    }
+
+    /** Show requested by the resume/startup restore path (not a switch-policy decision). */
+    public void showFromRestore(@Nullable View target, boolean desired) {
+        alignToDesired(target, true, Cause.RESTORE);
+    }
+
+    /** Hide requested by the resume/startup restore path. */
+    public void hideFromRestore(@Nullable View target, boolean desired) {
+        alignToDesired(target, false, Cause.RESTORE);
+    }
+
+    /** Hide caused by the user disabling the soft keyboard (startup/toggle). */
+    public void hideForDisabledKeyboard(@Nullable View target) {
+        alignToDesired(target, false, Cause.RESTORE);
+    }
+
+    private void requestVisibility(boolean desired, @Nullable View target, Cause cause) {
+        if (mPlatform.computeImeVisibility() == desired) {
+            return;
+        }
+        issueRequest(desired, target, cause);
+    }
+
+    private void issueRequest(boolean visible, @Nullable View target, Cause cause) {
+        final View resolved = mPlatform.resolveIssueTarget(target);
+        if (resolved == null) {
+            return;
+        }
+        final boolean currentlyVisible = mPlatform.computeImeVisibility();
+        if (visible) {
+            if (!mPlatform.canShowForUser()) {
+                return;
+            }
+            mPlatform.prepareAdjustResize();
+            mPlatform.showKeyboard(resolved);
+        } else {
+            mPlatform.hideKeyboard(resolved);
+        }
+        if (currentlyVisible != visible) {
+            mPolicyActionPending = true;
+            mPolicyActionVisibility = visible;
+            mPolicyActionCause = cause;
+        }
+    }
+
+    /** Called after the activity confirms a real, foreground user IME change. */
+    public void onHonestUserVisibilityChange(boolean visible) {
+        mDesiredVisible = visible;
+        if (mSwitchActive) {
+            mUserOverride = true;
+        }
+        mExpectedStructuralDrop = false;
+    }
+
+    /**
+     * Classify a physical IME visibility change. Returns {@code null} when visibility did not
+     * actually change (the caller still receives updated physical state).
+     */
+    @Nullable
+    public Cause onPhysicalVisibilityChanged(boolean visible, boolean changed) {
+        mPhysicalVisible = visible;
+        if (mPolicyActionPending) {
+            if (mPolicyActionVisibility == visible) {
+                final Cause cause = mPolicyActionCause;
+                mPolicyActionPending = false;
+                return changed ? cause : null;
+            }
+            if (changed) {
+                // A different value than requested means the pending action was superseded.
+                mPolicyActionPending = false;
+            } else {
+                return null;
+            }
+        }
+        if (!changed) {
+            return null;
+        }
+        if (visible) {
+            // The IME is back up; any pending structural-drop marker is no longer relevant.
+            mExpectedStructuralDrop = false;
+        } else {
+            if (mExpectedStructuralDrop) {
+                mExpectedStructuralDrop = false;
+                return Cause.STRUCTURAL_DETACH;
+            }
+            if (mSwitchActive && mPlatform.isFocusedInputDetached()) {
+                return Cause.STRUCTURAL_DETACH;
+            }
+        }
+        if (mPlatform.isOverviewShowing() || mPlatform.isOverviewRestoringFocus()) {
+            return Cause.OVERVIEW;
+        }
+        if (mPlatform.isRestoringKeyboard() || mPlatform.isPendingKeyboardRestore()) {
+            return Cause.RESTORE;
+        }
+        if (!mPlatform.isImeSyncAllowed()) {
+            return Cause.BACKGROUND;
+        }
+        return Cause.USER_ACTION;
+    }
+
+    /**
+     * The target page is attached, laid out and focused. Apply the switch policy once and
+     * reconcile the physical IME with the resulting logical state.
+     */
+    public boolean onSwitchTargetReady(long token, @Nullable View target) {
+        if (!mSwitchActive || token != mSwitchToken) {
+            return false;
+        }
+        if (!mUserOverride) {
+            if (mMode == SwitchMode.FOLLOW_TARGET && mTargetSession != null) {
+                mDesiredVisible = mStateStore.isSoftKeyboardIntent(mTargetSession);
+            } else {
+                // PRESERVE_CURRENT (OFF): target keyboard memory is deliberately never read.
+                mDesiredVisible = mDesiredAtBegin;
+            }
+        }
+        mSwitchActive = false;
+        // Keep an unconsumed structural-drop marker: the platform's IME HIDE for a page we
+        // detached can arrive after the target became ready. It is consumed by the next hide and
+        // cleared by any user/restore show or a new transaction.
+        return syncAfterSwitch(target);
+    }
+
+    /** Complete a switch that does not read the target memory (create-append keep-page). */
+    public boolean finishSwitchPreservingDesired(long token) {
+        if (!mSwitchActive || token != mSwitchToken) {
+            return false;
+        }
+        mSwitchActive = false;
+        // Keep an unconsumed structural-drop marker for a late platform hide of the rebuilt page.
+        return syncAfterSwitch(null);
+    }
+
+    /**
+     * A completed switch owns its single reconcile; an older unanswered request must not strand
+     * this transaction forever.
+     */
+    private boolean syncAfterSwitch(@Nullable View target) {
+        mPolicyActionPending = false;
+        return syncIfNeeded(target, Cause.SWITCH_POLICY);
+    }
+
+    /** Cancel only when the transaction still belongs to the given target session. */
+    public void cancelSwitchIfTarget(@Nullable TerminalSession target) {
+        if (mSwitchActive && mTargetSession == target) {
+            cancelSwitch();
+        }
+    }
+
+    /** Called after a structural hide outside an active transaction. */
+    public void onStructuralHide() {
+        if (!mDesiredVisible || mSwitchActive || mStructuralSyncPosted) {
+            return;
+        }
+        mStructuralSyncPosted = true;
+        final boolean posted = mPlatform.postStructuralSync(() -> {
+            mStructuralSyncPosted = false;
+            if (!mSwitchActive && mDesiredVisible) {
+                // The physical drop just happened; any older request for a show is stale.
+                mPolicyActionPending = false;
+                syncIfNeeded(null, Cause.STRUCTURAL_DETACH);
+            }
+        });
+        if (!posted) {
+            mStructuralSyncPosted = false;
+        }
+    }
+
+    /**
+     * Align the physical IME with {@link #mDesiredVisible}. At most one request is issued per call;
+     * the caller gates this with layout/focus readiness so the request lands on an attached,
+     * servable target.
+     */
+    public boolean syncIfNeeded(@Nullable View explicitTarget, @NonNull Cause cause) {
+        if (!mPlatform.isImeSyncAllowed()) {
+            return false;
+        }
+        final View target = mPlatform.resolveSyncTarget(explicitTarget);
+        if (target == null) {
+            return false;
+        }
+        final boolean visibleNow = mPlatform.computeImeVisibility();
+        if (mPolicyActionPending) {
+            if (visibleNow == mPolicyActionVisibility) {
+                // The earlier request already took effect; no transition event is owed.
+                mPolicyActionPending = false;
+            } else if (mDesiredVisible == mPolicyActionVisibility) {
+                // One request for this same visibility is already outstanding.
+                return false;
+            } else {
+                // A newer decision supersedes the stale request.
+                mPolicyActionPending = false;
+            }
+        }
+        if (mDesiredVisible == visibleNow) {
+            return false;
+        }
+        if (mDesiredVisible) {
+            if (!mPlatform.canShowForUser()) {
+                return false;
+            }
+            mPlatform.prepareAdjustResize();
+            mPolicyActionPending = true;
+            mPolicyActionVisibility = true;
+            mPolicyActionCause = cause;
+            mPlatform.showKeyboard(target);
+        } else {
+            mPolicyActionPending = true;
+            mPolicyActionVisibility = false;
+            mPolicyActionCause = cause;
+            mPlatform.hideKeyboard(target);
+        }
+        return true;
+    }
+}

@@ -882,6 +882,11 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
     @Override
     public void onViewRecycled(@NonNull TerminalPageViewHolder holder) {
         super.onViewRecycled(holder);
+        // Mark a structural detach of a page that owned focus/IME on the active switch
+        // transaction, so the platform's resulting HIDE is classified as STRUCTURAL_DETACH.
+        if (holder.itemView != null) {
+            mActivity.onPagerChildDetached(holder.itemView);
+        }
         // The overlay is going away with this holder (e.g. the user swiped back off the placeholder
         // mid-fade): stop the animation before its end action can fire against a view that is about
         // to be rebound to a different page.

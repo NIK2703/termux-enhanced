@@ -146,6 +146,10 @@ public interface OverviewHost {
 
     boolean hideTextInputPanelForOverview();
 
+    void hideSoftKeyboardForOverview(@Nullable View target);
+
+    void restoreSoftKeyboardForOverview(@Nullable View target, boolean showKeyboard);
+
     void restoreTextInputPanelAfterOverview(boolean fadeControls);
 
     View prepareExtraKeysPanelForOverview();
