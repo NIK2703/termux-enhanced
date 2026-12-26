@@ -264,6 +264,13 @@ public final class ImeStateController {
         mSwitchActive = true;
         mMode = resolveSwitchMode();
         mDesiredAtBegin = mDesiredVisible;
+        if (mMode == SwitchMode.PRESERVE_CURRENT
+                && (mPlatform.isOverviewShowing() || mPlatform.isOverviewRestoringFocus())) {
+            // The overview already hid the IME. With keyboard-follow disabled, selecting a
+            // terminal from the overview must leave it hidden instead of restoring the
+            // pre-overview state.
+            mDesiredAtBegin = false;
+        }
         mTargetSession = target;
         mUserOverride = false;
         mExpectedStructuralDrop = false;

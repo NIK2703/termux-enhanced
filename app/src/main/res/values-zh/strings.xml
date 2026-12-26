@@ -764,6 +764,8 @@
     <string name="termux_osc133_filter_duplicate">此筛选条件已存在</string>
     <string name="termux_osc133_filter_add">添加</string>
     <string name="termux_osc133_filter_save">保存</string>
+    <string name="termux_scroll_cache_enabled_title">终端输出滚动缓存</string>
+    <string name="termux_scroll_cache_summary">使用垂直手势滚动终端时可提升性能，但若终端更新与行的垂直位移无关，则可能降低性能。</string>
 
     <!-- 滚动缓存开关和用于停用重缓存的标签页前缀排除项。 -->
     <string name="command_notification_success">成功</string>

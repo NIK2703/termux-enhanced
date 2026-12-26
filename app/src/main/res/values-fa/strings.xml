@@ -893,6 +893,8 @@
     <string name="termux_osc133_filter_duplicate">این فیلتر از قبل وجود دارد</string>
     <string name="termux_osc133_filter_add">افزودن</string>
     <string name="termux_osc133_filter_save">ذخیره</string>
+    <string name="termux_scroll_cache_enabled_title">ذخیره‌سازی موقت اسکرول خروجی</string>
+    <string name="termux_scroll_cache_summary">هنگام اسکرول کردن ترمینال با حرکات عمودی عملکرد را بهبود می‌بخشد، اما در مواردی که به‌روزرسانی‌های ترمینال به جابه‌جایی عمودی سطرها مربوط نیستند، ممکن است عملکرد را کاهش دهد.</string>
 
     <string name="command_notification_success">موفقیت</string>
     <string name="command_notification_error">خطا</string>

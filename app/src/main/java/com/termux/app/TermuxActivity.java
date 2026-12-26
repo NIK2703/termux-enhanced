@@ -598,9 +598,6 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
      */
     private boolean mStateSnapshotCaptureRequested;
 
-    /** Last {@code ui_state_json} handed to SharedPreferences; see {@link #persistUiState()}. */
-    private String mLastPersistedUiStateJson;
-
     /**
      * Main-looper handler shared by every deferred UI task of this activity. Previously each
      * onStart/onResume allocated a throw-away {@code new Handler(...)} per timer and never
@@ -2206,7 +2203,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         return out;
     }
 
-    /** L3 persist: index-keyed JSON, written once per onStop. */
+    /** L3 persist: index-keyed JSON, written once per onStop when the persisted value changed. */
     public void persistUiState() {
         TermuxService service = getTermuxService();
         if (service == null) {
@@ -2220,14 +2217,19 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         int activeIndex = (current != null) ? service.getIndexOfSession(current) : -1;
         mTextInputState.setActiveSessionIndex(activeIndex);
         String json = mTextInputState.exportToJson(ordered, activeIndex);
-        // SharedPreferences.Editor.apply() serialises the whole termux_prefs file even when the
-        // value is byte-identical, and API 28+ flushes every queued write on the main thread at
-        // the end of onStop. Skip the write (and the disk flush) when nothing moved.
-        if (json == null || json.equals(mLastPersistedUiStateJson)) {
+        if (json == null) {
             return;
         }
-        mLastPersistedUiStateJson = json;
-        termuxPrefs().edit()
+        // SharedPreferences.Editor.apply() serialises the whole termux_prefs file even when the
+        // value is byte-identical, and API 28+ flushes every queued write on the main thread at
+        // the end of onStop. Compare against the value actually stored (not an instance-scoped
+        // memo): after an activity recreate, or a write from the second window, a fresh memo
+        // would rewrite an identical ui_state_json and needlessly wear flash.
+        final SharedPreferences prefs = termuxPrefs();
+        if (json.equals(prefs.getString(PREF_UI_STATE_JSON, null))) {
+            return;
+        }
+        prefs.edit()
                 .putString(PREF_UI_STATE_JSON, json).apply();
     }
 
@@ -6893,6 +6895,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         TermuxService service = getTermuxService();
         if (service != null) {
             service.refreshOsc133Filters();
+            service.refreshNotificationDeliveryModes();
         }
     }
 

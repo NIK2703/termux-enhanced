@@ -614,6 +614,7 @@ pub const Session = struct {
         return switch (self.terminal.screens.active.cursor.cursor_style) {
             .underline => 1,
             .bar => 2,
+            .block_hollow => 3,
             else => 0,
         };
     }
@@ -2797,36 +2798,8 @@ const Handler = struct {
     }
 
     fn setCursorStyle(self: *Handler, style: anytype) void {
-        switch (style) {
-            .default => {
-                self.session.terminal.screens.active.cursor.cursor_style = .block;
-                self.session.terminal.modes.set(.cursor_blinking, true);
-            },
-            .blinking_block => {
-                self.session.terminal.screens.active.cursor.cursor_style = .block;
-                self.session.terminal.modes.set(.cursor_blinking, true);
-            },
-            .steady_block => {
-                self.session.terminal.screens.active.cursor.cursor_style = .block;
-                self.session.terminal.modes.set(.cursor_blinking, false);
-            },
-            .blinking_underline => {
-                self.session.terminal.screens.active.cursor.cursor_style = .underline;
-                self.session.terminal.modes.set(.cursor_blinking, true);
-            },
-            .steady_underline => {
-                self.session.terminal.screens.active.cursor.cursor_style = .underline;
-                self.session.terminal.modes.set(.cursor_blinking, false);
-            },
-            .blinking_bar => {
-                self.session.terminal.screens.active.cursor.cursor_style = .bar;
-                self.session.terminal.modes.set(.cursor_blinking, true);
-            },
-            .steady_bar => {
-                self.session.terminal.screens.active.cursor.cursor_style = .bar;
-                self.session.terminal.modes.set(.cursor_blinking, false);
-            },
-        }
+        self.session.terminal.setCursorStyle(style);
+        self.session.markRenderStateDirty();
     }
 
     fn setMode(self: *Handler, mode: ghostty.Mode, enabled: bool) !void {
@@ -3354,6 +3327,38 @@ pub export fn termux_ghostty_session_set_color_scheme(
     handle.markRenderStateDirty();
     handle.requestFullSnapshotRefresh();
     ghostty_log.debug("core set_color_scheme session=0x{x}", .{@intFromPtr(handle)});
+    return 0;
+}
+
+pub export fn termux_ghostty_session_set_default_cursor_style(
+    session: ?*Session,
+    style: i32,
+) i32 {
+    const handle = session orelse return -1;
+    const configured: ghostty.Screen.CursorStyle = switch (style) {
+        0 => .block,
+        1 => .underline,
+        2 => .bar,
+        3 => .block_hollow,
+        else => {
+            ghostty_log.err("core set_default_cursor_style invalid style={} session=0x{x}", .{ style, @intFromPtr(handle) });
+            return -1;
+        },
+    };
+    handle.terminal.setDefaultCursorStyle(configured);
+    handle.markRenderStateDirty();
+    handle.requestFullSnapshotRefresh();
+    return 0;
+}
+
+pub export fn termux_ghostty_session_set_default_cursor_blink(
+    session: ?*Session,
+    blink: bool,
+) i32 {
+    const handle = session orelse return -1;
+    handle.terminal.setDefaultCursorBlink(blink);
+    handle.markRenderStateDirty();
+    handle.requestFullSnapshotRefresh();
     return 0;
 }
 
@@ -5008,6 +5013,86 @@ test "terminal modes expose alternate screen and hidden cursor" {
 
     _ = appendTestBytes(session, "\x1B[?25l");
     try testing.expect(!termux_ghostty_session_is_cursor_visible(session));
+}
+
+test "declscusr maps blinking and steady styles" {
+    const session = termux_ghostty_session_create(10, 5, 100, 10, 20) orelse return error.OutOfMemory;
+    defer termux_ghostty_session_destroy(session);
+
+    _ = appendTestBytes(session, "\x1B[1 q");
+    try testing.expectEqual(@as(i32, 0), termux_ghostty_session_get_cursor_style(session));
+    try testing.expect(session.terminal.modes.get(.cursor_blinking));
+
+    _ = appendTestBytes(session, "\x1B[2 q");
+    try testing.expectEqual(@as(i32, 0), termux_ghostty_session_get_cursor_style(session));
+    try testing.expect(!session.terminal.modes.get(.cursor_blinking));
+
+    _ = appendTestBytes(session, "\x1B[3 q");
+    try testing.expectEqual(@as(i32, 1), termux_ghostty_session_get_cursor_style(session));
+    try testing.expect(session.terminal.modes.get(.cursor_blinking));
+
+    _ = appendTestBytes(session, "\x1B[4 q");
+    try testing.expectEqual(@as(i32, 1), termux_ghostty_session_get_cursor_style(session));
+    try testing.expect(!session.terminal.modes.get(.cursor_blinking));
+
+    _ = appendTestBytes(session, "\x1B[5 q");
+    try testing.expectEqual(@as(i32, 2), termux_ghostty_session_get_cursor_style(session));
+    try testing.expect(session.terminal.modes.get(.cursor_blinking));
+
+    _ = appendTestBytes(session, "\x1B[6 q");
+    try testing.expectEqual(@as(i32, 2), termux_ghostty_session_get_cursor_style(session));
+    try testing.expect(!session.terminal.modes.get(.cursor_blinking));
+}
+
+test "default cursor style applies to default requests and resets" {
+    const session = termux_ghostty_session_create(10, 5, 100, 10, 20) orelse return error.OutOfMemory;
+    defer termux_ghostty_session_destroy(session);
+
+    try testing.expectEqual(@as(i32, 0), termux_ghostty_session_get_cursor_style(session));
+    try testing.expectEqual(@as(i32, 0), termux_ghostty_session_set_default_cursor_style(session, 2));
+    try testing.expectEqual(@as(i32, 2), termux_ghostty_session_get_cursor_style(session));
+    try testing.expectEqual(@as(i32, -1), termux_ghostty_session_set_default_cursor_style(session, 99));
+
+    // An explicit DECSCUSR style must survive a change to the configured default.
+    _ = appendTestBytes(session, "\x1B[1 q");
+    try testing.expectEqual(@as(i32, 0), termux_ghostty_session_get_cursor_style(session));
+    try testing.expectEqual(@as(i32, 0), termux_ghostty_session_set_default_cursor_style(session, 1));
+    try testing.expectEqual(@as(i32, 0), termux_ghostty_session_get_cursor_style(session));
+
+    // DECSCUSR 0, soft reset and full reset all return to the configured default.
+    _ = appendTestBytes(session, "\x1B[0 q");
+    try testing.expectEqual(@as(i32, 1), termux_ghostty_session_get_cursor_style(session));
+
+    _ = appendTestBytes(session, "\x1B[5 q");
+    _ = appendTestBytes(session, "\x1B[!p");
+    try testing.expectEqual(@as(i32, 1), termux_ghostty_session_get_cursor_style(session));
+
+    _ = appendTestBytes(session, "\x1B[2 q");
+    termux_ghostty_session_reset(session);
+    try testing.expectEqual(@as(i32, 1), termux_ghostty_session_get_cursor_style(session));
+}
+
+test "default cursor blink follows configured default without overriding explicit styles" {
+    const session = termux_ghostty_session_create(10, 5, 100, 10, 20) orelse return error.OutOfMemory;
+    defer termux_ghostty_session_destroy(session);
+
+    try testing.expect(!session.terminal.modes.get(.cursor_blinking));
+    try testing.expectEqual(@as(i32, 0), termux_ghostty_session_set_default_cursor_blink(session, true));
+    try testing.expect(session.terminal.modes.get(.cursor_blinking));
+
+    _ = appendTestBytes(session, "\x1B[2 q");
+    try testing.expect(!session.terminal.modes.get(.cursor_blinking));
+    try testing.expectEqual(@as(i32, 0), termux_ghostty_session_set_default_cursor_blink(session, false));
+    try testing.expect(!session.terminal.modes.get(.cursor_blinking));
+
+    _ = appendTestBytes(session, "\x1B[0 q");
+    try testing.expect(!session.terminal.modes.get(.cursor_blinking));
+    try testing.expectEqual(@as(i32, 0), termux_ghostty_session_set_default_cursor_blink(session, true));
+    try testing.expect(session.terminal.modes.get(.cursor_blinking));
+
+    _ = appendTestBytes(session, "\x1B[4 q");
+    termux_ghostty_session_reset(session);
+    try testing.expect(session.terminal.modes.get(.cursor_blinking));
 }
 
 test "osc 9;4 remove clears progress state" {

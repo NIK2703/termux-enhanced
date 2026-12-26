@@ -3461,9 +3461,12 @@ public final class TerminalView extends View {
      * enable them, nor do public render paths.
      */
     private boolean shouldUseHeavyRendererCachesForFrame() {
-        return mEmulator != null
-                && (mFingerScrollSessionActive || isFlingActive()
-                    || SystemClock.uptimeMillis() < mHeavyCacheUntilMs);
+        if (mEmulator == null
+                || !(mFingerScrollSessionActive || isFlingActive()
+                    || SystemClock.uptimeMillis() < mHeavyCacheUntilMs)) {
+            return false;
+        }
+        return mClient == null || mClient.shouldEnableHeavyScrollCaches(mTermSession);
     }
 
     private boolean handleScrollbarTouch(MotionEvent event, int action) {

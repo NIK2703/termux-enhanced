@@ -779,6 +779,8 @@
     <string name="termux_osc133_filter_duplicate">このフィルターは既に存在します</string>
     <string name="termux_osc133_filter_add">追加</string>
     <string name="termux_osc133_filter_save">保存</string>
+    <string name="termux_scroll_cache_enabled_title">出力のスクロールキャッシュ</string>
+    <string name="termux_scroll_cache_summary">縦方向のジェスチャーでターミナルをスクロールする際のパフォーマンスを向上させますが、ターミナルの更新が行の縦方向のシフトに関連付けられていない場合は、パフォーマンスを低下させることがあります。</string>
 
     <!-- スクロールキャッシュと、それを除外するプレフィックス。 -->
     <string name="command_notification_success">成功</string>

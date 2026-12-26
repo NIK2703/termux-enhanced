@@ -775,6 +775,14 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     @Override
+    public boolean shouldEnableHeavyScrollCaches(@Nullable TerminalSession session) {
+        TermuxAppSharedPreferences prefs = getPreferences();
+        return prefs == null
+            ? TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_ENABLED
+            : prefs.isScrollCacheEnabled(false);
+    }
+
+    @Override
     public boolean shouldHapticOnLongPressArrowStep() {
         TermuxAppSharedPreferences prefs = getPreferences();
         return prefs != null && prefs.isTerminalHapticLongPressArrowStepEnabled();
@@ -1518,6 +1526,10 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     }
 
     public void setTerminalCursorBlinkerState(boolean start) {
+        setTerminalCursorBlinkerState(start, true);
+    }
+
+    public void setTerminalCursorBlinkerState(boolean start, boolean startOnlyIfCursorEnabled) {
         TerminalView terminalView = mActivity.getTerminalView();
         if (terminalView == null) {
             return;
@@ -1525,7 +1537,7 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         if (start && mActivity.getProperties().getTerminalCursorBlinkEnabled()) {
             if (terminalView.setTerminalCursorBlinkerRate(mActivity.getProperties().getTerminalCursorBlinkRate()))
             {
-                terminalView.setTerminalCursorBlinkerState(true, true);
+                terminalView.setTerminalCursorBlinkerState(true, startOnlyIfCursorEnabled);
             }
             else
             {

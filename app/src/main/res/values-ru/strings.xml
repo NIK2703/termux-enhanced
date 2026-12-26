@@ -870,6 +870,7 @@
     <string name="termux_notification_osc133_delivery_mode_title">Доставка уведомлений OSC 133</string>
     <string name="termux_notification_delivery_mode_notification">Системное уведомление</string>
     <string name="termux_notification_delivery_mode_toast">Всплывающее сообщение</string>
+    <string name="termux_notification_delivery_mode_ignore">Игнорировать</string>
 
     <!-- Prefix filters for terminal notifications. Matching notifications are not posted. -->
     <string name="termux_notification_prefix_filters_title">Исключать уведомления с префиксами...</string>
@@ -902,6 +903,8 @@
     <string name="termux_osc133_filter_duplicate">Такой фильтр уже есть</string>
     <string name="termux_osc133_filter_add">Добавить</string>
     <string name="termux_osc133_filter_save">Сохранить</string>
+    <string name="termux_scroll_cache_enabled_title">Кеширование прокрутки вывода</string>
+    <string name="termux_scroll_cache_summary">Повышает производительность при прокрутке терминала вертикальными жестами, но в случаях, когда при этом обновление терминала не связано с вертикальным смещением строк, может снижать</string>
 
     <string name="notification_action_reply">Ответить</string>
     <string name="notification_terminal_reply_hint">Введите команду и отправьте</string>

@@ -901,6 +901,7 @@
     <string name="termux_notification_osc133_delivery_mode_title">OSC 133 notification delivery</string>
     <string name="termux_notification_delivery_mode_notification">System notification</string>
     <string name="termux_notification_delivery_mode_toast">Popup toast</string>
+    <string name="termux_notification_delivery_mode_ignore">Ignore</string>
 
     <!-- Prefix filters for terminal notifications. Matching notifications are not posted. -->
     <string name="termux_notification_prefix_filters_title">Exclude OSC 99 notifications by prefix...</string>
@@ -933,6 +934,8 @@
     <string name="termux_osc133_filter_duplicate">This filter already exists</string>
     <string name="termux_osc133_filter_add">Add</string>
     <string name="termux_osc133_filter_save">Save</string>
+    <string name="termux_scroll_cache_enabled_title">Output scroll caching</string>
+    <string name="termux_scroll_cache_summary">Improves performance when scrolling the terminal with vertical gestures, but in cases where terminal updates are not tied to vertical row shifts, it may reduce performance</string>
 
     <string name="command_notification_success">Success</string>
     <string name="command_notification_error">Error</string>

@@ -7,6 +7,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.Resources;
 import android.net.wifi.WifiManager;
 import android.os.Binder;
@@ -24,6 +25,7 @@ import com.termux.app.event.SystemEventReceiver;
 import com.termux.app.notification.TermuxTerminalNotificationDispatcher;
 import com.termux.app.terminal.io.SessionUiStateStore;
 import com.termux.app.terminal.session.TerminalStateSnapshotStore;
+import com.termux.shared.receiver.SafeBroadcastReceiver;
 import com.termux.shared.termux.plugins.TermuxPluginUtils;
 import com.termux.shared.data.IntentUtils;
 import com.termux.shared.net.uri.UriUtils;
@@ -125,6 +127,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
          */
         @Override
         public void onNotification(@NonNull TerminalSession terminalSession, @NonNull TerminalNotification notification) {
+            if (mService.mOsc99NotificationsSuppressed) {
+                return;
+            }
             TermuxTerminalNotificationDispatcher.post(mService, terminalSession, notification);
         }
 
@@ -137,6 +142,9 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         public void onTerminalCommandFinished(@NonNull TerminalSession session, int exitCode,
                                               long generation, @Nullable String commandLine,
                                               @Nullable String error) {
+            if (mService.mOsc133NotificationsIgnored) {
+                return;
+            }
             final int status = session.getGhosttyCommandStatus();
             if (status != TerminalSession.GHOSTTY_COMMAND_STATUS_SUCCESS
                     && status != TerminalSession.GHOSTTY_COMMAND_STATUS_ERROR) {
@@ -176,6 +184,21 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
      * shell title update (titles can fire 10-30 times a second).
      */
     private volatile List<Osc133TabFilter> mOsc133Filters = Collections.emptyList();
+
+    /**
+     * Cached "ignore" delivery modes, refreshed only on service start and when a delivery mode
+     * changes. The notification callbacks and the OSC 99 scanner read these volatile flags instead
+     * of opening the multi-process preference file on every event.
+     */
+    private volatile boolean mOsc99NotificationsSuppressed;
+    private volatile boolean mOsc133NotificationsIgnored;
+
+    private final SafeBroadcastReceiver mNotificationDeliveryModeReceiver = new SafeBroadcastReceiver() {
+        @Override
+        protected void onReceiveNonNull(Context context, @NonNull Intent intent) {
+            refreshNotificationDeliveryModes();
+        }
+    };
 
     /** The wake lock and Wi-Fi lock are always acquired and released together. */
     private final WakeLocks mWakeLocks = new WakeLocks();
@@ -307,6 +330,10 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         mShellManager = TermuxShellManager.getShellManager();
 
         mOsc133Filters = loadOsc133Filters();
+        refreshNotificationDeliveryModes();
+
+        registerReceiver(mNotificationDeliveryModeReceiver,
+            new IntentFilter(TermuxAppConstants.Broadcasts.NOTIFICATION_DELIVERY_MODE_CHANGED));
 
         runStartForeground();
 
@@ -324,6 +351,8 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         // publishing it again would re-post a foreground notification reporting the sessions the
         // same teardown killed.
         if (!mWantsToStop) {
+            // Also picks up a delivery mode changed while no activity was alive to broadcast it.
+            refreshNotificationDeliveryModes();
             runStartForeground();
         }
 
@@ -387,6 +416,7 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         SessionUiStateStore.shared().clearAll();
 
         SystemEventReceiver.unregisterPackageUpdateEvents(this);
+        unregisterReceiver(mNotificationDeliveryModeReceiver);
 
         runStopForeground();
     }
@@ -796,7 +826,11 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
         mShellManager.mTermuxSessions.add(newTermuxSession);
 
         // Set the display filters before any window builds the new tab from the session.
-        applyOsc133Filters(newTermuxSession.getTerminalSession());
+        TerminalSession newTerminalSession = newTermuxSession.getTerminalSession();
+        applyOsc133Filters(newTerminalSession);
+        if (newTerminalSession != null) {
+            newTerminalSession.setOsc99NotificationsSuppressed(mOsc99NotificationsSuppressed);
+        }
 
         removePendingPluginExecutionCommand(executionCommand);
 
@@ -849,6 +883,23 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
             TerminalSession session = termuxSession.getTerminalSession();
             if (session != null) {
                 applyOsc133Filters(session, filters);
+            }
+        }
+    }
+
+    /** Re-read the two delivery modes and push OSC 99 suppression into every live session. */
+    public void refreshNotificationDeliveryModes() {
+        TermuxAppSharedPreferences prefs = TermuxAppSharedPreferences.build(this);
+        mOsc99NotificationsSuppressed = prefs != null && prefs.isNotificationIgnoreMode(true);
+        mOsc133NotificationsIgnored = prefs != null && prefs.isNotificationOsc133IgnoreMode(true);
+        TermuxShellManager shellManager = mShellManager;
+        if (shellManager == null) {
+            return;
+        }
+        for (TermuxSession termuxSession : shellManager.mTermuxSessions) {
+            TerminalSession session = termuxSession.getTerminalSession();
+            if (session != null) {
+                session.setOsc99NotificationsSuppressed(mOsc99NotificationsSuppressed);
             }
         }
     }
@@ -1518,6 +1569,25 @@ public final class TermuxService extends Service implements AppShell.AppShellCli
                 Integer style = client.getTerminalCursorStyle();
                 if (style != null) {
                     return style;
+                }
+            }
+            return null;
+        }
+
+        /** Same primary-then-secondary resolution as {@link #getTerminalCursorStyle()}. */
+        @Override
+        public Boolean getTerminalCursorBlinkEnabled() {
+            TermuxTerminalSessionClientBase primary = mPrimary;
+            if (primary != null) {
+                Boolean enabled = primary.getTerminalCursorBlinkEnabled();
+                if (enabled != null) {
+                    return enabled;
+                }
+            }
+            for (TerminalSessionClient client : mSecondaries) {
+                Boolean enabled = client.getTerminalCursorBlinkEnabled();
+                if (enabled != null) {
+                    return enabled;
                 }
             }
             return null;

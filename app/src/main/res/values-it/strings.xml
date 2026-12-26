@@ -603,6 +603,8 @@
     <string name="termux_osc133_filter_duplicate">Questo filtro esiste già</string>
     <string name="termux_osc133_filter_add">Aggiungi</string>
     <string name="termux_osc133_filter_save">Salva</string>
+    <string name="termux_scroll_cache_enabled_title">Cache dello scorrimento dell\'output</string>
+    <string name="termux_scroll_cache_summary">Migliora le prestazioni quando si scorre il terminale con gesti verticali, ma quando gli aggiornamenti del terminale non sono legati agli spostamenti verticali delle righe, può ridurre le prestazioni.</string>
 
     <string name="command_notification_success">Successo</string>
     <string name="command_notification_error">Errore</string>

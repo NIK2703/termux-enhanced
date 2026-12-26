@@ -897,6 +897,8 @@
     <string name="termux_osc133_filter_duplicate">Ten filtr już istnieje</string>
     <string name="termux_osc133_filter_add">Dodaj</string>
     <string name="termux_osc133_filter_save">Zapisz</string>
+    <string name="termux_scroll_cache_enabled_title">Buforowanie przewijania danych wyjściowych</string>
+    <string name="termux_scroll_cache_summary">Poprawia wydajność podczas przewijania terminala gestami pionowymi, ale gdy aktualizacje terminala nie są powiązane z pionowymi przesunięciami wierszy, może obniżyć wydajność.</string>
     <string name="command_notification_success">Sukces</string>
     <string name="command_notification_error">Błąd</string>
 </resources>

@@ -732,6 +732,8 @@
     <string name="termux_osc133_filter_duplicate">यह फ़िल्टर पहले से मौजूद है</string>
     <string name="termux_osc133_filter_add">जोड़ें</string>
     <string name="termux_osc133_filter_save">सहेजें</string>
+    <string name="termux_scroll_cache_enabled_title">आउटपुट स्क्रॉल कैशिंग</string>
+    <string name="termux_scroll_cache_summary">ऊर्ध्वाधर जेस्चर से टर्मिनल स्क्रॉल करते समय प्रदर्शन सुधारता है, लेकिन जब टर्मिनल अपडेट पंक्तियों के ऊर्ध्वाधर स्थानांतरण से जुड़े नहीं होते हैं, तो प्रदर्शन कम कर सकता है।</string>
 
     <!-- स्क्रॉल कैशिंग स्विच और भारी कैश अक्षम रखने वाले टैब उपसर्ग अपवाद। -->
     <string name="command_notification_success">सफलता</string>

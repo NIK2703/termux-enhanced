@@ -917,6 +917,8 @@
     <string name="termux_osc133_filter_duplicate">Bộ lọc này đã tồn tại</string>
     <string name="termux_osc133_filter_add">Thêm</string>
     <string name="termux_osc133_filter_save">Lưu</string>
+    <string name="termux_scroll_cache_enabled_title">Bộ nhớ đệm cho cuộn đầu ra</string>
+    <string name="termux_scroll_cache_summary">Cải thiện hiệu suất khi cuộn terminal bằng cử chỉ dọc, nhưng khi các cập nhật của terminal không gắn với dịch chuyển dòng theo chiều dọc thì có thể làm giảm hiệu suất.</string>
 
     <!-- Bộ nhớ đệm cuộn và các tiền tố loại trừ nó. -->
     <string name="command_notification_success">Thành công</string>

@@ -63,6 +63,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
     private boolean[] mDirtyRows = new boolean[0];
     private TerminalRow mBlankRow;
     private boolean mAllDirty = true;
+    private int mLastPublishedCursorStyle = -1;
+    private boolean mLastPublishedCursorEnabled;
     private long mCachedPaletteVersion = -1;
     private long mCachedPaletteHash;
 
@@ -93,6 +95,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
         mDirtyRows = new boolean[0];
         mBlankRow = new TerminalRow(1, 0);
         mAllDirty = false;
+        mLastPublishedCursorStyle = -1;
+        mLastPublishedCursorEnabled = false;
         mCachedPaletteVersion = -1;
         mAppliedImageStateEpoch = 0;
         mViewportTopRow = Integer.MIN_VALUE;
@@ -171,6 +175,14 @@ public final class TerminalEmulator implements TerminalRenderSource {
         final int reasonFlags = delta.getReasonFlags();
         final boolean wholeSurfaceChanged = delta.isFullRebuild()
             || (reasonFlags & WHOLE_SURFACE_REASON_FLAGS) != 0;
+        // Cursor shape or visibility can change without any cell becoming dirty (DECSCUSR,
+        // DECSET 25, native default updates). Mark the cursor's row so the view repaints it.
+        final int cursorStyle = mSession.getCursorStyle();
+        final boolean cursorEnabled = mSession.isCursorEnabled();
+        final boolean cursorAppearanceChanged = cursorStyle != mLastPublishedCursorStyle
+            || cursorEnabled != mLastPublishedCursorEnabled;
+        mLastPublishedCursorStyle = cursorStyle;
+        mLastPublishedCursorEnabled = cursorEnabled;
         if (wholeSurfaceChanged) {
             mAllDirty = true;
             for (int i = 0; i < mDirtyRows.length; i++) {
@@ -184,6 +196,9 @@ public final class TerminalEmulator implements TerminalRenderSource {
             if (row >= 0 && row < mDirtyRows.length) {
                 mDirtyRows[row] = true;
             }
+        }
+        if (cursorAppearanceChanged) {
+            markRowDirty(mSession.getCursorRow());
         }
     }
 
@@ -206,6 +221,8 @@ public final class TerminalEmulator implements TerminalRenderSource {
         }
         mSnapshot = display;
         applyGridSize(display.getColumns(), display.getRows());
+        mLastPublishedCursorStyle = mSession.getCursorStyle();
+        mLastPublishedCursorEnabled = mSession.isCursorEnabled();
         for (int i = 0; i < TextStyle.NUM_INDEXED_COLORS; i++) {
             mColors.mCurrentColors[i] = display.getPaletteColor(i);
         }

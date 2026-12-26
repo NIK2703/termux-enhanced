@@ -55,6 +55,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
      *  meaningless behind an opaque terminal background). */
     private SeekBarPreference mBlurRadiusPref;
 
+    /** Fallback blink interval when the switch is enabled while the saved rate is 0. */
+    private static final int DEFAULT_CURSOR_BLINK_RATE_WHEN_ENABLED = 530;
+
     @Override
     protected void onCreatePreferencesWithContext(Bundle savedInstanceState, String rootKey, Context context) {
         setPreferencesFromResource(R.xml.termux_display_preferences, rootKey);
@@ -280,6 +283,13 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             });
         }
 
+        final AtomicInteger blinkRateCurrentRef = configureIntEditDialog("terminal-cursor-blink-rate",
+            prefs.getTerminalCursorBlinkRate(),
+            value -> prefs.setTerminalCursorBlinkRate(value),
+            R.string.terminal_cursor_blink_rate_title,
+            TermuxPreferenceConstants.TERMUX_APP.MIN_TERMINAL_CURSOR_BLINK_RATE,
+            TermuxPreferenceConstants.TERMUX_APP.MAX_TERMINAL_CURSOR_BLINK_RATE);
+
         // --- Cursor blink enabled ---
         final SwitchPreferenceCompat blinkPref = findNonPersistentPreference("terminal-cursor-blink-enabled");
         if (blinkPref != null) {
@@ -287,21 +297,26 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             blinkPref.setOnPreferenceChangeListener((preference, newValue) -> {
                 boolean enabled = (Boolean) newValue;
                 prefs.setTerminalCursorBlinkEnabled(enabled);
+                int rate = prefs.getTerminalCursorBlinkRate();
+                if (enabled && rate == 0) {
+                    rate = DEFAULT_CURSOR_BLINK_RATE_WHEN_ENABLED;
+                    prefs.setTerminalCursorBlinkRate(rate);
+                } else if (!enabled && rate != 0) {
+                    rate = 0;
+                    prefs.setTerminalCursorBlinkRate(rate);
+                }
                 Preference ratePref = findPreference("terminal-cursor-blink-rate");
                 if (ratePref != null) {
                     ratePref.setEnabled(enabled);
+                    if (blinkRateCurrentRef != null) {
+                        blinkRateCurrentRef.set(rate);
+                        updateIntEditSummary(ratePref, rate);
+                    }
                 }
                 updateStyling();
                 return true;
             });
         }
-
-        configureIntEditDialog("terminal-cursor-blink-rate",
-            prefs.getTerminalCursorBlinkRate(),
-            value -> prefs.setTerminalCursorBlinkRate(value),
-            R.string.terminal_cursor_blink_rate_title,
-            TermuxPreferenceConstants.TERMUX_APP.MIN_TERMINAL_CURSOR_BLINK_RATE,
-            TermuxPreferenceConstants.TERMUX_APP.MAX_TERMINAL_CURSOR_BLINK_RATE);
 
         // Sync initial rate pref enabled state
         Preference ratePref = findPreference("terminal-cursor-blink-rate");
@@ -354,6 +369,10 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
 
         configureSwitch("scroll-on-new-output", prefs.isScrollOnNewOutputEnabled(),
             value -> prefs.setScrollOnNewOutputEnabled(value));
+
+        configureSwitch(TermuxPreferenceConstants.TERMUX_APP.KEY_SCROLL_CACHE_ENABLED,
+            prefs.isScrollCacheEnabled(false),
+            value -> prefs.setScrollCacheEnabled(value));
     }
 
     /**
@@ -609,12 +628,13 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         });
     }
 
-    private void configureIntEditDialog(String key, int current,
-                                         PreferenceValueSetter<Integer> setter,
-                                         int titleRes, int min, int max) {
+    @Nullable
+    private AtomicInteger configureIntEditDialog(String key, int current,
+                                                 PreferenceValueSetter<Integer> setter,
+                                                 int titleRes, int min, int max) {
         final Preference pref = findNonPersistentPreference(key);
         if (pref == null) {
-            return;
+            return null;
         }
         updateIntEditSummary(pref, current);
 
@@ -656,6 +676,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
                 }));
             return true;
         });
+        return currentRef;
     }
 
     private void updateIntEditSummary(Preference pref, int value) {

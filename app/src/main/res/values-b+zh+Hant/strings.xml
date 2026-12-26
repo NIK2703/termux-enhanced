@@ -763,6 +763,8 @@
     <string name="termux_osc133_filter_duplicate">此篩選條件已存在</string>
     <string name="termux_osc133_filter_add">新增</string>
     <string name="termux_osc133_filter_save">儲存</string>
+    <string name="termux_scroll_cache_enabled_title">終端機輸出捲動快取</string>
+    <string name="termux_scroll_cache_summary">使用垂直手勢捲動終端機時可提升效能，但若終端機更新與行的垂直位移無關，則可能降低效能。</string>
     <string name="command_notification_success">成功</string>
     <string name="command_notification_error">錯誤</string>
 </resources>

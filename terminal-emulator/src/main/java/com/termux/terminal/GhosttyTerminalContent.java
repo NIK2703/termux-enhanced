@@ -568,6 +568,36 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         return nativeInt(GhosttyNative::nativeGetCursorStyle);
     }
 
+    /**
+     * Configure the cursor shape used by the terminal default (RIS, DECSTR, DECSCUSR 0).
+     * An explicit appearance chosen by the running program is left untouched.
+     */
+    public synchronized void setDefaultCursorStyle(int style) {
+        if (mNativeHandle == 0 || !GhosttyNative.CURSOR_DEFAULT_APIS_AVAILABLE) {
+            return;
+        }
+        int result = GhosttyNative.nativeSetDefaultCursorStyle(mNativeHandle, style);
+        if (result != 0) {
+            GhosttyLog.warn("nativeSetDefaultCursorStyle failed handle=0x"
+                + Long.toHexString(mNativeHandle) + " style=" + style + " result=" + result);
+        }
+    }
+
+    /**
+     * Configure blink for the terminal default cursor. Host blinking still controls the visible
+     * blink phase, but the native default mode stays consistent with the preference.
+     */
+    public synchronized void setDefaultCursorBlink(boolean blink) {
+        if (mNativeHandle == 0 || !GhosttyNative.CURSOR_DEFAULT_APIS_AVAILABLE) {
+            return;
+        }
+        int result = GhosttyNative.nativeSetDefaultCursorBlink(mNativeHandle, blink);
+        if (result != 0) {
+            GhosttyLog.warn("nativeSetDefaultCursorBlink failed handle=0x"
+                + Long.toHexString(mNativeHandle) + " blink=" + blink + " result=" + result);
+        }
+    }
+
     @Override
     public synchronized boolean shouldCursorBeVisible() {
         return nativeBoolean(GhosttyNative::nativeIsCursorVisible)

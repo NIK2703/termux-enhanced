@@ -71,6 +71,8 @@ final class GhosttySessionWorker extends Thread {
     private static final int MSG_SELECTION_COPY = 34;
     private static final int MSG_SELECTION_CLEAR_ON_TYPING = 35;
     private static final int MSG_SELECTION_MOVE_ENDPOINT_END = 36;
+    private static final int MSG_SET_DEFAULT_CURSOR_STYLE = 37;
+    private static final int MSG_SET_DEFAULT_CURSOR_BLINK = 38;
     /** Lower bound between Kitty animation ticks; avoids a busy loop on a zero-delay result. */
     private static final long MIN_ANIMATION_TICK_DELAY_MILLIS = 8;
     /** Upper bound so a wrong native delay cannot park the timer for long. */
@@ -201,6 +203,7 @@ final class GhosttySessionWorker extends Thread {
                 byte[] bytes = reply.getBytes(StandardCharsets.UTF_8);
                 mSession.writeFromWorker(bytes, 0, bytes.length);
             });
+        mOsc99Scanner.setEnabled(!mSession.isOsc99NotificationsSuppressed());
         mPendingColumns = content.getColumns();
         mPendingRows = content.getRows();
         mPendingCellWidthPixels = cellWidthPixels;
@@ -225,6 +228,11 @@ final class GhosttySessionWorker extends Thread {
 
         GhosttyNative.nativeSshSetOutputCallback(sshShellHandle, this);
         finishIfSshStopped(sshShellHandle);
+    }
+
+    /** When OSC 99 notifications are ignored, stop capturing their bytes from the PTY. */
+    void setOsc99NotificationsSuppressed(boolean suppressed) {
+        mOsc99Scanner.setEnabled(!suppressed);
     }
 
     private void registerSshOutputCallback() {
@@ -618,6 +626,14 @@ final class GhosttySessionWorker extends Thread {
         replaceWorkerMessage(MSG_SET_CURSOR_BLINK_STATE, visible ? 1 : 0, 0);
     }
 
+    void setDefaultCursorStyle(int style) {
+        replaceWorkerMessage(MSG_SET_DEFAULT_CURSOR_STYLE, style, 0);
+    }
+
+    void setDefaultCursorBlink(boolean enabled) {
+        replaceWorkerMessage(MSG_SET_DEFAULT_CURSOR_BLINK, enabled ? 1 : 0, 0);
+    }
+
     void shutdown() {
         mSshShellHandle = 0L;
         Handler workerHandler;
@@ -953,6 +969,10 @@ final class GhosttySessionWorker extends Thread {
             // The chrome hides a running command's spinner while a terminal app owns the
             // screen through alternate buffer, mouse capture or a hidden cursor.
             mMainThreadHandler.post(mSession::dispatchCommandStatusDisplayChanged);
+        }
+        if (cursorVisible != previousCursorVisible) {
+            // DECSET/DECRST 25 must start or stop the host blinker on the main thread.
+            mMainThreadHandler.post(() -> mSession.dispatchTerminalCursorStateChange(cursorVisible));
         }
         boolean synchronizedOutputSet =
             (modeBits & GhosttyNative.MODE_SYNCHRONIZED_OUTPUT) != 0
@@ -1339,9 +1359,11 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void handleDesktopNotification() {
+        // Always consume the native values so they cannot become stale if notifications are
+        // re-enabled later, but do not post anything while they are ignored.
         String title = mContent.consumePendingNotificationTitle();
         String body = mContent.consumePendingNotificationBody();
-        if (title == null && body == null) {
+        if (mSession.isOsc99NotificationsSuppressed() || title == null && body == null) {
             return;
         }
 
@@ -2191,6 +2213,20 @@ final class GhosttySessionWorker extends Thread {
         markSnapshotDirtyAndScheduleBuild();
     }
 
+    private void handleSetDefaultCursorStyle(int style) {
+        mContent.setDefaultCursorStyle(style);
+        updateCachedState();
+        mContent.requestFullSnapshotRefresh();
+        markSnapshotDirtyAndPublish();
+    }
+
+    private void handleSetDefaultCursorBlink(boolean enabled) {
+        mContent.setDefaultCursorBlink(enabled);
+        updateCachedState();
+        mContent.requestFullSnapshotRefresh();
+        markSnapshotDirtyAndPublish();
+    }
+
     private boolean isSynchronizedOutputHeld() {
         return (mSession.mGhosttyModeBits & GhosttyNative.MODE_SYNCHRONIZED_OUTPUT) != 0;
     }
@@ -2435,6 +2471,12 @@ final class GhosttySessionWorker extends Thread {
                 case MSG_SET_CURSOR_BLINK_STATE:
                     mContent.setCursorBlinkState(msg.arg1 != 0);
                     publishCursorBlinkChange();
+                    break;
+                case MSG_SET_DEFAULT_CURSOR_STYLE:
+                    handleSetDefaultCursorStyle(msg.arg1);
+                    break;
+                case MSG_SET_DEFAULT_CURSOR_BLINK:
+                    handleSetDefaultCursorBlink(msg.arg1 != 0);
                     break;
                 case MSG_COMPRESS_SCROLLBACK:
                     handleCompressScrollback();

@@ -158,6 +158,38 @@ public class ImeStateControllerTest {
         assertEquals(0, platform.requests.size());
     }
 
+    @Test
+    public void offOverviewSelectionDoesNotRestorePreOverviewKeyboard() {
+        store.setSoftKeyboardVisibleIntent(true); // keyboard was open before the overview
+        store.setSoftKeyboardIntent(sessionB, true); // target memory must be ignored
+        platform.followTabSwitch = false;
+        platform.imeVisible = false; // overview hid the keyboard
+        platform.overviewRestoring = true; // overview is closing into the selected card
+        controller = new ImeStateController(platform, store);
+
+        long token = controller.beginSwitch(sessionB);
+        assertFalse(controller.onSwitchTargetReady(token, targetView));
+
+        assertFalse(controller.isDesiredVisible());
+        assertTrue(platform.requests.isEmpty());
+    }
+
+    @Test
+    public void onOverviewSelectionRestoresTargetKeyboardIntent() {
+        store.setSoftKeyboardVisibleIntent(false);
+        store.setSoftKeyboardIntent(sessionB, true);
+        platform.followTabSwitch = true;
+        platform.imeVisible = false; // overview hid the keyboard
+        platform.overviewRestoring = true; // overview is closing into the selected card
+        controller = new ImeStateController(platform, store);
+
+        long token = controller.beginSwitch(sessionB);
+        assertTrue(controller.onSwitchTargetReady(token, targetView));
+
+        assertTrue(controller.isDesiredVisible());
+        assertEquals(Arrays.asList("show"), platform.requests);
+    }
+
     // ── ON: FOLLOW_TARGET applies target memory once ───────────────────────────
 
     @Test

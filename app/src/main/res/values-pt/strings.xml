@@ -707,6 +707,8 @@
     <string name="termux_osc133_filter_duplicate">Este filtro já existe</string>
     <string name="termux_osc133_filter_add">Adicionar</string>
     <string name="termux_osc133_filter_save">Salvar</string>
+    <string name="termux_scroll_cache_enabled_title">Cache de rolagem da saída</string>
+    <string name="termux_scroll_cache_summary">Melhora o desempenho ao rolar o terminal com gestos verticais, mas quando as atualizações do terminal não estão vinculadas a deslocamentos verticais das linhas, pode reduzir o desempenho.</string>
 
     <!-- Cache de rolagem e prefixos que o excluem. -->
     <string name="command_notification_success">Sucesso</string>

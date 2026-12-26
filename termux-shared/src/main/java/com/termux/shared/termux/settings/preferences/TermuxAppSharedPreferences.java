@@ -635,6 +635,17 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         setGenericString(TERMUX_APP.KEY_OSC133_PREFIX_FILTERS, value);
     }
 
+    /** Whether heavy scroll caches may be enabled during vertical scrolling. */
+    public boolean isScrollCacheEnabled(boolean readFromFile) {
+        return SharedPreferenceUtils.getBoolean(getSharedPreferences(readFromFile),
+            TERMUX_APP.KEY_SCROLL_CACHE_ENABLED,
+            TERMUX_APP.DEFAULT_VALUE_SCROLL_CACHE_ENABLED);
+    }
+
+    public void setScrollCacheEnabled(boolean value) {
+        setGenericBoolean(TERMUX_APP.KEY_SCROLL_CACHE_ENABLED, value);
+    }
+
     /**
      * The mode a terminal notification is delivered in: a system notification, or a toast. An
      * unknown value is treated as the system notification, so a bad or future value can never
@@ -649,8 +660,15 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     public boolean isNotificationToastMode(boolean readFromFile) {
-        return TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_TOAST
-            .equals(getNotificationDeliveryMode(readFromFile));
+        return isNotificationDeliveryMode(TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_TOAST,
+            TERMUX_APP.KEY_NOTIFICATION_DELIVERY_MODE,
+            TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DELIVERY_MODE, readFromFile);
+    }
+
+    public boolean isNotificationIgnoreMode(boolean readFromFile) {
+        return isNotificationDeliveryMode(TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_IGNORE,
+            TERMUX_APP.KEY_NOTIFICATION_DELIVERY_MODE,
+            TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_DELIVERY_MODE, readFromFile);
     }
 
     public void setNotificationDeliveryMode(String value) {
@@ -667,12 +685,24 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     public boolean isNotificationOsc133ToastMode(boolean readFromFile) {
-        return TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_TOAST
-            .equals(getNotificationOsc133DeliveryMode(readFromFile));
+        return isNotificationDeliveryMode(TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_TOAST,
+            TERMUX_APP.KEY_NOTIFICATION_OSC133_DELIVERY_MODE,
+            TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_OSC133_DELIVERY_MODE, readFromFile);
+    }
+
+    public boolean isNotificationOsc133IgnoreMode(boolean readFromFile) {
+        return isNotificationDeliveryMode(TERMUX_APP.VALUE_NOTIFICATION_DELIVERY_MODE_IGNORE,
+            TERMUX_APP.KEY_NOTIFICATION_OSC133_DELIVERY_MODE,
+            TERMUX_APP.DEFAULT_VALUE_NOTIFICATION_OSC133_DELIVERY_MODE, readFromFile);
     }
 
     public void setNotificationOsc133DeliveryMode(String value) {
         setGenericString(TERMUX_APP.KEY_NOTIFICATION_OSC133_DELIVERY_MODE, value);
+    }
+
+    private boolean isNotificationDeliveryMode(String mode, String key, String defaultValue,
+                                               boolean readFromFile) {
+        return mode.equals(getNotificationDeliveryMode(key, defaultValue, readFromFile));
     }
 
     private String getNotificationDeliveryMode(String key, String defaultValue,

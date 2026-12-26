@@ -13,8 +13,10 @@ import androidx.preference.SwitchPreferenceCompat;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.termux.R;
 import com.termux.app.TermuxActivityUtils;
+import com.termux.app.TermuxAppConstants;
 import com.termux.app.fragments.settings.TermuxPreferenceFragmentBase;
 import com.termux.app.notification.TermuxTerminalNotificationDispatcher;
+import com.termux.app.terminal.ui.TermuxActivityBroadcastManager;
 import com.termux.shared.termux.settings.preferences.TermuxAPIAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.preferences.TermuxFloatAppSharedPreferences;
@@ -88,12 +90,18 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
         configureListPreference("notification_delivery_mode",
             prefs.getNotificationDeliveryMode(false),
             R.array.notification_delivery_mode_values,
-            value -> prefs.setNotificationDeliveryMode(value), false);
+            value -> {
+                prefs.setNotificationDeliveryMode(value);
+                notifyNotificationDeliveryModeChanged();
+            }, false);
 
         configureListPreference("notification_osc133_delivery_mode",
             prefs.getNotificationOsc133DeliveryMode(false),
             R.array.notification_delivery_mode_values,
-            value -> prefs.setNotificationOsc133DeliveryMode(value), false);
+            value -> {
+                prefs.setNotificationOsc133DeliveryMode(value);
+                notifyNotificationDeliveryModeChanged();
+            }, false);
 
         configureSwitch("notification_inline_reply_enabled", prefs.areNotificationInlineRepliesEnabled(false),
             value -> prefs.setNotificationInlineRepliesEnabled(value), false);
@@ -278,6 +286,14 @@ public class TerminalPreferencesFragment extends TermuxPreferenceFragmentBase {
         Context context = getContext();
         if (context != null) {
             TermuxActivityUtils.updateTermuxActivityStyling(context, true);
+        }
+    }
+
+    private void notifyNotificationDeliveryModeChanged() {
+        Context context = getContext();
+        if (context != null) {
+            TermuxActivityBroadcastManager.sendAppBroadcast(context,
+                TermuxAppConstants.Broadcasts.NOTIFICATION_DELIVERY_MODE_CHANGED);
         }
     }
 

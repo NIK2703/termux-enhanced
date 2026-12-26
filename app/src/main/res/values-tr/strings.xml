@@ -800,6 +800,8 @@
     <string name="termux_osc133_filter_duplicate">Bu filtre zaten var</string>
     <string name="termux_osc133_filter_add">Ekle</string>
     <string name="termux_osc133_filter_save">Kaydet</string>
+    <string name="termux_scroll_cache_enabled_title">Çıktı kaydırmasını önbelleğe alma</string>
+    <string name="termux_scroll_cache_summary">Terminali dikey hareketlerle kaydırırken performansı artırır, ancak terminal güncellemeleri dikey satır kaymalarıyla ilişkili olmadığında performansı düşürebilir.</string>
 
     <!-- Kaydırma önbelleği ve onu hariç tutan ön ekler. -->
     <string name="command_notification_success">Başarılı</string>

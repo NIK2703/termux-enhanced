@@ -143,6 +143,8 @@ public final class TermuxAppConstants {
         public static final String FONT_SIZE_CHANGED = "com.termux.FONT_SIZE_CHANGED";
         /** The OSC 133 tab prefix filters changed; re-evaluate the per-tab status rule. */
         public static final String OSC133_FILTERS_CHANGED = "com.termux.OSC133_FILTERS_CHANGED";
+        /** A notification delivery mode changed; re-evaluate early OSC 99 suppression. */
+        public static final String NOTIFICATION_DELIVERY_MODE_CHANGED = "com.termux.NOTIFICATION_DELIVERY_MODE_CHANGED";
 
         private Broadcasts() {}
     }

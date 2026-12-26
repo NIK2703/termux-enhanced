@@ -533,22 +533,12 @@ public final class TerminalRenderer {
     private final RowPictureCache.RowRenderer mRowPictureRenderer = this::renderRowForPicture;
 
     /**
-     * Conservative row-count envelope shared with {@link TerminalView} for dirty-row and damage
-     * expansion. The actual per-row text clip uses the metric-derived VTE envelope below, which
-     * is always contained in one row on each side, so the view's damage remains a safe superset.
+     * Vertical glyph-overflow envelope, in rows, shared by damage expansion in
+     * {@link TerminalView}, per-row text clipping here, and the row-picture clip in
+     * {@link RowPictureCache}. One row on each side matches the historical frame clip and
+     * row-picture overhang; increasing it requires widening damage by the same amount.
      */
     static final int GLYPH_OVERFLOW_ROWS = 1;
-
-    /**
-     * Vertical glyph-overflow envelope of one natural row, in pixels, mirroring VTE's
-     * {@code cell_overflow_top} / {@code cell_overflow_bottom}. VTE expands a row's text clip
-     * into the cell above up to its underline and into the cell below up to its overline, not by
-     * a whole row on each side. A full-row envelope lets a Bengali conjunct such as {@code ন্দু}
-     * paint its lower stem into the neighbouring row's band, which shows up while scrolling one
-     * way and gets clipped by the viewport edge while scrolling the other way.
-     */
-    private final float mGlyphOverflowTopPx;
-    private final float mGlyphOverflowBottomPx;
 
     /**
      * Frame-scoped switch set by {@link #renderForTerminalView} for the duration of one render
@@ -1257,10 +1247,6 @@ public final class TerminalRenderer {
             mRenderLineSpacingAndAscent = lineSpacing + ascent;
             mMetrics = null;
         }
-        final float[] glyphOverflow = new float[2];
-        computeGlyphOverflow(mTextPaint, mRenderLineSpacing, mRenderAscent, glyphOverflow);
-        mGlyphOverflowTopPx = glyphOverflow[0];
-        mGlyphOverflowBottomPx = glyphOverflow[1];
         mTextPaintScaleXBits = Float.floatToRawIntBits(mTextPaint.getTextScaleX());
         mTextPaintSizeBits = Float.floatToRawIntBits(mTextPaint.getTextSize());
         mShapingConfigHash = typeface == null ? 0L
@@ -2049,7 +2035,7 @@ public final class TerminalRenderer {
             final RowWindow window = mRowWindow.beginNatural(topRow, endRow, renderStartRow,
                 renderEndRow, dirtyRect, pixelsValid, forceDraw);
             final int cursorOverrideColor = allowRowCache ? source.getCursorOverrideColor() : 0;
-            final float overflowTop = rowOverflowTopPx();
+            final float overflow = rowOverflowPx();
             // Dirty-gated rows; the cursor is not part of a row's content, so the view marks the
             // old and new cursor rows dirty itself when the cursor moves.
             while (window.nextDirtyRow(source)) {
@@ -2072,7 +2058,7 @@ public final class TerminalRenderer {
                     final RowPictureCache.Entry cached = mRowCache.get(rowCacheKey);
                     if (cached != null && rowPictureMatches(cached, lineObject, columns,
                             selection, cursorShape, cursorOverrideColor)) {
-                        mRowCache.drawText(canvas, cached, rowTop, overflowTop);
+                        mRowCache.drawText(canvas, cached, rowTop, overflow);
                         drawnCachedText = true;
                     }
                 }
@@ -2231,8 +2217,7 @@ public final class TerminalRenderer {
         final RowWindow window = mRowWindow.beginNatural(topRow, endRow, renderStartRow,
             renderEndRow, dirtyRect, pixelsValid, forceDraw);
         final int cursorOverrideColor = allowRowCache ? source.getCursorOverrideColor() : 0;
-        final float overflowTop = rowOverflowTopPx();
-        final float overflowBottom = rowOverflowBottomPx();
+        final float overflow = rowOverflowPx();
         while (window.nextDirtyRow(source)) {
             final int row = window.currentRow;
             final float rowTop = window.currentRowTop;
@@ -2247,7 +2232,7 @@ public final class TerminalRenderer {
                 RowPictureCache.Entry cached = mRowCache.get(rowCacheKey);
                 if (cached != null && rowPictureMatches(cached, lineObject, columns,
                         selection, cursorShape, cursorOverrideColor)) {
-                    mRowCache.drawBackground(canvas, cached, rowTop, overflowTop);
+                    mRowCache.drawBackground(canvas, cached, rowTop, overflow);
                     continue;
                 }
                 // N1: cache admission stays bounded by the frame's record budget. A row with a
@@ -2260,9 +2245,9 @@ public final class TerminalRenderer {
                     mRowCache.record(cached, source, lineObject, columns, selection.cursorX,
                         selection.selx1, selection.selx2, cursorShape, cursorOverrideColor,
                         reverseVideo, palette, rawBgColor, mRenderLineSpacing, mFontWidth,
-                        overflowTop, overflowBottom, mRowPictureRenderer);
+                        overflow, overflow, mRowPictureRenderer);
                     final boolean emojiPending = mEmojiBatchSeenInRow;
-                    mRowCache.drawBackground(canvas, cached, rowTop, overflowTop);
+                    mRowCache.drawBackground(canvas, cached, rowTop, overflow);
                     if (emojiPending) {
                         mRowCache.remove(rowCacheKey, cached);
                     } else {
@@ -3297,36 +3282,9 @@ public final class TerminalRenderer {
         }
     }
 
-    /**
-     * Derive the VTE overflow envelope from the paint's vertical metrics.
-     *
-     * <p>VTE splits the cell height into {@code char_spacing.top}, ascent, descent and
-     * {@code char_spacing.bottom}, then allows text to overdraw upward into the cell on top up to
-     * the underline and downward into the cell below up to the overline. Both ends are clamped to
-     * one row so {@link #GLYPH_OVERFLOW_ROWS} remains a safe superset for damage expansion.</p>
-     */
-    static void computeGlyphOverflow(Paint paint, float cellHeight, float ascent,
-                                     float[] outTopAndBottom) {
-        final float charAscent = Math.max(1f, -ascent);
-        final float charDescent = Math.max(1f, paint.descent());
-        final float charHeight = charAscent + charDescent;
-        final float charSpacingTop = Math.max(0f, cellHeight - charHeight) * 0.5f;
-        final float lineThickness = Math.max(1f,
-            Math.min(charDescent * 0.5f, charHeight / 14f));
-        final float underlinePosition = Math.min(charSpacingTop + charAscent + lineThickness,
-            cellHeight - lineThickness);
-        outTopAndBottom[0] = Math.min(cellHeight, Math.max(0f, cellHeight - underlinePosition));
-        outTopAndBottom[1] = Math.min(cellHeight, Math.max(0f, charSpacingTop + lineThickness));
-    }
-
-    /** Vertical glyph-overflow envelope above a natural row, in renderer coordinates. */
-    private float rowOverflowTopPx() {
-        return mGlyphOverflowTopPx;
-    }
-
-    /** Vertical glyph-overflow envelope below a natural row, in renderer coordinates. */
-    private float rowOverflowBottomPx() {
-        return mGlyphOverflowBottomPx;
+    /** Vertical glyph-overflow envelope of one natural row, in renderer coordinates. */
+    private float rowOverflowPx() {
+        return GLYPH_OVERFLOW_ROWS * mRenderLineSpacing;
     }
 
     /**
@@ -3340,8 +3298,8 @@ public final class TerminalRenderer {
 
     /** Clip natural text to E(row) while keeping the existing horizontal grid clip. */
     private void clipNaturalRow(Canvas canvas, float rowTop, float bottom, float clipRight) {
-        canvas.clipRect(0f, rowTop - mGlyphOverflowTopPx, clipRight,
-            bottom + mGlyphOverflowBottomPx);
+        final float overflow = rowOverflowPx();
+        canvas.clipRect(0f, rowTop - overflow, clipRight, bottom + overflow);
     }
 
     /**
@@ -3350,11 +3308,10 @@ public final class TerminalRenderer {
      * TerminalView's damage rects, so clip and damage cannot disagree by one pixel.
      */
     private void clipVisualTextRow(Canvas canvas, int visualRowIndex, int clipRight) {
-        final float scaleY = mVisualTextRowHeight / mRenderLineSpacing;
-        final float rowTop = mVisualTextGridTop + visualRowIndex * mVisualTextRowHeight;
-        final int top = Math.round(rowTop - mGlyphOverflowTopPx * scaleY);
-        final int bottom = Math.round(rowTop + mVisualTextRowHeight
-            + mGlyphOverflowBottomPx * scaleY);
+        final int top = Math.round(mVisualTextGridTop
+            + (visualRowIndex - GLYPH_OVERFLOW_ROWS) * mVisualTextRowHeight);
+        final int bottom = Math.round(mVisualTextGridTop
+            + (visualRowIndex + 1 + GLYPH_OVERFLOW_ROWS) * mVisualTextRowHeight);
         canvas.clipRect(0, top, clipRight, bottom);
     }
 

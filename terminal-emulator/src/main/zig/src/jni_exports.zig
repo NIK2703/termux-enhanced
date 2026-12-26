@@ -926,6 +926,28 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCursorStyle(
     return core.termux_ghostty_session_get_cursor_style(sessionFromHandleConst(native_handle));
 }
 
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetDefaultCursorStyle(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    style: jint,
+) jint {
+    _ = env;
+    _ = clazz;
+    return core.termux_ghostty_session_set_default_cursor_style(sessionFromHandle(native_handle), style);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetDefaultCursorBlink(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    blink: jboolean,
+) jint {
+    _ = env;
+    _ = clazz;
+    return core.termux_ghostty_session_set_default_cursor_blink(sessionFromHandle(native_handle), blink != 0);
+}
+
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsCursorVisible(
     env: ?*c.JNIEnv,
     clazz: c.jclass,

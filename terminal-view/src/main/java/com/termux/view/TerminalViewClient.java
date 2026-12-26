@@ -6,6 +6,7 @@ import android.view.ScaleGestureDetector;
 import android.view.View;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalSession;
 
@@ -113,6 +114,15 @@ public interface TerminalViewClient {
      * Whether crossing a scrollbar mark should play a soft haptic tick.
      */
     default boolean shouldHapticOnScrollbarMark() {
+        return true;
+    }
+
+    /**
+     * Whether the heavy scroll caches (row pictures, shaped glyph runs and emoji batches) may be
+     * used for the given session during vertical scrolling. Returning {@code false} leaves
+     * scrolling itself unchanged and only skips the renderer caches.
+     */
+    default boolean shouldEnableHeavyScrollCaches(@Nullable TerminalSession session) {
         return true;
     }
 

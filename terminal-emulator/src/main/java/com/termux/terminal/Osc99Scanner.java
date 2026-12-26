@@ -50,14 +50,24 @@ final class Osc99Scanner {
     private int mState = STATE_GROUND;
     private int mNumberMatch;
     private boolean mOverflow;
+    private boolean mEnabled = true;
 
     Osc99Scanner(@NonNull Osc99NotificationParser.Listener listener, @NonNull ReplyWriter replyWriter) {
         mParser = new Osc99NotificationParser(listener);
         mReplyWriter = replyWriter;
     }
 
+    /** Turn OSC 99 capture off without spending work on any PTY bytes or support queries. */
+    synchronized void setEnabled(boolean enabled) {
+        mEnabled = enabled;
+        reset();
+    }
+
     /** Observe {@code length} bytes without consuming them. */
-    void feed(@NonNull byte[] data, int offset, int length) {
+    synchronized void feed(@NonNull byte[] data, int offset, int length) {
+        if (!mEnabled) {
+            return;
+        }
         final int end = offset + length;
         for (int index = offset; index < end; index++) {
             accept(data[index]);
@@ -65,7 +75,7 @@ final class Osc99Scanner {
     }
 
     /** Drop a half-received sequence and any notification chunks from the previous screen. */
-    void reset() {
+    synchronized void reset() {
         mState = STATE_GROUND;
         mNumberMatch = 0;
         mCaptureLength = 0;

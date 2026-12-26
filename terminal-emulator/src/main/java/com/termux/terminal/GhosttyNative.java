@@ -76,6 +76,9 @@ public final class GhosttyNative {
     /** Whether the loaded native library owns the selection state and gesture API. */
     static final boolean SELECTION_APIS_AVAILABLE;
 
+    /** Whether the loaded native library can configure default cursor style and blinking. */
+    static final boolean CURSOR_DEFAULT_APIS_AVAILABLE;
+
     static {
         boolean loaded;
         try {
@@ -151,6 +154,13 @@ public final class GhosttyNative {
             nativeSelectionSetEndpoint(0L, 0, 0, 0, 0);
             nativeSelectionFormat(0L, 0);
         }, "Native library lacks selection APIs; text selection is disabled");
+    }
+
+    static {
+        CURSOR_DEFAULT_APIS_AVAILABLE = probeNativeApis(() -> {
+            nativeSetDefaultCursorStyle(0L, 0);
+            nativeSetDefaultCursorBlink(0L, false);
+        }, "Native library lacks default cursor APIs; cursor defaults will not be applied");
     }
 
     private GhosttyNative() {
@@ -312,6 +322,10 @@ public final class GhosttyNative {
     static native int nativeGetCursorCol(long nativeHandle);
 
     static native int nativeGetCursorStyle(long nativeHandle);
+
+    static native int nativeSetDefaultCursorStyle(long nativeHandle, int style);
+
+    static native int nativeSetDefaultCursorBlink(long nativeHandle, boolean blink);
 
     static native boolean nativeIsCursorVisible(long nativeHandle);
 

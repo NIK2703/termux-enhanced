@@ -319,9 +319,13 @@ public final class TermuxPreferenceConstants {
         public static final String KEY_OSC133_PREFIX_FILTERS = "osc133_prefix_filters";
         public static final String DEFAULT_VALUE_OSC133_PREFIX_FILTERS = "[]";
 
+        /** Whether vertical scrolling may use the heavy renderer scroll caches. */
+        public static final String KEY_SCROLL_CACHE_ENABLED = "scroll_cache_enabled";
+        public static final boolean DEFAULT_VALUE_SCROLL_CACHE_ENABLED = true;
+
         /**
          * Defines how a terminal notification (kitty OSC 99) is delivered: as an Android system
-         * notification, or as a system toast drawn over whatever is on screen. No extra
+         * notification, as a system toast drawn over whatever is on screen, or ignored. No extra
          * permission is involved either way.
          *
          * <p>The toast's signal is not a setting of its own: it follows the existing bell
@@ -331,6 +335,8 @@ public final class TermuxPreferenceConstants {
         public static final String DEFAULT_VALUE_NOTIFICATION_DELIVERY_MODE = "notification";
         public static final String VALUE_NOTIFICATION_DELIVERY_MODE_NOTIFICATION = "notification";
         public static final String VALUE_NOTIFICATION_DELIVERY_MODE_TOAST = "toast";
+        /** Drop the notification before any delivery work, parsing or alert. */
+        public static final String VALUE_NOTIFICATION_DELIVERY_MODE_IGNORE = "ignore";
 
         /**
          * Same delivery choice for OSC 133 command completion notifications, kept separate from

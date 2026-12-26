@@ -723,6 +723,8 @@
     <string name="termux_osc133_filter_duplicate">Este filtro ya existe</string>
     <string name="termux_osc133_filter_add">Añadir</string>
     <string name="termux_osc133_filter_save">Guardar</string>
+    <string name="termux_scroll_cache_enabled_title">Caché del desplazamiento de la salida</string>
+    <string name="termux_scroll_cache_summary">Mejora el rendimiento al desplazar el terminal con gestos verticales, pero cuando las actualizaciones del terminal no están vinculadas a desplazamientos verticales de filas, puede reducir el rendimiento.</string>
 
     <!-- Almacenamiento en caché del desplazamiento y prefijos que lo excluyen. -->
     <string name="command_notification_success">Éxito</string>

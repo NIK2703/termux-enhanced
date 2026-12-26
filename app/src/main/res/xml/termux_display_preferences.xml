@@ -281,6 +281,13 @@
             app:iconSpaceReserved="false" />
 
         <SwitchPreferenceCompat
+            app:key="scroll_cache_enabled"
+            app:title="@string/termux_scroll_cache_enabled_title"
+            app:summary="@string/termux_scroll_cache_summary"
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
             app:key="terminal-select-line-on-long-press"
             app:title="@string/terminal_select_line_on_long_press_title"
             app:defaultValue="false"

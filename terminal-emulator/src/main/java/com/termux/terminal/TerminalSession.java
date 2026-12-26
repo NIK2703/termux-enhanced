@@ -193,6 +193,8 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      * snapshot is left untouched, so removing the rule restores the marks immediately.
      */
     volatile boolean mOsc133ScrollbarMarksSuppressed;
+    /** App-level delivery filter: drop OSC 99 notifications before parsing or posting them. */
+    volatile boolean mOsc99NotificationsSuppressed;
     volatile long mGhosttyCommandStartGeneration;
     volatile long mGhosttyCommandStartTimeMillis;
     volatile long mGhosttyLastCommandDurationMillis;
@@ -330,6 +332,47 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      */
     public void updateTerminalSessionClient(TerminalSessionClient client) {
         mClient = client;
+        if (mGhosttySessionWorker != null) {
+            applyTerminalCursorDefaultsFromClient();
+        }
+    }
+
+    /** Re-read the client's cursor style and blink preference for all live sessions. */
+    public void reloadTerminalCursorDefaults() {
+        applyTerminalCursorDefaultsFromClient();
+    }
+
+    private void applyCursorDefaultsToContent(@NonNull GhosttyTerminalContent content,
+                                              @Nullable TerminalSessionClient client) {
+        if (client == null) {
+            return;
+        }
+        Integer style = client.getTerminalCursorStyle();
+        if (style != null && style >= TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK
+                && style <= TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW) {
+            content.setDefaultCursorStyle(style);
+        }
+        Boolean blinkEnabled = client.getTerminalCursorBlinkEnabled();
+        if (blinkEnabled != null) {
+            content.setDefaultCursorBlink(blinkEnabled);
+        }
+    }
+
+    private void applyTerminalCursorDefaultsFromClient() {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        TerminalSessionClient client = mClient;
+        if (worker == null || client == null) {
+            return;
+        }
+        Integer style = client.getTerminalCursorStyle();
+        if (style != null && style >= TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK
+                && style <= TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW) {
+            worker.setDefaultCursorStyle(style);
+        }
+        Boolean blinkEnabled = client.getTerminalCursorBlinkEnabled();
+        if (blinkEnabled != null) {
+            worker.setDefaultCursorBlink(blinkEnabled);
+        }
     }
 
     public void setSshShellHandle(long handle) {
@@ -694,6 +737,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
         try {
             mGhosttyTerminalContent = new GhosttyTerminalContent(columns, rows, resolveTranscriptRows(), cellWidthPixels, cellHeightPixels);
+            applyCursorDefaultsToContent(mGhosttyTerminalContent, mClient);
             syncGhosttyContentState(mGhosttyTerminalContent);
             mGhosttyModeBits = mGhosttyTerminalContent.getModeBits();
             mGhosttyKittyKeyboardFlags = mGhosttyTerminalContent.getKittyKeyboardFlags();
@@ -1070,6 +1114,25 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         if (client != null) {
             client.onTerminalPromptMarksDisplayChanged(this);
         }
+    }
+
+    /**
+     * Turn OSC 99 notification handling on or off. The worker stops capturing the escape
+     * sequences entirely while suppressed, so neither parsing nor delivery runs.
+     */
+    public void setOsc99NotificationsSuppressed(boolean suppressed) {
+        if (mOsc99NotificationsSuppressed == suppressed) {
+            return;
+        }
+        mOsc99NotificationsSuppressed = suppressed;
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.setOsc99NotificationsSuppressed(suppressed);
+        }
+    }
+
+    public boolean isOsc99NotificationsSuppressed() {
+        return mOsc99NotificationsSuppressed;
     }
 
     /**
@@ -1481,6 +1544,9 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     }
 
     void onTerminalProtocolNotification(@Nullable String title, @Nullable String body) {
+        if (mOsc99NotificationsSuppressed) {
+            return;
+        }
         onTerminalProtocolNotification(new TerminalNotification(TerminalNotification.DEFAULT_ID,
             title, body, TerminalNotification.OCCASION_ALWAYS, false, false, true));
     }
@@ -1490,6 +1556,9 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      * (identifier, occasions, silence, activation actions) that a title/body pair cannot carry.
      */
     void onTerminalProtocolNotification(@NonNull TerminalNotification notification) {
+        if (mOsc99NotificationsSuppressed) {
+            return;
+        }
         CharSequence titleText = notification.getTitle();
         CharSequence bodyText = notification.getBody();
         mGhosttyProtocolNotificationTitle = titleText == null ? null : titleText.toString();
@@ -1539,7 +1608,16 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
         GhosttyLog.debug("Resetting Ghostty session via worker " + mHandle);
         mGhosttyPromptMarks = PromptMarksSnapshot.empty();
+        applyTerminalCursorDefaultsFromClient();
         mGhosttySessionWorker.reset();
+    }
+
+    /** Main-thread delivery of a native cursor visibility change. */
+    void dispatchTerminalCursorStateChange(boolean visible) {
+        TerminalSessionClient client = mClient;
+        if (client != null) {
+            client.onTerminalCursorStateChange(visible);
+        }
     }
 
     /** Finish this terminal session by sending SIGKILL to the shell. */

@@ -313,6 +313,18 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // the scheme's own pass instead of by a second one.
         applyTerminalFontSizeToAllViews();
         checkForFontAndColors();
+
+        TermuxService service = mActivity.getTermuxService();
+        if (service != null) {
+            synchronized (service) {
+                for (TermuxSession termuxSession : service.getTermuxSessions()) {
+                    TerminalSession session = termuxSession.getTerminalSession();
+                    if (session != null) {
+                        session.reloadTerminalCursorDefaults();
+                    }
+                }
+            }
+        }
     }
 
     private void runIfVisible(java.lang.Runnable action) {
@@ -681,7 +693,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             return;
         }
 
-        withTerminalView(terminalView -> terminalView.setTerminalCursorBlinkerState(enabled, false));
+        TermuxTerminalViewClient viewClient = mActivity.getTermuxTerminalViewClient();
+        if (viewClient != null) {
+            viewClient.setTerminalCursorBlinkerState(enabled, false);
+        } else {
+            withTerminalView(terminalView -> terminalView.setTerminalCursorBlinkerState(enabled, false));
+        }
     }
 
     @Override
@@ -704,12 +721,22 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public void onResetTerminalSession() {
         // Ensure blinker starts again after reset if cursor blinking was disabled before reset like
         // with "tput civis" which would have called onTerminalCursorStateChange()
-        withTerminalView(terminalView -> terminalView.setTerminalCursorBlinkerState(true, true));
+        TermuxTerminalViewClient viewClient = mActivity.getTermuxTerminalViewClient();
+        if (viewClient != null) {
+            viewClient.setTerminalCursorBlinkerState(true);
+        } else {
+            withTerminalView(terminalView -> terminalView.setTerminalCursorBlinkerState(false, true));
+        }
     }
 
     @Override
     public Integer getTerminalCursorStyle() {
         return mActivity.getProperties().getTerminalCursorStyle();
+    }
+
+    @Override
+    public Boolean getTerminalCursorBlinkEnabled() {
+        return mActivity.getProperties().getTerminalCursorBlinkEnabled();
     }
 
     private void loadBellSoundPool() {

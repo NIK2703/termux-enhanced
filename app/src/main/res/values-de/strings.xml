@@ -785,6 +785,8 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="termux_osc133_filter_duplicate">Dieser Filter existiert bereits</string>
     <string name="termux_osc133_filter_add">Hinzufügen</string>
     <string name="termux_osc133_filter_save">Speichern</string>
+    <string name="termux_scroll_cache_enabled_title">Scroll-Caching der Ausgabe</string>
+    <string name="termux_scroll_cache_summary">Verbessert die Leistung beim Scrollen des Terminals mit vertikalen Gesten, aber in Fällen, in denen Terminal-Aktualisierungen nicht an vertikale Zeilenverschiebungen gekoppelt sind, kann es die Leistung verringern.</string>
 
     <string name="command_notification_success">Erfolg</string>
     <string name="command_notification_error">Fehler</string>

@@ -94,6 +94,15 @@ public interface TerminalSessionClient {
 
     Integer getTerminalCursorStyle();
 
+    /**
+     * Optional cursor blink preference override. A null result leaves the terminal's current
+     * native blink default unchanged, matching {@link #getTerminalCursorStyle()}.
+     */
+    @Nullable
+    default Boolean getTerminalCursorBlinkEnabled() {
+        return null;
+    }
+
     void logError(String tag, String message);
 
     void logWarn(String tag, String message);

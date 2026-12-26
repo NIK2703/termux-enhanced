@@ -799,6 +799,8 @@
     <string name="termux_osc133_filter_duplicate">Filter ini sudah ada</string>
     <string name="termux_osc133_filter_add">Tambah</string>
     <string name="termux_osc133_filter_save">Simpan</string>
+    <string name="termux_scroll_cache_enabled_title">Cache gulir keluaran</string>
+    <string name="termux_scroll_cache_summary">Meningkatkan performa saat menggulir terminal dengan gestur vertikal, tetapi ketika pembaruan terminal tidak terkait dengan pergeseran baris vertikal, dapat mengurangi performa.</string>
 
     <!-- Cache gulir dan awalan yang mengecualikannya. -->
     <string name="command_notification_success">Berhasil</string>
