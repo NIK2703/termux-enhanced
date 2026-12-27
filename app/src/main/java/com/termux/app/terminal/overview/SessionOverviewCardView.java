@@ -720,6 +720,14 @@ public class SessionOverviewCardView extends FrameLayout {
             public long previewLastSubmitMs;
             /** Invalidates completions after a release or a newer snapshot. */
             public int previewGeneration;
+            /** Grid columns of the bitmap currently attached to the preview view, or -1. */
+            public int previewGridColumns = -1;
+            /** Grid rows of the bitmap currently attached to the preview view, or -1. */
+            public int previewGridRows = -1;
+            /** Grid columns carried by the in-flight snapshot. */
+            public int pendingGridColumns = -1;
+            /** Grid rows carried by the in-flight snapshot. */
+            public int pendingGridRows = -1;
             /** Target for the next background render; never the bitmap on screen. */
             @Nullable public Bitmap previewBack;
             /** Third buffer, rotated so a detached front is not reused for at least one render. */

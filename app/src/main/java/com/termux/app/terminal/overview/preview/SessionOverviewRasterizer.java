@@ -49,29 +49,29 @@ public final class SessionOverviewRasterizer {
                 "overview-frame-raster", Process.THREAD_PRIORITY_DEFAULT));
     }
 
-    public void submitPreview(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
+    public boolean submitPreview(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
                        int textSizeDp, float density, @NonNull Typeface typeface,
                        int backgroundTransparencyPercent, boolean stretchToFill,
                        @Nullable KittyImageFrame images, int generation,
                        @NonNull Completion completion) {
-        submit(mPreviewExecutor, snapshot, target, textSizeDp, density, typeface,
+        return submit(mPreviewExecutor, snapshot, target, textSizeDp, density, typeface,
                 backgroundTransparencyPercent, false, stretchToFill, 0, 0, images, generation,
                 completion);
     }
 
-    public void submitFrame(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
+    public boolean submitFrame(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
                      int textSizeDp, float density, @NonNull Typeface typeface,
                      int backgroundTransparencyPercent, boolean stretchToFill,
                      int stretchedPreviewTargetWidth, int stretchedPreviewTargetHeight,
                      @Nullable KittyImageFrame images, int generation,
                      @NonNull Completion completion) {
-        submit(mFrameExecutor, snapshot, target, textSizeDp, density, typeface,
+        return submit(mFrameExecutor, snapshot, target, textSizeDp, density, typeface,
                 backgroundTransparencyPercent, true, stretchToFill,
                 stretchedPreviewTargetWidth, stretchedPreviewTargetHeight, images, generation,
                 completion);
     }
 
-    private void submit(@NonNull ExecutorService executor,
+    private boolean submit(@NonNull ExecutorService executor,
                         @NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
                         int textSizeDp, float density, @NonNull Typeface typeface,
                         int backgroundTransparencyPercent, boolean flight,
@@ -80,7 +80,7 @@ public final class SessionOverviewRasterizer {
                         @Nullable KittyImageFrame images, int generation,
                         @NonNull Completion completion) {
         if (mReleased) {
-            return;
+            return false;
         }
         try {
             executor.execute(() -> {
@@ -107,8 +107,11 @@ public final class SessionOverviewRasterizer {
                     });
                 }
             });
+            return true;
         } catch (RejectedExecutionException ignored) {
-            // The controller is shutting down; its card/frame state is already being released.
+            // The caller rolls its in-flight state back on false; calling completion would look
+            // like a rendered frame and could attach an unrendered bitmap.
+            return false;
         }
     }
 

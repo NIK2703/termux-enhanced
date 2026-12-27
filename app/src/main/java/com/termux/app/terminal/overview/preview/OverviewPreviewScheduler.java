@@ -227,11 +227,20 @@ public final class OverviewPreviewScheduler {
         card.render.previewDirty = false;
         card.render.previewPending = false;
         card.render.previewInFlight = true;
+        card.render.pendingGridColumns = snapshot.getColumns();
+        card.render.pendingGridRows = snapshot.getRows();
         card.render.previewLastSubmitMs = now;
         final int generation = ++card.render.previewGeneration;
-        mRasterizer.submitPreview(snapshot, target, textSizeDp, density, typeface,
-                backgroundTransparency, stretch, images, generation,
+        final boolean submitted = mRasterizer.submitPreview(snapshot, target, textSizeDp, density,
+                typeface, backgroundTransparency, stretch, images, generation,
                 completedGeneration -> onRendered(card, target, completedGeneration));
+        if (!submitted) {
+            // Release the in-flight flag so a later request is not blocked forever; keep the
+            // dirty flag so the next pass retries instead of showing an unrendered buffer.
+            card.render.previewInFlight = false;
+            card.render.previewDirty = true;
+            ++card.render.previewGeneration;
+        }
     }
 
     /**
@@ -327,6 +336,8 @@ public final class OverviewPreviewScheduler {
         // stretched terminal, into the card rectangle. Neither path changes the pty grid.
         TerminalPreviewRenderer.renderDpPreview(emulator, card.render.bitmap, textSizeDp,
                 mHost.previewDensity(), typeface, topRow, backgroundTransparency, stretch, images);
+        card.render.previewGridColumns = emulator.getColumns();
+        card.render.previewGridRows = emulator.getRows();
         // Keep the old preview visible until the replacement has been fully rendered. Clearing
         // the ImageView first would expose a blank card for a frame whenever the grid aspect
         // changes, for example after closing the active session.
@@ -382,8 +393,21 @@ public final class OverviewPreviewScheduler {
             }
             final int width = mPreviewSize[0];
             final int height = mPreviewSize[1];
-            if (bitmap == null || bitmap.getWidth() != width || bitmap.getHeight() != height) {
+            final boolean sizeMismatch = bitmap == null
+                    || bitmap.getWidth() != width || bitmap.getHeight() != height;
+            final boolean gridMismatch = emulator != null
+                    && (card.render.previewGridColumns != emulator.getColumns()
+                        || card.render.previewGridRows != emulator.getRows());
+            if (sizeMismatch || gridMismatch) {
                 card.render.previewDirty = true;
+            }
+            // A centered ImageView draws an oversized stale bitmap cropped to its centre, which
+            // reads as a small part of the terminal stretched over the card. Hide that stale
+            // surface until the correctly sized preview lands; a legacy bitmap that still fits
+            // the card stays visible to avoid a blank flash on unrelated changes.
+            if (stretch && sizeMismatch && card.render.bitmapAttached) {
+                card.views.preview.setImageDrawable(null);
+                card.render.bitmapAttached = false;
             }
         }
     }
@@ -402,8 +426,25 @@ public final class OverviewPreviewScheduler {
             return;
         }
 
+        // A layout or grid change while the raster was running makes this result stale. Never
+        // attach it over the card (its dimensions and the emulator grid it painted must still
+        // match); keep the old front and schedule a fresh render instead.
+        final TerminalEmulator emulator = card.model.session.getEmulator();
+        final boolean current = isRenderedPreviewCurrent(card, target, emulator);
+        if (!current) {
+            card.render.previewDirty = true;
+            discardRendered(card, target);
+            if (card.render.previewPending) {
+                card.render.previewPending = false;
+            }
+            request(card);
+            return;
+        }
+
         final Bitmap oldFront = card.render.bitmap;
         card.render.bitmap = target;
+        card.render.previewGridColumns = card.render.pendingGridColumns;
+        card.render.previewGridRows = card.render.pendingGridRows;
         card.render.previewBack = card.render.previewSpare;
         card.render.previewSpare = oldFront;
         card.render.previewInFlight = false;
@@ -412,6 +453,23 @@ public final class OverviewPreviewScheduler {
             card.render.previewPending = false;
             request(card);
         }
+    }
+
+    private boolean isRenderedPreviewCurrent(@NonNull SessionOverviewCardView.Card card,
+                                             @NonNull Bitmap target,
+                                             @Nullable TerminalEmulator emulator) {
+        if (emulator == null) {
+            return false;
+        }
+        if (card.render.pendingGridColumns != emulator.getColumns()
+                || card.render.pendingGridRows != emulator.getRows()) {
+            return false;
+        }
+        if (!resolvePreviewBitmapSize(card, emulator,
+                mHost.stretchGlyphGridEnabled())) {
+            return false;
+        }
+        return target.getWidth() == mPreviewSize[0] && target.getHeight() == mPreviewSize[1];
     }
 
     private static void discardRendered(@NonNull SessionOverviewCardView.Card card,
@@ -588,6 +646,10 @@ public final class OverviewPreviewScheduler {
         card.render.bitmapAttached = false;
         card.render.previewBack = null;
         card.render.previewSpare = null;
+        card.render.previewGridColumns = -1;
+        card.render.previewGridRows = -1;
+        card.render.pendingGridColumns = -1;
+        card.render.pendingGridRows = -1;
         // An in-flight raster owns `back` until its completion runs on the main thread. The
         // generation bump makes that completion discard it and recycle it safely.
         recycle(front);

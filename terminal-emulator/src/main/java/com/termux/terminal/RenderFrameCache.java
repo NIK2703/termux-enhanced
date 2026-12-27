@@ -142,7 +142,7 @@ public final class RenderFrameCache {
      * worker's latest published sequence: announcements for frames at or below it are now stale
      * and are ignored, while the next worker publication still continues the sequence.</p>
      */
-    void replaceWithFullSnapshot(ScreenSnapshot source, long appliedFrameSequence) {
+    boolean replaceWithFullSnapshot(ScreenSnapshot source, long appliedFrameSequence) {
         if (source == null) {
             throw new IllegalArgumentException("source must not be null");
         }
@@ -152,7 +152,7 @@ public final class RenderFrameCache {
                 + " columns=" + source.getColumns()
                 + " fullRebuild=" + source.isFullRebuild());
             reset();
-            return;
+            return false;
         }
         mSnapshot.copyFrom(source);
         if (source.hasImageSection()) {
@@ -164,6 +164,7 @@ public final class RenderFrameCache {
         }
         mLoggedMissingInitialFullRebuild = false;
         mLoggedPartialRequiringFullRebuild = false;
+        return true;
     }
 
     public boolean isInitialized() {

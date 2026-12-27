@@ -127,6 +127,11 @@ public final class TerminalView extends View {
         }
     }
 
+    /** @return whether this view may currently publish its geometry to its session's pty. */
+    public boolean hasSizeAuthority() {
+        return mSizeAuthority;
+    }
+
     /**
      * Take size authority and reassert this view's geometry in a single pass.
      *

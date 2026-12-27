@@ -721,6 +721,8 @@ public final class TabStripRenderer {
         public int maxLines = -1;
         public int padStart = -1;
         public int padEnd = -1;
+        /** Last gravity applied to the tab root; tracked here because LinearLayout.getGravity is API 24+. */
+        public int rootGravity = -1;
         public int stableWidthPx = -1;
         public int titleContentWidthPx = -1;
         public int titleWidthPx = -1;

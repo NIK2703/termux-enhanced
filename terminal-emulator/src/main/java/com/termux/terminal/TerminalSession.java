@@ -87,6 +87,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     @Nullable
     private ScreenSnapshot mSynchronousResizeSnapshot;
     /**
+     * Set when a synchronous resize could not install a complete frame for the requested grid.
+     * The session fields already hold the requested size, so {@link #hasSize} alone would make
+     * the next synchronous update a no-op and strand the emulator on its old grid.
+     */
+    private boolean mSynchronousResizeIncomplete;
+    /**
      * Scratch link snapshot for the same resize path. The grid and its links are adopted in one
      * layout pass, so a tap right after a keyboard/layout resize cannot combine the new grid
      * with the previous frame's links.
@@ -438,7 +444,11 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             }
 
             android.util.Log.w("TerminalSession", "TerminalSession.updateSize: pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
-            if (hasSize(columns, rows, cellWidthPixels, cellHeightPixels)) {
+            // Session fields can run ahead of the emulator after an incomplete synchronous
+            // publication. Retry then instead of treating the requested size as already applied;
+            // otherwise the stale emulator grid survives until some unrelated resize.
+            if (hasSize(columns, rows, cellWidthPixels, cellHeightPixels)
+                && !mSynchronousResizeIncomplete) {
                 return false;
             }
             if (mIsCustomIO) {
@@ -502,6 +512,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         TerminalEmulator emulator = mEmulator;
         if (content == null || worker == null || emulator == null
             || android.os.Looper.myLooper() != android.os.Looper.getMainLooper()) {
+            mSynchronousResizeIncomplete = true;
             return;
         }
 
@@ -518,6 +529,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                 // the reused mSynchronousResizeSnapshot's old-grid row snapshots in place.
                 synchronized (content) {
                     if (content.resize(columns, rows, cellWidthPixels, cellHeightPixels) != 0) {
+                        mSynchronousResizeIncomplete = true;
                         return;
                     }
                     // Reflow can move every prompt; do not paint the old snapshot against the
@@ -531,14 +543,29 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                     // the previous grid while writing the new columns into the header.
                     content.requestFullSnapshotRefresh();
                     int filledBytes = content.fillSnapshot(mSynchronousResizeSnapshot);
-                    if (filledBytes <= 0
-                        || mSynchronousResizeSnapshot.getColumns() <= 0
-                        || mSynchronousResizeSnapshot.getRows() <= 0) {
-                        return;
+                    if (!isCompleteResizeSnapshot(mSynchronousResizeSnapshot)) {
+                        // A partial/reused fill can leave rows from the previous grid in place.
+                        // Retry once from a fresh buffer and a forced full refresh before giving
+                        // up; adopting it would reject the cache and strand the old grid.
+                        mSynchronousResizeSnapshot = new ScreenSnapshot();
+                        content.requestFullSnapshotRefresh();
+                        filledBytes = content.fillSnapshot(mSynchronousResizeSnapshot);
+                        if (filledBytes <= 0
+                            || !isCompleteResizeSnapshot(mSynchronousResizeSnapshot)) {
+                            content.requestFullSnapshotRefresh();
+                            mSynchronousResizeIncomplete = true;
+                            return;
+                        }
                     }
                     final long frameSequence = worker.getPublishedFrameSequenceLocked();
                     mSynchronousResizeSnapshot.setFrameSequence(frameSequence);
-                    emulator.applySynchronousResizeFrame(mSynchronousResizeSnapshot, frameSequence);
+                    if (!emulator.applySynchronousResizeFrame(mSynchronousResizeSnapshot,
+                            frameSequence)) {
+                        content.requestFullSnapshotRefresh();
+                        worker.requestFullSnapshotRefresh();
+                        mSynchronousResizeIncomplete = true;
+                        return;
+                    }
                     publishSynchronousResizeViewportLinks(content, frameSequence);
                     // The emulator's cursor and transcript getters read these session fields. Refresh
                     // the ones a reflow can change from the same native state as the frame above,
@@ -550,10 +577,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                     // The frame above is complete, but the worker's next publication must also be one:
                     // a partial delta built against its older published grid cannot safely patch it.
                     content.requestFullSnapshotRefresh();
+                    mSynchronousResizeIncomplete = false;
                 }
             }
             worker.requestFullSnapshotRefresh();
         } catch (RuntimeException error) {
+            mSynchronousResizeIncomplete = true;
             GhosttyLog.error("Synchronous Ghostty resize failed session=" + mHandle, error);
         }
     }
@@ -574,6 +603,13 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mGhosttyPromptStartRow = content.getPromptStartRow();
         mGhosttyLastCommandExitCode = content.getLastCommandExitCode();
         mGhosttyLastCommandGeneration = content.getLastCommandGeneration();
+    }
+
+    private static boolean isCompleteResizeSnapshot(@NonNull ScreenSnapshot snapshot) {
+        return snapshot.isFullRebuild()
+            && snapshot.getColumns() > 0
+            && snapshot.getRows() > 0
+            && snapshot.hasConsistentRowColumns();
     }
 
     /**

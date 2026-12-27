@@ -1540,6 +1540,8 @@ public final class SessionOverviewController {
         cancelOpeningGesture();
         mShowing = false;
         mOpeningBackgroundPending = false;
+        // Defensive: an aborted opening never owns the pty grid, so no suspension may survive it.
+        setPtySizeClaimsSuspended(false);
         mHost.applySchemeColors();
         if (restoreFocus) {
             mFocusController.restorePreviousFocus();
@@ -3222,6 +3224,10 @@ public final class SessionOverviewController {
                 this.mDragController.cancelForModelChange();
             }
             trimRendererCaches();
+        } else {
+            // The overview is not showing, so nothing owns the pty grid; never leave the pager's
+            // size claims suspended behind a hidden overlay.
+            setPtySizeClaimsSuspended(false);
         }
     }
 
@@ -3294,6 +3300,9 @@ public final class SessionOverviewController {
             this.mAnimatedExtraKeysPanel = null;
             clearLiveContent();
         }
+        // The controller is going away: release any remaining suspension/claim target so no
+        // state can outlive this instance if its adapter is still alive during teardown.
+        setPtySizeClaimsSuspended(false);
     }
 
     @androidx.annotation.Nullable
@@ -7811,6 +7820,7 @@ public final class SessionOverviewController {
         final TerminalSession session = mHost.getCurrentSession();
         final TerminalEmulator emulator = session != null ? session.getEmulator() : null;
         final GridRaster previousRaster = mGridRaster;
+        final ViewportGrid previousGrid = mOverviewGrid;
 
         final ViewportGrid grid = resolveOverviewGrid(emulator, viewportWidth, viewportHeight,
                 textSizeDp, density, typeface);
@@ -7826,7 +7836,13 @@ public final class SessionOverviewController {
         // changed. The card may keep the same pixel size (for example when the width limits both
         // orientations), which would leave OverviewPreviewScheduler.markResizedDirty() with
         // nothing to mark; every preview still has to be repainted with the new pitch.
-        if (mGridRaster != previousRaster) {
+        final boolean gridChanged = grid != null && previousGrid != null
+                && (grid.columns != previousGrid.columns || grid.rows != previousGrid.rows
+                    || grid.cellWidthPx != previousGrid.cellWidthPx
+                    || grid.cellHeightPx != previousGrid.cellHeightPx);
+        // In fill mode mGridRaster is always null, so a grid change alone must still mark every
+        // preview dirty: the old bitmap was painted from the previous emulator grid.
+        if (mGridRaster != previousRaster || gridChanged) {
             markAllPreviewsDirty();
         }
     }

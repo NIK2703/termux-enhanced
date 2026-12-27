@@ -1044,6 +1044,13 @@ public final class SessionPagerManager {
     /** A failed/superseded worker result ends its input transaction without a landing. */
     private void onSwitchPreparationAborted() {
         mActivity.cancelTabSwitchInputTransaction();
+        // The pager may already be parked on the new active page even though the styling
+        // preparation never produced a landing. Claim its geometry here so an instant tab switch
+        // (no scroll callbacks and no applyPreparedLanding) cannot leave the active page with
+        // size authority still released. The adapter's gates still apply.
+        if (mTerminalPagerAdapter != null) {
+            mTerminalPagerAdapter.onSessionLanded(getActiveSession());
+        }
         clearUiPageSwitchIfAtRest();
     }
 
@@ -1948,6 +1955,9 @@ public final class SessionPagerManager {
             return;
         }
 
+        if (mTerminalPagerAdapter != null) {
+            mTerminalPagerAdapter.onSessionSelected(selected);
+        }
         if (settleSameSessionIfLanded(position, force, selected)) {
             return;
         }
@@ -2338,15 +2348,25 @@ public final class SessionPagerManager {
      * {@code onSizeChanged} does not fire — and the terminal on screen stays at the bubble's grid
      * until the window is physically resized.
      *
-     * <p>Free when nothing changed: {@link TerminalView#reassertSessionSize()} only reaches the pty
-     * when the size it computes differs from the session emulator's. No-op while the session
-     * overview has suspended live size claims.
+     * <p>Free when nothing changed: {@link TerminalView#claimSessionSize()} only reaches the pty
+     * when the size it computes differs from the session's requested size. No-op while the session
+     * overview has suspended live size claims or this window is not in front.
      */
-    private static void reassertLandedPageSize(@Nullable TerminalView view) {
+    private void reassertLandedPageSize(@Nullable TerminalView view) {
         if (view == null) {
             return;
         }
-        view.reassertSessionSize();
+        // Landing/bind is a positive signal that the window is presenting this page. Going
+        // through the adapter grants size authority only when the front/overview/pending gates
+        // allow it; a direct reassertSessionSize() alone is a no-op on a page that was bound as
+        // an off-screen neighbour, leaving it drawing a stale grid when the keyboard or
+        // orientation later changes its viewport. When the adapter refuses the claim it owns
+        // the policy, so do not bypass it with a raw view reassert.
+        if (mTerminalPagerAdapter != null) {
+            mTerminalPagerAdapter.claimSizeForView(view);
+        } else {
+            view.reassertSessionSize();
+        }
     }
 
     /**
@@ -2362,10 +2382,32 @@ public final class SessionPagerManager {
         if (mTerminalPagerAdapter == null) {
             return;
         }
-        if (inFront && mRenderWindowReady) {
-            mTerminalPagerAdapter.setVisibleSessions(mRenderSessionA, mRenderSessionB);
+        if (inFront) {
+            // Do not replay a cached render pair from before the window was backgrounded: it may
+            // name a page that is no longer current (or a session that has since gone away) and
+            // would hand pty authority to an invisible neighbour. Recompute the window from the
+            // page the pager is actually showing.
+            syncRenderWindowForCurrentPage();
         }
         mTerminalPagerAdapter.setWindowInFront(inFront);
+    }
+
+    /** Collapse the render window onto the pager's current page. */
+    private void syncRenderWindowForCurrentPage() {
+        final TermuxService service = mActivity.getTermuxService();
+        final int size = service != null ? service.getTermuxSessionsSize() : 0;
+        final int position = mTerminalPager != null ? mTerminalPager.getCurrentItem() : -1;
+        final TerminalSession current = (position >= 0 && position < size)
+                ? terminalSessionAt(service, position) : null;
+        if (current == null && !mRenderWindowReady) {
+            // Cold start before the pager has landed on a session: keep the render window
+            // uninitialised so onSessionTextChanged() still falls back to the active view.
+            if (mTerminalPagerAdapter != null) {
+                mTerminalPagerAdapter.setVisibleSessions(null, null);
+            }
+            return;
+        }
+        setRenderWindow(current, null);
     }
 
     /**
@@ -2607,12 +2649,15 @@ public final class SessionPagerManager {
         sb.append(" placeholder=").append(mTerminalPagerAdapter != null
                 && mTerminalPagerAdapter.isPlaceholderActive()
                 ? mTerminalPagerAdapter.getPlaceholderIndex() : -1);
+        sb.append(" sizeAuth=").append(mTerminalPagerAdapter != null
+                ? mTerminalPagerAdapter.describeSizeAuthorityState() : "none");
     }
 
     private void appendTerminalViewState(@NonNull StringBuilder sb) {
         TerminalView tv = mActivity.getTerminalView();
         sb.append(" tv=").append(tv == null ? CommonValues.NULL_STRING : id(tv.getCurrentSession()));
         sb.append(" tvAttached=").append(tv != null && tv.isAttachedToWindow() ? 1 : 0);
+        sb.append(" tvAuth=").append(tv != null && tv.hasSizeAuthority() ? 1 : 0);
     }
 
     private void appendTabSelection(@NonNull StringBuilder sb) {
@@ -2638,7 +2683,8 @@ public final class SessionPagerManager {
                     ? ((TerminalPagerAdapter.TerminalPageViewHolder) vh).mTerminalView : null;
             sb.append(" |child").append(i).append(" pos=").append(pos)
               .append(" x=").append(child.getLeft())
-              .append(" s=").append(ctv == null ? CommonValues.NULL_STRING : id(ctv.getCurrentSession()));
+              .append(" s=").append(ctv == null ? CommonValues.NULL_STRING : id(ctv.getCurrentSession()))
+              .append(" auth=").append(ctv != null && ctv.hasSizeAuthority() ? 1 : 0);
         }
     }
 

@@ -1,6 +1,8 @@
 apply plugin: 'com.android.library'
 apply plugin: 'maven-publish'
 
+def termuxSelectedAbis = rootProject.ext.resolveTermuxAbis()
+
 android {
     namespace = "com.termux.shared"
 
@@ -40,6 +42,11 @@ android {
             ndkBuild {
                 cppFlags ''
             }
+        }
+        ndk {
+            // Keep native builds on the ABIs selected by the release target; library
+            // modules do not inherit the app's split filter.
+            abiFilters(*termuxSelectedAbis)
         }
     }
 

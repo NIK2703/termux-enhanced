@@ -424,6 +424,21 @@ public final class ImeStateController {
         });
     }
 
+    /**
+     * True when the latest explicit user action asked for the keyboard/panel to be visible.
+     * Used by restore paths so an explicit show (for example inserting an attachment path into
+     * the input panel while returning from the system picker) is not undone by a restore
+     * snapshot captured before that action.
+     */
+    public boolean hasUserVisibleOverride() {
+        return mUserOverride && mDesiredVisible;
+    }
+
+    /** True when an explicit user action (show or hide) overrides restore state. */
+    public boolean hasUserOverride() {
+        return mUserOverride;
+    }
+
     /** Explicit user hide request (send action, Back/panel close, etc.). */
     public void hideFromUser(@Nullable View target) {
         markUserOverride(false);

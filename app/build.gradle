@@ -23,7 +23,6 @@ ext {
 // changes the output file name. Remember the release outputs so a single-target
 // build can preserve the APKs produced by the other targets.
 def termuxReleaseApkFileNames = []
-def termuxSingleArchRelease = termuxBuildTarget != null || project.ext.abiList.size() == 1
 
 android {
     namespace = "com.termux"
@@ -402,7 +401,7 @@ def packageFullReleaseArmV84Apk = tasks.register('packageFullReleaseArmV84Apk') 
 
 def archiveReleaseOutputs = tasks.register('archiveReleaseOutputs') {
     group = 'build'
-    description = 'Archive release APKs and restore previously built targets after single-target builds'
+    description = 'Archive release APKs without restoring unrelated targets into the current output directory'
     doLast {
         termuxReleaseArchiveDir.mkdirs()
         termuxReleaseApkFileNames.unique().each { apkName ->
@@ -412,13 +411,6 @@ def archiveReleaseOutputs = tasks.register('archiveReleaseOutputs') {
                     from apk
                     into termuxReleaseArchiveDir
                 }
-            }
-        }
-        if (termuxSingleArchRelease) {
-            copy {
-                from termuxReleaseArchiveDir
-                include "termux-enhanced_${termuxFullReleaseBuildLabel}_*.apk"
-                into termuxReleaseApkDir
             }
         }
     }

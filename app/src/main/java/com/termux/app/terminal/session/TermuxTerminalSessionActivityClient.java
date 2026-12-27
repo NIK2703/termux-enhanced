@@ -1161,6 +1161,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                 p.extraKeys.applyPreparedSessionProfile(p.extraKeysProfile);
             }
         }
+
+        // This landing was one of the steps that can collapse/rewrite the input panel. A picker
+        // insertion that arrived before it settled is applied now, after this final writer.
+        mActivity.tryApplyPendingAttachmentInsertion();
     }
 
     /**

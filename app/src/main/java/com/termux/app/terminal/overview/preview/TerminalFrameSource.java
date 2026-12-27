@@ -441,11 +441,16 @@ public final class TerminalFrameSource {
         final int cardHeight = cardFrame ? mStretchedPreviewTargetHeight : 0;
         final int renderWidth = cardFrame ? cardWidth : mWidth;
         final int renderHeight = cardFrame ? cardHeight : mHeight;
-        mRasterizer.submitFrame(snapshot, target, mTextSizeDp, mDensity, mTypeface,
-                mBackgroundTransparencyPercent, mStretchToFill,
+        final boolean submitted = mRasterizer.submitFrame(snapshot, target, mTextSizeDp,
+                mDensity, mTypeface, mBackgroundTransparencyPercent, mStretchToFill,
                 cardWidth, cardHeight, images, generation,
                 completedGeneration -> onFrameRendered(target, completedGeneration,
                         renderWidth, renderHeight));
+        if (!submitted) {
+            mInFlight = false;
+            mDirty = true;
+            ++mGeneration;
+        }
     }
 
     /** Select an offscreen buffer that is neither the bitmap on screen nor already in flight. */

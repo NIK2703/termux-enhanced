@@ -209,15 +209,18 @@ public final class TerminalEmulator implements TerminalRenderSource {
      * new grid is visible before {@code updateSize()} computes geometry, so the painted rows and
      * the cell pitch cannot disagree for a frame.</p>
      */
-    void applySynchronousResizeFrame(@Nullable ScreenSnapshot snapshot, long appliedFrameSequence) {
+    boolean applySynchronousResizeFrame(@Nullable ScreenSnapshot snapshot,
+                                        long appliedFrameSequence) {
         if (snapshot == null) {
-            return;
+            return false;
         }
-        mFrameCache.replaceWithFullSnapshot(snapshot, appliedFrameSequence);
+        if (!mFrameCache.replaceWithFullSnapshot(snapshot, appliedFrameSequence)) {
+            return false;
+        }
         ScreenSnapshot display = mFrameCache.getSnapshotForRender(
             mSession.isGhosttyCursorBlinkingEnabled(), mSession.getGhosttyCursorBlinkState());
         if (display == null) {
-            return;
+            return false;
         }
         mSnapshot = display;
         applyGridSize(display.getColumns(), display.getRows());
@@ -231,6 +234,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
         for (int i = 0; i < mDirtyRows.length; i++) {
             mDirtyRows[i] = true;
         }
+        return true;
     }
 
     private boolean applyGridSize(int columns, int rows) {

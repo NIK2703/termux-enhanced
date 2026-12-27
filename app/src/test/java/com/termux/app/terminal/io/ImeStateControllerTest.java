@@ -850,7 +850,29 @@ public class ImeStateControllerTest {
         controller.showFromUser(targetView);
         controller.toggleFromUser(targetView);
         assertFalse(controller.isDesiredVisible());
+        assertFalse(controller.hasUserOverride());
+        assertFalse(controller.hasUserVisibleOverride());
         assertTrue(platform.requests.isEmpty());
+    }
+
+    @Test
+    public void explicitUserShowOutranksStaleHiddenRestoreIntent() {
+        store.setSoftKeyboardVisibleIntent(false);
+        platform.imeVisible = false;
+        controller = new ImeStateController(platform, store);
+
+        // The user inserts an attachment into the input panel while returning from a picker:
+        // this is an explicit show even when the stored keyboard intent is still hidden.
+        controller.showFromUserDeferred(targetView);
+        assertTrue(controller.hasUserOverride());
+        assertTrue(controller.hasUserVisibleOverride());
+        assertTrue(controller.isDesiredVisible());
+
+        // A later explicit hide must not be treated as a visible override.
+        controller.hideFromUser(targetView);
+        assertTrue(controller.hasUserOverride());
+        assertFalse(controller.hasUserVisibleOverride());
+        assertFalse(controller.isDesiredVisible());
     }
 
     @Test

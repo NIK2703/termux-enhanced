@@ -856,6 +856,9 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
     private String mLastSavedInputText = "";
     private TerminalSession mLastSavedInputSession;
 
+    /** Picked attachment paths waiting for the picker return lifecycle to settle. */
+    @Nullable private String mPendingAttachmentInsertion;
+
     private TermuxActivityPopupController mPopupCtrl;
     private ImeVisibilityDetector mImeDetector;
 
@@ -873,6 +876,9 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
 
     public void setTerminalPageSwitchInProgress(boolean inProgress) {
         mTerminalPageSwitchInProgress = inProgress;
+        if (!inProgress) {
+            tryApplyPendingAttachmentInsertion();
+        }
     }
 
     public boolean isTerminalPageSwitchInProgress() {
@@ -1529,6 +1535,17 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             runKeyboardRestore();
         }
 
+        // An attachment insertion can open the panel while the window is still unfocused, so its
+        // one deferred SHOW can be dropped by the platform. Once focus is actually back, ask
+        // again if the panel is explicitly supposed to be visible.
+        if (hasFocus && mImeController != null && isTextInputVisible()
+                && mImeController.isDesiredVisible() && !computeImeVisibility()) {
+            final EditText textInput = getTerminalToolbarTextInput();
+            if (textInput != null) {
+                mImeController.showFromUserDeferred(textInput);
+            }
+        }
+
         // When Termux regains focus (e.g. after returning from Settings), apply the rotation mode
         // immediately so a change is visible without restarting the app.
         // Skip if the activity is in an invalid state (e.g. no bootstrap installed)
@@ -1536,6 +1553,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // cause infinite recursion through AppCompatDelegateImpl.onConfigurationChanged().
         if (hasFocus && !mIsInvalidState) {
             TermuxActivityUtils.applyScreenOrientation(this);
+
+            // A panel field that gained focus while the window was unfocused (returning from the
+            // attachment picker) does not re-arm its cursor blink / selection render on window
+            // focus alone. Refresh it now that the window is actually focused.
+            refreshTextInputSelectionAndCursor();
+            tryApplyPendingAttachmentInsertion();
 
             // Clipboard reads may be refused until the window has focus, so the value seen in
             // onResume can be a false "empty". Re-check now that the window is actually focused.
@@ -1706,6 +1729,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (returningFromBackground || revealAfterUnlock) {
             revealTabPanelAfterReturn();
         }
+
+        // A picker result may have arrived while the resume restore was still in flight. Insert
+        // it only now that the restore, focus and panel decisions are final (or wait for the
+        // window-focus / landing hooks to finish the wait).
+        tryApplyPendingAttachmentInsertion();
     }
 
     @Override
@@ -1976,6 +2004,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * transient keyboard/churn latches they would have cleared.
      */
     private void cancelDestroyedActivityCallbacks() {
+        mPendingAttachmentInsertion = null;
         mPendingKeyboardRestore = false;
         mRestoringKeyboard = false;
         mKeyboardRestoreForcedVisible = false;
@@ -2017,7 +2046,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // the auto-show entirely. When the intent says the keyboard should come back, make
         // sure the window state allows showing instead.
         final TerminalSession current = getCurrentSession();
-        final boolean kbIntentEarly = mTextInputState.isSoftKeyboardIntent(current);
+        final boolean kbIntentEarly = mTextInputState.isSoftKeyboardIntent(current)
+                || mImeController != null && mImeController.hasUserVisibleOverride();
         if (kbIntentEarly) {
             KeyboardUtils.setSoftInputModeAdjustResize(this);
         } else {
@@ -2035,7 +2065,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // overwrite it (the controller classifies restore-time events as RESTORE, but keep the
         // read here too). Per-session memory first: THIS session's own "keyboard
         // was open" record; the global flag is only the fallback for sessions without one.
-        final boolean kbIntent = mTextInputState.isSoftKeyboardIntent(currentSession);
+        // An explicit user show that landed after the pause snapshot (e.g. inserting a picked
+        // attachment path into the panel) supersedes stale hidden memory.
+        final boolean kbIntent = mTextInputState.isSoftKeyboardIntent(currentSession)
+                || mImeController != null && mImeController.hasUserVisibleOverride();
         if (mImeController != null) {
             // Never restore an open input panel when the keyboard comes back hidden: the panel
             // and keyboard are coupled, so a hidden keyboard collapses the remembered panel.
@@ -2334,15 +2367,31 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                     mPreferences.isSoftKeyboardEnabled(),
                     mPreferences.isSoftKeyboardEnabledOnlyIfNoHardware());
             // Re-read the live intent: a hide (or show) that landed while this restore was
-            // waiting for layout/focus must win over the snapshot taken in onResume().
-            final boolean kbIntentNow = mKeyboardRestoreIntent
-                    && (mKeyboardRestoreForcedVisible
-                        || session == null
-                        || mTextInputState.isSoftKeyboardIntent(session));
+            // waiting for layout/focus must win over the snapshot taken in onResume(). An
+            // explicit user show (e.g. the attachment picker inserting a path into the panel)
+            // must not be collapsed as if the keyboard were still hidden.
+            final boolean userOverride = mImeController != null
+                    && mImeController.hasUserOverride();
+            final boolean kbIntentNow = userOverride
+                    ? mImeController.hasUserVisibleOverride()
+                    : mKeyboardRestoreIntent
+                        && (mKeyboardRestoreForcedVisible
+                            || session == null
+                            || mTextInputState.isSoftKeyboardIntent(session));
 
             final boolean desiredVisible = kbIntentNow && !kbDisabled;
             View finalTarget = target;
-            if (!desiredVisible && (isTextInputVisible() || isTextInputPanelOnScreen())) {
+            if (desiredVisible && mImeController != null
+                    && mImeController.hasUserVisibleOverride() && isTextInputVisible()) {
+                // An explicit panel open/show (e.g. attachment path insertion) landed while
+                // the restore was waiting for layout. Aim the restore at the panel instead of
+                // the terminal target resolved before that action.
+                final EditText input = getTerminalToolbarTextInput();
+                if (input != null) {
+                    finalTarget = input;
+                    mTextInputState.setFocusOnInput(session, true);
+                }
+            } else if (!desiredVisible && (isTextInputVisible() || isTextInputPanelOnScreen())) {
                 // A hide that landed while the restore was waiting for layout wins: collapse the
                 // panel so the hidden keyboard never leaves an open panel behind.
                 collapseTextInputForHiddenKeyboard(session);
@@ -2362,6 +2411,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             mPendingKeyboardRestore = false;
             mRestoringKeyboard = false;
             mKeyboardRestoreForcedVisible = false;
+            // The restore may have collapsed the panel while the picker result was pending.
+            // Apply the pending attachment only after that final decision, with the window
+            // focused and the field ready, so the insertion owns the final panel/selection state.
+            tryApplyPendingAttachmentInsertion();
         }, 6);
     }
 
@@ -4799,7 +4852,41 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (paths.isEmpty()) {
             return;
         }
-        insertTextIntoTextInput(AttachmentPicker.joinPathsForInsertion(paths));
+        final String insertion = AttachmentPicker.joinPathsForInsertion(paths);
+        if (mPendingAttachmentInsertion == null || mPendingAttachmentInsertion.isEmpty()) {
+            mPendingAttachmentInsertion = insertion;
+        } else {
+            mPendingAttachmentInsertion = mPendingAttachmentInsertion + " " + insertion;
+        }
+        tryApplyPendingAttachmentInsertion();
+    }
+
+    /**
+     * Apply a pending picker insertion once the picker return has fully settled: the activity is
+     * resumed and focused, the resume keyboard/focus restore is done, no overview is covering the
+     * terminal, and the page-switch landing has been applied. Inserting earlier races those
+     * steps: they can collapse the just-opened panel, move focus to the terminal, or overwrite
+     * the field after the selection was set, leaving the path inserted but without its visible
+     * highlight/caret. Deferring the insertion makes it the last writer, exactly like the
+     * foreground clipboard/panel paths.
+     */
+    public void tryApplyPendingAttachmentInsertion() {
+        final String pending = mPendingAttachmentInsertion;
+        if (pending == null || !isAttachmentInsertionReady()) {
+            return;
+        }
+        mPendingAttachmentInsertion = null;
+        insertTextIntoTextInput(pending);
+    }
+
+    private boolean isAttachmentInsertionReady() {
+        return !mIsInvalidState && mIsVisible && !mIsPaused
+                && !isFinishing() && !isDestroyed()
+                && hasWindowFocus()
+                && !mRestoringKeyboard && !mPendingKeyboardRestore
+                && !isSessionOverviewShowing() && !isSessionOverviewRestoringFocus()
+                && !mTerminalPageSwitchInProgress
+                && getTerminalToolbarTextInput() != null;
     }
 
     /**
@@ -4843,6 +4930,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * replaced or formatted immediately. Shared by the clipboard paste and the attachment picker.
      */
     private void insertTextIntoTextInput(@NonNull String text) {
+        // Insertion is an explicit user open of the panel: when the panel was already stored as
+        // visible (for example returning from the system picker with the keyboard down), still
+        // request the keyboard so a pending resume restore cannot collapse the panel.
         updateTextInputText(editText -> {
             int insertedStart = replaceTextInputSelection(editText, text);
             if (insertedStart < 0) {
@@ -4850,7 +4940,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 insertedStart = 0;
             }
             editText.setSelection(insertedStart, insertedStart + text.length());
-        }, false);
+        }, true);
     }
 
     /**
@@ -5550,6 +5640,48 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (panelWasVisible && showKeyboard && mImeController != null) {
             mImeController.showFromUserDeferred(editText);
         }
+        if (showKeyboard) {
+            // The inserted selection is only highlighted while the field is focused and its
+            // cursor blink is armed. Re-assert that after layout (and again on window focus).
+            editText.post(this::refreshTextInputSelectionAndCursor);
+        }
+    }
+
+    /**
+     * Re-arm the input field's selection highlight and cursor blink without changing the
+     * selection. TextView sets these up on focus gain, but a field focused while the window was
+     * unfocused (e.g. an attachment insertion delivered before onWindowFocusChanged) can stay
+     * without a visible caret/selection until the next edit.
+     */
+    private void refreshTextInputSelectionAndCursor() {
+        if (mIsPaused || !hasWindowFocus()) {
+            return;
+        }
+        final EditText editText = getTerminalToolbarTextInput();
+        if (editText == null || !isTextInputVisible() || !editText.isAttachedToWindow()
+                || !editText.isShown()) {
+            return;
+        }
+        final boolean shouldOwnFocus = editText.hasFocus()
+                || isFocusOnInputForSession(getCurrentSession());
+        if (!shouldOwnFocus) {
+            return;
+        }
+        final int start = editText.getSelectionStart();
+        final int end = editText.getSelectionEnd();
+        if (!editText.hasFocus()) {
+            editText.requestFocus();
+        }
+        if (!editText.hasFocus()) {
+            return;
+        }
+        if (start >= 0 && end >= 0
+                && (editText.getSelectionStart() != start || editText.getSelectionEnd() != end)) {
+            final int length = editText.length();
+            editText.setSelection(Math.min(start, length), Math.min(end, length));
+        }
+        editText.setCursorVisible(true);
+        editText.invalidate();
     }
 
     @Nullable

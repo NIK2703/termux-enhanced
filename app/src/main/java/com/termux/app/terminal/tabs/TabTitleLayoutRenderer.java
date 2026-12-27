@@ -614,7 +614,7 @@ public final class TabTitleLayoutRenderer {
             desiredPadEnd = closeVisible ? metrics.padEndPx() : desiredPadStart;
             desiredGravity = Gravity.CENTER_VERTICAL | Gravity.CENTER_HORIZONTAL;
         }
-        applyRootGravity(tabView, desiredGravity);
+        applyRootGravity(state, desiredGravity);
         if (state.padStart == desiredPadStart && state.padEnd == desiredPadEnd) {
             return;
         }
@@ -624,13 +624,13 @@ public final class TabTitleLayoutRenderer {
                 desiredPadEnd, tabView.getPaddingBottom());
     }
 
-    private static void applyRootGravity(View tabView, int gravity) {
-        if (!(tabView instanceof LinearLayout)) {
+    private static void applyRootGravity(TabStripRenderer.State state, int gravity) {
+        if (!(state.root instanceof LinearLayout)) {
             return;
         }
-        final LinearLayout root = (LinearLayout) tabView;
-        if (root.getGravity() != gravity) {
-            root.setGravity(gravity);
+        if (state.rootGravity != gravity) {
+            ((LinearLayout) state.root).setGravity(gravity);
+            state.rootGravity = gravity;
         }
     }
 

@@ -36,10 +36,10 @@ android {
         }
 
         ndk {
-            def splitForRelease = (System.getenv("TERMUX_SPLIT_APKS_FOR_RELEASE_BUILDS") ?: "1").toBoolean()
-            if (!splitForRelease) {
-                abiFilters(*termuxSelectedAbis)
-            }
+            // Library modules have no APK splits of their own, so AGP would otherwise
+            // compile ndkBuild for every supported ABI even on a single-target build
+            // (for example assembleArmV84Release). Filter the native build here too.
+            abiFilters(*termuxSelectedAbis)
         }
     }
 
