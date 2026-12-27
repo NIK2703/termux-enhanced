@@ -24,16 +24,17 @@ ext.termuxSupportedAbis = ['arm64-v8a', 'armeabi-v7a', 'x86', 'x86_64']
 //               VFPv3-D16, DSP (no optional VFPv4/v7ve/hardware divide)
 //   armv8   -> ARMv8.0-A baseline: AArch64, FP/Advanced SIMD
 //               (no optional CRC32 or crypto/AES/SHA)
-//   armv8.4 -> ARMv8.4-A mandatory features: CRC32, LSE, LSE2, DotProd, RDM,
-//               FlagM and earlier mandatory levels; no optional crypto,
-//               FP16/FHM, SHA3/SM4, or SVE/SVE2
+//   armv8.4 -> ARMv8.4-A mandatory features (CRC32, LSE, LSE2, DotProd, RDM,
+//               FlagM) plus the optional extensions implemented by the target
+//               device: AES/PMULL, SHA1/SHA2, SHA3/SHA512, SM3/SM4,
+//               FP16/FHM and I8MM. No SVE/SVE2 or BF16.
 //   x86     -> Android x86 ABI (32-bit subset of x86-64-v2): SSE2/3, SSSE3,
 //               SSE4.1/4.2, POPCNT (no AVX/FMA/BMI)
 //   x86_64  -> Android x86_64 ABI (x86-64-v2): SSE2/3, SSSE3, SSE4.1/4.2,
 //               POPCNT, CMPXCHG16B, LAHF-SAHF (no AVX/FMA/BMI2)
 ext.termuxArmV7Cpu = 'generic+v7a'
 ext.termuxArmV8Cpu = 'generic+v8a'
-ext.termuxArmV84Cpu = 'generic+v8_4a'
+ext.termuxArmV84Cpu = 'generic+v8_4a+aes+sha2+sha3+sm4+fullfp16+fp16fml+i8mm'
 ext.termuxX86Cpu = 'x86_64_v2'
 ext.termuxX8664Cpu = 'x86_64_v2'
 
@@ -71,7 +72,7 @@ ext.termuxBuildTargets = [
     'armv8'  : [name: 'armv8',   fileLabel: 'armv8a',  abi: 'arm64-v8a',
                 cpu: rootProject.ext.termuxArmV8Cpu,  description: 'ARMv8.0-A baseline (NEON, no optional CRC/crypto)'],
     'armv8.4': [name: 'armv8.4', fileLabel: 'armv8.4', abi: 'arm64-v8a',
-                cpu: rootProject.ext.termuxArmV84Cpu, description: 'ARMv8.4-A mandatory (CRC, LSE, LSE2, DOTPROD, RDM, FlagM)'],
+                cpu: rootProject.ext.termuxArmV84Cpu, description: 'ARMv8.4-A + AES/SHA/SM3/SM4, FP16/FHM, I8MM (no SVE/BF16)'],
 ]
 
 ext.termuxBuildTargetTaskNames = [
