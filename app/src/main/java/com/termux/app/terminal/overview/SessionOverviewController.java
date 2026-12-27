@@ -1612,7 +1612,7 @@ public final class SessionOverviewController {
         mHost.cancelExtraKeysPanelOverview();
         mAnimatedExtraKeysPanel = null;
         cancelAddButtonOpeningFlights();
-        mHost.restoreTextInputPanelAfterOverview(true);
+        mHost.restoreTextInputPanelAfterOverview(true, mFocusController.hadIme());
         mHost.updateToggleTextInputButtonIcon();
         mAddButtonVisibility.setVisible(false);
         // applyOverviewBackground() changed the window colour before the card list turned out
@@ -1807,7 +1807,8 @@ public final class SessionOverviewController {
         // Selecting a terminal from the overview hides the input panel together with the
         // keyboard; do not bring the panel back behind the closing flight.
         if (restoreFocus || returnTargetSession == null) {
-            mHost.restoreTextInputPanelAfterOverview(!consumedAddButton);
+            mHost.restoreTextInputPanelAfterOverview(!consumedAddButton,
+                    mFocusController.hadIme());
         }
         hideOverlayAndRestoreInsets();
         prepareTabAddFlightForClose(animateAddButton, consumedAddButton);

@@ -584,16 +584,24 @@ public final class ImeStateController {
             return false;
         }
         if (!mUserOverride) {
-            if (mMode == SwitchMode.FOLLOW_TARGET && mTargetSession != null
-                    && !mOverviewSelection) {
+            if (mOverviewSelection) {
+                // Landing from the overview closes the input panel and keyboard for the target.
+                // Consume its remembered keyboard/panel state too; otherwise the next ordinary
+                // switch back to this tab restores the pre-overview keyboard or focused panel.
+                clearOverviewSelectionInputState();
+                mDesiredVisible = mDesiredAtBegin;
+            } else if (mMode == SwitchMode.FOLLOW_TARGET && mTargetSession != null) {
+                // Restore the target's remembered keyboard state. If that state is hidden, an
+                // open input panel on the target is collapsed instead of pulling the keyboard up
+                // focused in the panel (see resolvePanelVisibleForSwitch).
                 mDesiredVisible = mStateStore.isSoftKeyboardIntent(mTargetSession);
-            } else if (mMode == SwitchMode.PRESERVE_CURRENT && !mOverviewSelection
-                    && hasFocusedInputPanel(mTargetSession)) {
-                // OFF never restores per-session keyboard memory, but a target whose input panel
-                // is already open and focused still gets focus + keyboard immediately on landing.
+            } else if (mMode == SwitchMode.PRESERVE_CURRENT
+                    && mDesiredAtBegin && hasFocusedInputPanel(mTargetSession)) {
+                // OFF never restores per-session keyboard memory, but when the keyboard was
+                // already visible a target whose input panel is open and focused keeps it up.
                 mDesiredVisible = true;
             } else {
-                // PRESERVE_CURRENT (OFF) and overview selection never apply target memory.
+                // PRESERVE_CURRENT (OFF) never applies target keyboard memory.
                 mDesiredVisible = mDesiredAtBegin;
             }
         }
@@ -604,11 +612,119 @@ public final class ImeStateController {
         return syncAfterSwitch(target);
     }
 
-    /** Whether the session is visibly showing its input panel with focus on that panel. */
+    /** Whether the session is visibly showing an input panel that owns focus. */
     private boolean hasFocusedInputPanel(@Nullable TerminalSession session) {
         return session != null
                 && mStateStore.isVisible(session.mHandle)
                 && mStateStore.isFocusOnInput(session);
+    }
+
+    /**
+     * Effective input-panel visibility when a landing applies the target session's state.
+     *
+     * <p>With keyboard-state restoration ON ({@link SwitchMode#FOLLOW_TARGET}), switching to a
+     * tab whose remembered keyboard state is hidden collapses its open panel instead of leaving
+     * it on screen. With restoration OFF ({@link SwitchMode#PRESERVE_CURRENT}), switching away
+     * from a hidden keyboard also collapses the target's open panel; only a visible keyboard
+     * keeps it on screen. Overview selection never restores the panel either.</p>
+     */
+    public boolean resolvePanelVisibleForSwitch(@Nullable TerminalSession session,
+                                                boolean panelVisible) {
+        if (!panelVisible || session == null) {
+            return panelVisible;
+        }
+        if (mSwitchActive && mOverviewSelection) {
+            return false;
+        }
+        if (!mSwitchActive) {
+            return panelVisible;
+        }
+        if (currentSwitchMode() == SwitchMode.FOLLOW_TARGET) {
+            return mStateStore.isSoftKeyboardIntent(session);
+        }
+        // OFF has no per-tab keyboard memory to consult: the keyboard state carried across the
+        // switch decides. A hidden keyboard collapses the target's open panel.
+        return mDesiredAtBegin;
+    }
+
+    /**
+     * Whether a landing/restore on this session should move focus to its input panel.
+     *
+     * <p>With keyboard-state restoration ON ({@link SwitchMode#FOLLOW_TARGET}), an open panel
+     * takes focus exactly when the session's remembered keyboard state is visible, so the
+     * keyboard always comes back focused in the panel. When the remembered keyboard state is
+     * hidden the panel is collapsed and the terminal takes focus instead. OFF keeps the focused
+     * open panel exception only while the keyboard carried across the switch is visible; a
+     * hidden keyboard collapses the panel and focuses the terminal without reading target
+     * keyboard memory.</p>
+     */
+    public boolean shouldFocusInputPanelOnSwitch(@Nullable TerminalSession session,
+                                                 boolean panelVisible,
+                                                 boolean focusOnInput) {
+        if (!panelVisible || (mSwitchActive && mOverviewSelection)) {
+            return false;
+        }
+        if (currentSwitchMode() == SwitchMode.FOLLOW_TARGET) {
+            return session != null && mStateStore.isSoftKeyboardIntent(session);
+        }
+        if (mSwitchActive && !mDesiredAtBegin) {
+            return false;
+        }
+        return focusOnInput;
+    }
+
+    /**
+     * Effective panel visibility when the state is applied outside an ordinary switch
+     * (startup, activity recreation, deferred resume landing). Inside a switch the transaction's
+     * policy decides; otherwise the panel can stay visible only while the logical keyboard state
+     * is visible, so a hidden keyboard never leaves the panel on screen alone.
+     */
+    public boolean resolvePanelVisibleForState(@Nullable TerminalSession session,
+                                               boolean panelVisible) {
+        if (!panelVisible) {
+            return false;
+        }
+        if (mSwitchActive) {
+            return resolvePanelVisibleForSwitch(session, panelVisible);
+        }
+        return mDesiredVisible;
+    }
+
+    /**
+     * Whether the input panel may stay visible on an overview/resume restore whose effective
+     * keyboard visibility is {@code keyboardVisible}. The panel and the soft keyboard are
+     * coupled: a hidden keyboard collapses the panel instead of leaving it on screen alone.
+     */
+    public boolean resolvePanelVisibleForRestore(boolean panelVisible, boolean keyboardVisible) {
+        return panelVisible && keyboardVisible;
+    }
+
+    /**
+     * Collapse the input panel at the state level for a transition that leaves the keyboard
+     * hidden. The caller hides the panel view; clearing the store here keeps the remembered
+     * visibility/focus from resurrecting a panel on the next landing or restore.
+     */
+    public void collapsePanelForHiddenKeyboard(@Nullable TerminalSession session) {
+        if (session == null) {
+            return;
+        }
+        mStateStore.setVisible(session.mHandle, false);
+        mStateStore.setFocusOnInput(session, false);
+    }
+
+    /** Use the transaction's snapshotted mode while a switch is running. */
+    private SwitchMode currentSwitchMode() {
+        return mSwitchActive ? mMode : resolveSwitchMode();
+    }
+
+    /** Make the overview's panel/keyboard hide stick for future ordinary tab switches. */
+    private void clearOverviewSelectionInputState() {
+        mStateStore.setSoftKeyboardVisibleIntent(false);
+        if (mTargetSession != null) {
+            mStateStore.setVisible(mTargetSession.mHandle, false);
+            mStateStore.setFocusOnInput(mTargetSession, false);
+            mStateStore.setSoftKeyboardIntent(mTargetSession, false);
+        }
     }
 
     /** Complete a switch that does not read the target memory (create-append keep-page). */

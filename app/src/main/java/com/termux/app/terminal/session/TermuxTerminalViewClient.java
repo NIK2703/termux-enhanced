@@ -1301,6 +1301,8 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
         terminalView.requestFocus();
         // Record the intent as hidden so later startup reconciles agree with the hide.
         mActivity.getTextInputState().setSoftKeyboardVisibleIntent(false);
+        // A hidden keyboard must not leave a remembered input panel on screen.
+        mActivity.collapseInputPanelForHiddenKeyboard();
     }
 
     private boolean hideKeyboardOnStartup(@NonNull TerminalView terminalView) {

@@ -159,7 +159,7 @@ public class ImeStateControllerTest {
     }
 
     @Test
-    public void offSwitchShowsKeyboardForFocusedOpenPanelWithoutTargetMemory() {
+    public void offSwitchWithHiddenKeyboardCollapsesFocusedOpenPanelWithoutShowingIme() {
         store.setSoftKeyboardVisibleIntent(false);
         store.setSoftKeyboardIntent(sessionB, false);
         store.setVisible(sessionB.mHandle, true);
@@ -169,15 +169,17 @@ public class ImeStateControllerTest {
         controller = new ImeStateController(platform, store);
 
         long token = controller.beginSwitch(sessionB);
-        assertTrue(controller.onSwitchTargetReady(token, targetView));
+        assertFalse(controller.resolvePanelVisibleForSwitch(sessionB, true));
+        assertFalse(controller.shouldFocusInputPanelOnSwitch(sessionB, true, true));
+        assertFalse(controller.onSwitchTargetReady(token, targetView));
 
-        assertTrue(controller.isDesiredVisible());
-        assertEquals(Arrays.asList("show"), platform.requests);
+        assertFalse(controller.isDesiredVisible());
+        assertTrue(platform.requests.isEmpty());
         assertFalse(store.isSoftKeyboardIntent(sessionB));
     }
 
     @Test
-    public void offSwitchDoesNotForceKeyboardForUnfocusedOpenPanel() {
+    public void offSwitchWithHiddenKeyboardCollapsesUnfocusedOpenPanel() {
         store.setSoftKeyboardVisibleIntent(false);
         store.setSoftKeyboardIntent(sessionB, true);
         store.setVisible(sessionB.mHandle, true);
@@ -187,10 +189,32 @@ public class ImeStateControllerTest {
         controller = new ImeStateController(platform, store);
 
         long token = controller.beginSwitch(sessionB);
+        assertFalse(controller.resolvePanelVisibleForSwitch(sessionB, true));
+        assertFalse(controller.shouldFocusInputPanelOnSwitch(sessionB, true, false));
         assertFalse(controller.onSwitchTargetReady(token, targetView));
 
         assertFalse(controller.isDesiredVisible());
         assertTrue(platform.requests.isEmpty());
+    }
+
+    @Test
+    public void offSwitchWithVisibleKeyboardKeepsFocusedOpenPanel() {
+        store.setSoftKeyboardVisibleIntent(true);
+        store.setSoftKeyboardIntent(sessionB, false);
+        store.setVisible(sessionB.mHandle, true);
+        store.setFocusOnInput(sessionB, true);
+        platform.followTabSwitch = false;
+        platform.imeVisible = true;
+        controller = new ImeStateController(platform, store);
+
+        long token = controller.beginSwitch(sessionB);
+        assertTrue(controller.resolvePanelVisibleForSwitch(sessionB, true));
+        assertTrue(controller.shouldFocusInputPanelOnSwitch(sessionB, true, true));
+        assertFalse(controller.onSwitchTargetReady(token, targetView));
+
+        assertTrue(controller.isDesiredVisible());
+        assertTrue(platform.requests.isEmpty());
+        assertFalse(store.isSoftKeyboardIntent(sessionB));
     }
 
     @Test
@@ -221,6 +245,110 @@ public class ImeStateControllerTest {
         long token = controller.beginSwitch(sessionB);
         assertFalse(controller.onSwitchTargetReady(token, targetView));
 
+        assertFalse(controller.isDesiredVisible());
+        assertTrue(platform.requests.isEmpty());
+    }
+
+    @Test
+    public void onSwitchWithHiddenKeyboardCollapsesOpenPanelInsteadOfShowingKeyboard() {
+        store.setSoftKeyboardVisibleIntent(false);
+        store.setSoftKeyboardIntent(sessionB, false);
+        store.setVisible(sessionB.mHandle, true);
+        store.setFocusOnInput(sessionB, false);
+        platform.followTabSwitch = true;
+        platform.imeVisible = false;
+        controller = new ImeStateController(platform, store);
+
+        long token = controller.beginSwitch(sessionB);
+        assertFalse(controller.resolvePanelVisibleForSwitch(sessionB, true));
+        assertFalse(controller.shouldFocusInputPanelOnSwitch(sessionB, true, false));
+        assertFalse(controller.onSwitchTargetReady(token, targetView));
+
+        assertFalse(controller.isDesiredVisible());
+        assertTrue(platform.requests.isEmpty());
+    }
+
+    @Test
+    public void onSwitchWithVisibleKeyboardAlwaysFocusesOpenPanel() {
+        store.setSoftKeyboardVisibleIntent(false);
+        store.setSoftKeyboardIntent(sessionB, true);
+        store.setVisible(sessionB.mHandle, true);
+        store.setFocusOnInput(sessionB, false);
+        platform.followTabSwitch = true;
+        platform.imeVisible = false;
+        controller = new ImeStateController(platform, store);
+
+        long token = controller.beginSwitch(sessionB);
+        assertTrue(controller.resolvePanelVisibleForSwitch(sessionB, true));
+        assertTrue(controller.shouldFocusInputPanelOnSwitch(sessionB, true, false));
+        assertTrue(controller.onSwitchTargetReady(token, targetView));
+
+        assertTrue(controller.isDesiredVisible());
+        assertEquals(Arrays.asList("show"), platform.requests);
+    }
+
+    @Test
+    public void openPanelFocusPolicyFollowsKeyboardRestorationMode() {
+        store.setVisible(sessionA.mHandle, true);
+        store.setSoftKeyboardIntent(sessionA, true);
+        platform.followTabSwitch = true;
+        controller = new ImeStateController(platform, store);
+        assertTrue(controller.shouldFocusInputPanelOnSwitch(sessionA, true, false));
+        assertTrue(controller.shouldFocusInputPanelOnSwitch(sessionA, true, true));
+        assertFalse(controller.shouldFocusInputPanelOnSwitch(sessionA, false, true));
+
+        store.setSoftKeyboardIntent(sessionA, false);
+        assertFalse(controller.shouldFocusInputPanelOnSwitch(sessionA, true, true));
+
+        platform.followTabSwitch = false;
+        assertFalse(controller.shouldFocusInputPanelOnSwitch(sessionA, true, false));
+        assertTrue(controller.shouldFocusInputPanelOnSwitch(sessionA, true, true));
+    }
+
+    @Test
+    public void onOverviewSelectionClearsTargetMemoryForLaterSwitchBack() {
+        store.setSoftKeyboardVisibleIntent(true); // keyboard was open before the overview
+        store.setSoftKeyboardIntent(sessionA, true);
+        store.setVisible(sessionA.mHandle, true);
+        store.setFocusOnInput(sessionA, true);
+        platform.followTabSwitch = true;
+        platform.imeVisible = false; // overview hid the keyboard
+        platform.overviewRestoring = true;
+        controller = new ImeStateController(platform, store);
+
+        long overviewToken = controller.beginSwitch(sessionA);
+        assertFalse(controller.onSwitchTargetReady(overviewToken, targetView));
+
+        assertFalse(controller.isDesiredVisible());
+        assertFalse(store.isSoftKeyboardVisibleIntent());
+        assertFalse(store.isSoftKeyboardIntent(sessionA));
+        assertFalse(store.isVisible(sessionA.mHandle));
+        assertFalse(store.isFocusOnInput(sessionA));
+
+        // A later ordinary switch back to the same terminal must not resurrect the keyboard.
+        platform.overviewRestoring = false;
+        long laterToken = controller.beginSwitch(sessionA);
+        assertFalse(controller.onSwitchTargetReady(laterToken, targetView));
+        assertFalse(controller.isDesiredVisible());
+        assertTrue(platform.requests.isEmpty());
+    }
+
+    @Test
+    public void offOverviewSelectionClearsFocusedPanelForLaterSwitchBack() {
+        store.setSoftKeyboardVisibleIntent(true);
+        store.setVisible(sessionA.mHandle, true);
+        store.setFocusOnInput(sessionA, true);
+        platform.followTabSwitch = false;
+        platform.imeVisible = false;
+        platform.overviewRestoring = true;
+        controller = new ImeStateController(platform, store);
+
+        long overviewToken = controller.beginSwitch(sessionA);
+        assertFalse(controller.onSwitchTargetReady(overviewToken, targetView));
+
+        platform.overviewRestoring = false;
+        long laterToken = controller.beginSwitch(sessionA);
+        assertFalse(controller.onSwitchTargetReady(laterToken, targetView));
         assertFalse(controller.isDesiredVisible());
         assertTrue(platform.requests.isEmpty());
     }
@@ -1008,6 +1136,60 @@ public class ImeStateControllerTest {
         assertEquals(1, platform.structuralPosts.size());
         platform.structuralPosts.remove(0).run();
         assertEquals(Arrays.asList("show"), platform.requests);
+    }
+
+    @Test
+    public void restorePanelVisibilityFollowsEffectiveKeyboardVisibility() {
+        store.setSoftKeyboardVisibleIntent(false);
+        controller = new ImeStateController(platform, store);
+
+        assertFalse(controller.resolvePanelVisibleForRestore(true, false));
+        assertTrue(controller.resolvePanelVisibleForRestore(true, true));
+        assertFalse(controller.resolvePanelVisibleForRestore(false, true));
+    }
+
+    @Test
+    public void collapsePanelForHiddenKeyboardClearsVisibilityAndFocusOnly() {
+        store.saveInput(sessionA.mHandle, "draft");
+        store.setVisible(sessionA.mHandle, true);
+        store.setFocusOnInput(sessionA, true);
+        store.setSoftKeyboardIntent(sessionA, true);
+        controller = new ImeStateController(platform, store);
+
+        controller.collapsePanelForHiddenKeyboard(sessionA);
+
+        assertTrue(store.hasVisible(sessionA.mHandle));
+        assertFalse(store.isVisible(sessionA.mHandle));
+        assertFalse(store.isFocusOnInput(sessionA));
+        assertEquals("draft", store.getInputText(sessionA.mHandle));
+        assertTrue(store.isSoftKeyboardIntent(sessionA));
+    }
+
+    @Test
+    public void nonSwitchPanelStateIsCollapsedWhenKeyboardIsDesiredHidden() {
+        store.setSoftKeyboardVisibleIntent(false);
+        controller = new ImeStateController(platform, store);
+
+        assertFalse(controller.resolvePanelVisibleForState(sessionA, true));
+        assertFalse(controller.resolvePanelVisibleForState(sessionA, false));
+
+        controller.setDesiredVisibleForRestore(true);
+        assertTrue(controller.resolvePanelVisibleForState(sessionA, true));
+        assertFalse(controller.resolvePanelVisibleForState(sessionA, false));
+    }
+
+    @Test
+    public void activeSwitchPanelStateDelegatesToSwitchPolicy() {
+        store.setSoftKeyboardVisibleIntent(false);
+        store.setSoftKeyboardIntent(sessionB, true);
+        platform.followTabSwitch = true;
+        controller = new ImeStateController(platform, store);
+
+        controller.beginSwitch(sessionB);
+        assertTrue(controller.resolvePanelVisibleForState(sessionB, true));
+        controller.cancelSwitch();
+        // Outside the transaction the stale global desired state is still hidden.
+        assertFalse(controller.resolvePanelVisibleForState(sessionB, true));
     }
 
     @Test

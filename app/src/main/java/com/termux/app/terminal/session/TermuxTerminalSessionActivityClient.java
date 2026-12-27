@@ -1,6 +1,7 @@
 package com.termux.app.terminal.session;
 
 import com.termux.app.terminal.io.ImeStateController;
+import com.termux.app.terminal.io.SessionUiStateStore;
 import com.termux.app.TermuxAppConstants;
 
 import android.annotation.SuppressLint;
@@ -1129,6 +1130,16 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // Resume restore owns focus/IME for this landing; do not leave its transaction open.
             // Non-deferred landings already applied the panel/focus/IME hand-off in
             // applyPageSelectionInputsEarly(), so only this resume-deferred case runs here.
+            // If the keyboard will stay hidden, collapse the remembered panel now so it never
+            // sits on screen without its keyboard while the restore waits for layout/focus.
+            final SessionUiStateStore store = mActivity.getTextInputState();
+            final ImeStateController imeController = mActivity.getImeController();
+            if (imeController != null && store.hasVisible(p.session.mHandle)
+                    && !imeController.resolvePanelVisibleForRestore(
+                        store.isVisible(p.session.mHandle),
+                        store.isSoftKeyboardIntent(p.session))) {
+                imeController.collapsePanelForHiddenKeyboard(p.session);
+            }
             mActivity.applyTextInputVisibilityForSession(p.session, false);
             mActivity.cancelTabSwitchInputTransactionFor(p.session);
         } else if (p.deferInputHandoff) {

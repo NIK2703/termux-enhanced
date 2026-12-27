@@ -2016,7 +2016,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // .465, platform SHOW at .494). SOFT_INPUT_STATE_ALWAYS_HIDDEN makes the platform skip
         // the auto-show entirely. When the intent says the keyboard should come back, make
         // sure the window state allows showing instead.
-        final boolean kbIntentEarly = mTextInputState.isSoftKeyboardIntent(getCurrentSession());
+        final TerminalSession current = getCurrentSession();
+        final boolean kbIntentEarly = mTextInputState.isSoftKeyboardIntent(current);
         if (kbIntentEarly) {
             KeyboardUtils.setSoftInputModeAdjustResize(this);
         } else {
@@ -2030,20 +2031,36 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (!willRestoreKeyboard) {
             return;
         }
-        // Restore the pre-background focus target clobbered by the client above.
-        setFocusOnInputForCurrentSession(resumeFocusWasOnInput);
-
         // Capture the keyboard intent NOW — before any insets churn of the resume frames can
         // overwrite it (the controller classifies restore-time events as RESTORE, but keep the
         // read here too). Per-session memory first: THIS session's own "keyboard
         // was open" record; the global flag is only the fallback for sessions without one.
         final boolean kbIntent = mTextInputState.isSoftKeyboardIntent(currentSession);
+        if (mImeController != null) {
+            // Never restore an open input panel when the keyboard comes back hidden: the panel
+            // and keyboard are coupled, so a hidden keyboard collapses the remembered panel.
+            if (!mImeController.resolvePanelVisibleForRestore(
+                    isSessionPanelVisible(currentSession), kbIntent)) {
+                mImeController.collapsePanelForHiddenKeyboard(currentSession);
+                resumeFocusWasOnInput = false;
+            }
+        }
+        // Restore the pre-background focus target clobbered by the client above.
+        setFocusOnInputForCurrentSession(resumeFocusWasOnInput);
+
         // Slot + text ONLY, no focus/IME: focus and keyboard are driven exclusively by
         // runKeyboardRestore(), which waits for a clean toolbar re-layout (fixes the cached
         // zero-height measure).
         applyTextInputVisibilityForSession(currentSession, false, kbIntent);
         reassertPanelLayout();
         scheduleKeyboardRestoreForResumedSession(kbIntent);
+    }
+
+    /** Stored panel visibility for a specific session (no fallback to another session). */
+    private boolean isSessionPanelVisible(@Nullable TerminalSession session) {
+        return session != null && mTextInputState.hasVisible(session.mHandle)
+                ? mTextInputState.isVisible(session.mHandle)
+                : isTextInputVisible();
     }
 
     private void resumeOverview(boolean overviewShowing) {
@@ -2290,7 +2307,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         }
         final TerminalSession session = getCurrentSession();
         final boolean panelVisible = isTextInputVisible();
-        final boolean focusOnInput = panelVisible && mTextInputState.isFocusOnInput(session);
+        final boolean focusOnInput = mImeController != null
+                ? mImeController.shouldFocusInputPanelOnSwitch(session, panelVisible,
+                        mTextInputState.isFocusOnInput(session))
+                : panelVisible && mTextInputState.isFocusOnInput(session);
         final View target = focusOnInput
                 ? getTerminalToolbarTextInput()
                 : getActiveTerminalView();
@@ -2321,11 +2341,23 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                         || mTextInputState.isSoftKeyboardIntent(session));
 
             final boolean desiredVisible = kbIntentNow && !kbDisabled;
-            target.requestFocus();
+            View finalTarget = target;
+            if (!desiredVisible && (isTextInputVisible() || isTextInputPanelOnScreen())) {
+                // A hide that landed while the restore was waiting for layout wins: collapse the
+                // panel so the hidden keyboard never leaves an open panel behind.
+                collapseTextInputForHiddenKeyboard(session);
+                final View terminalView = getActiveTerminalView();
+                if (terminalView != null) {
+                    finalTarget = terminalView;
+                }
+            } else if (focusOnInput) {
+                mTextInputState.setFocusOnInput(session, true);
+            }
+            finalTarget.requestFocus();
             if (mImeController != null) {
                 // The restore path is its own explicit owner (Cause.RESTORE), not a switch-policy
                 // decision and not a user tap.
-                mImeController.applyRestore(target, desiredVisible);
+                mImeController.applyRestore(finalTarget, desiredVisible);
             }
             mPendingKeyboardRestore = false;
             mRestoringKeyboard = false;
@@ -7520,7 +7552,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         mPressOnInputPanel = isTouchInside(getTextInputPanelContainer(), x, y)
             || isTouchInside(getFloatingButton(), x, y)
             || isTouchInside(mInputPanelActions, x, y);
+        final TerminalView activeTerminal = getActiveTerminalView();
+        final View scrollToBottomButton = activeTerminal != null
+                ? activeTerminal.getScrollToBottomButtonView() : null;
         mPressKeepsPanel = mPressOnInputPanel
+            // The scrollbar's scroll-to-bottom button is a terminal control like the thumb:
+            // pressing it scrolls the view and must leave the input panel open.
+            || isTouchInside(scrollToBottomButton, x, y)
             || isTouchInside(getSessionTabsContainer(), x, y)
             // The overview covers the whole content area while open; a tap on it must not be
             // mistaken for a tap outside the input panel.
@@ -7865,30 +7903,58 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * Bring back a panel that was open before the overview, with its saved text and caret.
      *
      * <p>Does not move focus and does not show the IME: the overview's normal focus restore (or
-     * the session switch that follows) remains the single owner of both, so a panel that was open
-     * with the keyboard down does not pop the keyboard merely because the overview was opened.</p>
+     * the session switch that follows) remains the single owner of both.</p>
      */
     public void restoreTextInputPanelAfterOverview() {
         restoreTextInputPanelAfterOverview(true);
     }
 
+    public void restoreTextInputPanelAfterOverview(boolean fadeControls) {
+        restoreTextInputPanelAfterOverview(fadeControls, true);
+    }
+
     /**
      * As {@link #restoreTextInputPanelAfterOverview()}, but optionally leaves the controls at
-     * their current alpha. The add-button-to-terminal close uses this so its own post-overlay
-     * fade is the only one: restoring the panel and immediately fading it in here, then fading it
-     * again after the pager settles, would flash the panel at zero alpha twice.
+     * their current alpha and takes the keyboard state the overview is returning to. The
+     * add-button-to-terminal close uses this so its own post-overlay fade is the only one:
+     * restoring the panel and immediately fading it in here, then fading it again after the
+     * pager settles, would flash the panel at zero alpha twice.
+     *
+     * <p>When the keyboard is returning hidden, an open panel is collapsed instead of restored,
+     * so the overview return never leaves a panel on screen without its keyboard.</p>
      */
-    public void restoreTextInputPanelAfterOverview(boolean fadeControls) {
+    @Override
+    public void restoreTextInputPanelAfterOverview(boolean fadeControls, boolean showKeyboard) {
         final View container = findViewById(R.id.terminal_toolbar_text_input_container);
         if (container == null) {
             return;
         }
         // The current session owns the answer: it may have changed while the overview was open.
-        // Do nothing when its panel is closed, or when the panel is already on screen.
-        if (!isTextInputVisible() || isTextInputPanelOnScreen()) {
+        final TerminalSession session = getCurrentSession();
+        final boolean storedVisible = isTextInputVisible();
+        final boolean effectiveVisible = mImeController != null
+                ? mImeController.resolvePanelVisibleForRestore(storedVisible, showKeyboard)
+                : storedVisible && showKeyboard;
+        if (!effectiveVisible) {
+            if (storedVisible || isTextInputPanelOnScreen()) {
+                if (mImeController != null) {
+                    mImeController.collapsePanelForHiddenKeyboard(session);
+                } else if (session != null) {
+                    mTextInputState.setVisible(session.mHandle, false);
+                    mTextInputState.setFocusOnInput(session, false);
+                }
+                setTextInputPanelVisible(false);
+            }
+            updateToggleTextInputButtonIcon();
+            if (fadeControls) {
+                fadeInOverviewFloatingControls();
+            }
             return;
         }
-        final TerminalSession session = getCurrentSession();
+        // Do nothing when the panel is already on screen.
+        if (!storedVisible || isTextInputPanelOnScreen()) {
+            return;
+        }
         if (session != null) {
             mTextInputState.setVisible(session.mHandle, true);
         }
@@ -7898,6 +7964,36 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (fadeControls) {
             fadeInOverviewFloatingControls();
         }
+    }
+
+    /**
+     * Collapse the current input panel because the keyboard is intentionally kept hidden
+     * (for example the hide-on-startup policy). Clears the remembered panel visibility/focus and
+     * hides the live panel view while preserving the saved draft text.
+     */
+    public void collapseInputPanelForHiddenKeyboard() {
+        final TerminalSession session = getCurrentSession();
+        final boolean storedVisible = session != null
+                && mTextInputState.hasVisible(session.mHandle)
+                && mTextInputState.isVisible(session.mHandle);
+        if (!storedVisible && !isTextInputPanelOnScreen()) {
+            return;
+        }
+        collapseTextInputForHiddenKeyboard(session);
+    }
+
+    /**
+     * Collapse the input panel because no keyboard is coming back. Clears both the remembered
+     * visibility/focus and the live panel view, preserving the saved draft text.
+     */
+    private void collapseTextInputForHiddenKeyboard(@Nullable TerminalSession session) {
+        if (mImeController != null) {
+            mImeController.collapsePanelForHiddenKeyboard(session);
+        } else if (session != null) {
+            mTextInputState.setVisible(session.mHandle, false);
+            mTextInputState.setFocusOnInput(session, false);
+        }
+        applyTextInputVisibilityForSession(session, false);
     }
 
     /**
@@ -8134,10 +8230,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private boolean resolveTextInputVisible(@Nullable TerminalSession session,
                                             @NonNull View textInputContainer) {
+        boolean visible;
         if (session != null && mTextInputState.hasVisible(session.mHandle)) {
-            return mTextInputState.isVisible(session.mHandle);
+            visible = mTextInputState.isVisible(session.mHandle);
+        } else {
+            visible = isTextInputVisible();
         }
-        return isTextInputVisible();
+        if (mImeController != null) {
+            visible = mImeController.resolvePanelVisibleForState(session, visible);
+        }
+        return visible;
     }
 
     private void recordTextInputVisible(@Nullable TerminalSession session, boolean visible) {
@@ -8153,7 +8255,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * by the controller using the transaction's mode.
      */
     private void applyFocusPlanForSession(@Nullable TerminalSession session, boolean panelVisible) {
-        final boolean panelTarget = panelVisible && isFocusOnInputForSession(session);
+        final boolean panelTarget = mImeController != null
+                ? mImeController.shouldFocusInputPanelOnSwitch(session, panelVisible,
+                        isFocusOnInputForSession(session))
+                : panelVisible && isFocusOnInputForSession(session);
         final long token = mImeController != null ? mImeController.getSwitchToken() : 0L;
 
         if (panelTarget) {
@@ -8165,6 +8270,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 if (mImeController != null && token != mImeController.getSwitchToken()) {
                     return;
                 }
+                mTextInputState.setFocusOnInput(session, true);
                 textInput.requestFocus();
                 if (mImeController != null) {
                     mImeController.onSwitchTargetReady(token, textInput);
@@ -8215,7 +8321,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
         final TerminalSession current = getCurrentSession();
-        final boolean panelTarget = isTextInputVisible() && isFocusOnInputForSession(current);
+        final boolean panelTarget = mImeController != null
+                ? mImeController.shouldFocusInputPanelOnSwitch(current, isTextInputVisible(),
+                        isFocusOnInputForSession(current))
+                : isTextInputVisible() && isFocusOnInputForSession(current);
         if (mImeController != null && mImeController.isSwitchActive()
                 && mImeController.isSwitchTarget(current) && !panelTarget) {
             final long token = mImeController.getSwitchToken();
@@ -8225,7 +8334,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                         || !view.isAttachedToWindow()) {
                     return;
                 }
-                if (isTextInputVisible() && isFocusOnInputForSession(getCurrentSession())) {
+                if (mImeController.shouldFocusInputPanelOnSwitch(getCurrentSession(),
+                        isTextInputVisible(), isFocusOnInputForSession(getCurrentSession()))) {
                     return;
                 }
                 setFocusOnInputForCurrentSession(false);

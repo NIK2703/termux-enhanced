@@ -150,7 +150,7 @@ public interface OverviewHost {
 
     void restoreSoftKeyboardForOverview(@Nullable View target, boolean showKeyboard);
 
-    void restoreTextInputPanelAfterOverview(boolean fadeControls);
+    void restoreTextInputPanelAfterOverview(boolean fadeControls, boolean showKeyboard);
 
     View prepareExtraKeysPanelForOverview();
 
