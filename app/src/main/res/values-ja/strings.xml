@@ -425,6 +425,10 @@
     <string name="terminal_haptic_feedback_title">触覚フィードバック</string>
     <string name="terminal_haptic_overview_card_hover_title">概要モードでターミナルカードにカーソルを合わせたとき</string>
     <string name="terminal_haptic_scrollbar_mark_title">スクロールバーのつまみをドラッグしてマークを通過したとき</string>
+    <string name="terminal_scrollbar_marks_mode_title">出力内のコマンド位置を示すスクロールバーのマーク</string>
+    <string name="terminal_scrollbar_marks_mode_show">表示</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">スクロールバーをスクロールしている間のみ</string>
+    <string name="terminal_scrollbar_marks_mode_hide">非表示</string>
     <string name="terminal_haptic_long_press_arrow_step_title">ターミナルでの矢印ジェスチャーのステップ幅</string>
 <string name="terminal_haptic_tab_strip_scroll_title">タブパネルをスクロールしてターミナルを切替</string>
 

@@ -335,6 +335,10 @@
     <string name="terminal_haptic_feedback_title">হ্যাপটিক ফিডব্যাক</string>
     <string name="terminal_haptic_overview_card_hover_title">ওভারভিউতে টার্মিনাল কার্ডের উপরে হোভার করলে</string>
     <string name="terminal_haptic_scrollbar_mark_title">স্ক্রলবারের থাম্ব টানার সময় একটি চিহ্ন অতিক্রম করলে</string>
+    <string name="terminal_scrollbar_marks_mode_title">স্ক্রলবারের জন্য আউটপুটে কমান্ডের অবস্থানের চিহ্ন</string>
+    <string name="terminal_scrollbar_marks_mode_show">দেখান</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">শুধুমাত্র স্ক্রলবার স্ক্রল করার সময়</string>
+    <string name="terminal_scrollbar_marks_mode_hide">লুকান</string>
     <string name="terminal_haptic_long_press_arrow_step_title">টার্মিনালে তীর জেসচারের ধাপ</string>
     <string name="terminal_haptic_tab_strip_scroll_title">ট্যাব প্যানেল স্ক্রল করার সময় টার্মিনাল পরিবর্তন</string>
     <string name="bell_character_title">বেলের আচরণ</string>

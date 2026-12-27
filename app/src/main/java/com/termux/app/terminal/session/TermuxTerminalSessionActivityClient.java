@@ -313,6 +313,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         // the scheme's own pass instead of by a second one.
         applyTerminalFontSizeToAllViews();
         checkForFontAndColors();
+        // Scrollbar mark visibility (and its colour once the new scheme is applied) is read
+        // from preferences per view, so a styling reload must push it into every bound page.
+        forEachBoundTerminalView(TerminalView::refreshScrollbarMarks);
 
         TermuxService service = mActivity.getTermuxService();
         if (service != null) {

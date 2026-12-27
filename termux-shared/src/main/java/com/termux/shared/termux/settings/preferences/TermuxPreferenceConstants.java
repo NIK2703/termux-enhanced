@@ -602,6 +602,20 @@ public final class TermuxPreferenceConstants {
             VALUE_TERMINAL_LONG_PRESS_DRAG_ACTION_TEXT_SELECTION;
 
         /**
+         * When the OSC 133 command-location marks on the scrollbar track are shown:
+         * {@link #VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_ALWAYS} (always),
+         * {@link #VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_SCROLLING} (only while the scrollbar thumb
+         * is being dragged), or {@link #VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_HIDDEN} (never).
+         * Defaults to always, matching the original behaviour.
+         */
+        public static final String KEY_TERMINAL_SCROLLBAR_MARKS_MODE = "terminal-scrollbar-marks-mode";
+        public static final String VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_ALWAYS = "always";
+        public static final String VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_SCROLLING = "scrolling";
+        public static final String VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_HIDDEN = "hidden";
+        public static final String DEFAULT_VALUE_TERMINAL_SCROLLBAR_MARKS_MODE =
+            VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_ALWAYS;
+
+        /**
          * Legacy boolean switches replaced by {@link #KEY_TERMINAL_LONG_PRESS_DRAG_ACTION}.
          * Kept only so existing users' choices can be migrated when the new mode is unset.
          */

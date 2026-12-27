@@ -399,6 +399,10 @@
 <string name="terminal_haptic_feedback_title">Umpan balik haptik</string>
 <string name="terminal_haptic_overview_card_hover_title">Saat kursor diarahkan ke kartu terminal dalam mode ringkasan</string>
 <string name="terminal_haptic_scrollbar_mark_title">Melewati tanda saat menyeret pegangan scrollbar</string>
+    <string name="terminal_scrollbar_marks_mode_title">Tanda lokasi perintah dalam keluaran untuk bilah gulir</string>
+    <string name="terminal_scrollbar_marks_mode_show">Tampilkan</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">Hanya saat menggulir bilah gulir</string>
+    <string name="terminal_scrollbar_marks_mode_hide">Sembunyikan</string>
 <string name="terminal_haptic_long_press_arrow_step_title">Langkah gestur panah di terminal</string>
 <string name="terminal_haptic_tab_strip_scroll_title">Berpindah antar terminal saat menggulir panel tab</string>
 

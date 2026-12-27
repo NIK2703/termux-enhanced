@@ -556,6 +556,10 @@
     <string name="terminal_haptic_feedback_title">Haptic feedback</string>
     <string name="terminal_haptic_overview_card_hover_title">Hovering over a terminal card in overview</string>
     <string name="terminal_haptic_scrollbar_mark_title">Crossing a mark while dragging the scrollbar thumb</string>
+    <string name="terminal_scrollbar_marks_mode_title">Command location marks in output for the scrollbar</string>
+    <string name="terminal_scrollbar_marks_mode_show">Show</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">Only while scrolling the scrollbar</string>
+    <string name="terminal_scrollbar_marks_mode_hide">Hide</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Arrow gesture step in the terminal</string>
     <string name="terminal_haptic_tab_strip_scroll_title">Switching terminals while scrolling the tab panel</string>
 

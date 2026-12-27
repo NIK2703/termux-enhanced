@@ -40,6 +40,8 @@ public final class ScrollbarMarksView extends View {
      */
     private static final int MARKER_ALPHA_IDLE = 0x33;
     private static final int MARKER_ALPHA_DRAGGING = 0x80;
+    /** Idle alpha when the user chose to show marks only while scrolling the scrollbar. */
+    private static final int MARKER_ALPHA_HIDDEN = 0x00;
     /** Matches the prompt-label fade so the ticks and their labels move together. */
     private static final long MARKER_ALPHA_FADE_DURATION_MS = 180L;
 
@@ -54,6 +56,7 @@ public final class ScrollbarMarksView extends View {
     @Nullable
     private ValueAnimator mMarkerAlphaAnimator;
     private boolean mDragging;
+    private boolean mIdleHidden;
 
     private final float mMarkerLengthPx;
 
@@ -101,13 +104,36 @@ public final class ScrollbarMarksView extends View {
         invalidate();
     }
 
-    /** Fades the marks between the idle 20% opacity and the 50% opacity used while dragging. */
-    void setDragging(boolean dragging) {
-        if (mDragging == dragging) {
+    /**
+     * Updates drag emphasis and whether idle marks should be fully transparent. In the
+     * always-visible mode this fades between the idle 20% and dragging 50% opacity; in the
+     * scrolling-only mode the idle target is 0% instead, using the same 180ms transition so
+     * marks fade in on drag start and fade out on drag end instead of disappearing abruptly.
+     *
+     * <p>When no snapshot is published yet (initial bind or a recycled page) the target alpha is
+     * applied immediately, so hidden idle marks never flash before the snapshot arrives.</p>
+     */
+    void setPresentation(boolean dragging, boolean idleHidden) {
+        if (mDragging == dragging && mIdleHidden == idleHidden) {
             return;
         }
         mDragging = dragging;
-        animateMarkerAlpha(dragging ? MARKER_ALPHA_DRAGGING : MARKER_ALPHA_IDLE);
+        mIdleHidden = idleHidden;
+        int target = targetMarkerAlpha();
+        if (mMarks.getRowCount() == 0) {
+            cancelMarkerAlphaAnimator();
+            applyMarkerAlpha(target);
+            invalidate();
+        } else {
+            animateMarkerAlpha(target);
+        }
+    }
+
+    private int targetMarkerAlpha() {
+        if (mDragging) {
+            return MARKER_ALPHA_DRAGGING;
+        }
+        return mIdleHidden ? MARKER_ALPHA_HIDDEN : MARKER_ALPHA_IDLE;
     }
 
     private void animateMarkerAlpha(float target) {
@@ -118,8 +144,7 @@ public final class ScrollbarMarksView extends View {
         ValueAnimator animator = ValueAnimator.ofFloat(mMarkerAlpha, target);
         animator.setDuration(MARKER_ALPHA_FADE_DURATION_MS);
         animator.addUpdateListener(animation -> {
-            mMarkerAlpha = (float) animation.getAnimatedValue();
-            mMarkerColor = markerColorFor(mMarkerBaseColor, Math.round(mMarkerAlpha));
+            applyMarkerAlpha((float) animation.getAnimatedValue());
             invalidate();
         });
         AnimatorUtils.onEnd(animator, animation -> {
@@ -131,6 +156,11 @@ public final class ScrollbarMarksView extends View {
         animator.start();
     }
 
+    private void applyMarkerAlpha(float alpha) {
+        mMarkerAlpha = alpha;
+        mMarkerColor = markerColorFor(mMarkerBaseColor, Math.round(alpha));
+    }
+
     private void cancelMarkerAlphaAnimator() {
         AnimatorUtils.cancel(mMarkerAlphaAnimator);
         mMarkerAlphaAnimator = null;
@@ -140,8 +170,7 @@ public final class ScrollbarMarksView extends View {
     void resetForDetach() {
         cancelMarkerAlphaAnimator();
         mDragging = false;
-        mMarkerAlpha = MARKER_ALPHA_IDLE;
-        mMarkerColor = markerColorFor(mMarkerBaseColor, Math.round(mMarkerAlpha));
+        applyMarkerAlpha(mIdleHidden ? MARKER_ALPHA_HIDDEN : MARKER_ALPHA_IDLE);
         invalidate();
     }
 

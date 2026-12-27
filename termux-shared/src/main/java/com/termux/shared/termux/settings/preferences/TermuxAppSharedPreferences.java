@@ -1273,6 +1273,27 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
         setGenericBoolean(TERMUX_APP.KEY_TERMINAL_HAPTIC_SCROLLBAR_MARK, value);
     }
 
+    /**
+     * When the OSC 133 command-location marks on the scrollbar track are shown: always, only
+     * while scrolling the scrollbar, or never. An unknown value falls back to always so a bad or
+     * future value never silently hides the marks.
+     */
+    public String getTerminalScrollbarMarksMode() {
+        return validOr(getStringByKey(TERMUX_APP.KEY_TERMINAL_SCROLLBAR_MARKS_MODE),
+            TERMUX_APP.DEFAULT_VALUE_TERMINAL_SCROLLBAR_MARKS_MODE,
+            TERMUX_APP.VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_ALWAYS,
+            TERMUX_APP.VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_SCROLLING,
+            TERMUX_APP.VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_HIDDEN);
+    }
+
+    public void setTerminalScrollbarMarksMode(String value) {
+        value = validOr(value, TERMUX_APP.DEFAULT_VALUE_TERMINAL_SCROLLBAR_MARKS_MODE,
+            TERMUX_APP.VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_ALWAYS,
+            TERMUX_APP.VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_SCROLLING,
+            TERMUX_APP.VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_HIDDEN);
+        setGenericString(TERMUX_APP.KEY_TERMINAL_SCROLLBAR_MARKS_MODE, value);
+    }
+
     /** Whether each arrow step from the long-press drag gesture plays a soft haptic tick. */
     public boolean isTerminalHapticLongPressArrowStepEnabled() {
         return getBooleanByKey(TERMUX_APP.KEY_TERMINAL_HAPTIC_LONG_PRESS_ARROW_STEP,

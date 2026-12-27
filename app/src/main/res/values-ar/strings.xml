@@ -420,6 +420,10 @@
     <string name="terminal_haptic_feedback_title">الاستجابة اللمسية</string>
     <string name="terminal_haptic_overview_card_hover_title">التحويم فوق بطاقة طرفية في النظرة العامة</string>
     <string name="terminal_haptic_scrollbar_mark_title">عند عبور علامة أثناء سحب مقبض شريط التمرير</string>
+    <string name="terminal_scrollbar_marks_mode_title">علامات مواقع الأوامر في المخرجات على شريط التمرير</string>
+    <string name="terminal_scrollbar_marks_mode_show">إظهار</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">فقط أثناء تمرير شريط التمرير</string>
+    <string name="terminal_scrollbar_marks_mode_hide">إخفاء</string>
     <string name="terminal_haptic_long_press_arrow_step_title">خطوة إيماءة الأسهم في الطرفية</string>
     <string name="terminal_haptic_tab_strip_scroll_title">التنقل بين الطرفيات أثناء تمرير لوحة علامات التبويب</string>
 

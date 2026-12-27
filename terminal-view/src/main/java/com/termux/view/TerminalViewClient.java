@@ -117,6 +117,23 @@ public interface TerminalViewClient {
         return true;
     }
 
+    /** All OSC 133 command-location marks on the scrollbar track are always shown. */
+    int SCROLLBAR_MARKS_MODE_ALWAYS = 0;
+    /** Marks stay hidden while idle and fade in only while the scrollbar thumb is dragged. */
+    int SCROLLBAR_MARKS_MODE_ONLY_WHILE_SCROLLING = 1;
+    /** Marks are never shown. */
+    int SCROLLBAR_MARKS_MODE_HIDDEN = 2;
+
+    /**
+     * How OSC 133 command-location marks on the scrollbar track should be shown. The terminal
+     * view uses the mode both to select the mark snapshot and to drive the mark overlay's alpha
+     * transitions, so the "only while scrolling" mode can keep the snapshot around and fade the
+     * marks out instead of dropping them abruptly at the end of a drag.
+     */
+    default int getScrollbarMarksMode() {
+        return SCROLLBAR_MARKS_MODE_ALWAYS;
+    }
+
     /**
      * Whether the heavy scroll caches (row pictures, shaped glyph runs and emoji batches) may be
      * used for the given session during vertical scrolling. Returning {@code false} leaves

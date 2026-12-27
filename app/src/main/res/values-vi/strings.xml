@@ -541,6 +541,10 @@
     <string name="terminal_haptic_feedback_title">Phản hồi xúc giác</string>
     <string name="terminal_haptic_overview_card_hover_title">Di chuột qua thẻ terminal trong chế độ tổng quan</string>
     <string name="terminal_haptic_scrollbar_mark_title">Vượt qua một dấu khi kéo con trượt thanh cuộn</string>
+    <string name="terminal_scrollbar_marks_mode_title">Dấu vị trí lệnh trong đầu ra cho thanh cuộn</string>
+    <string name="terminal_scrollbar_marks_mode_show">Hiển thị</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">Chỉ khi cuộn thanh cuộn</string>
+    <string name="terminal_scrollbar_marks_mode_hide">Ẩn</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Bước của cử chỉ mũi tên trong terminal</string>
     <string name="terminal_haptic_tab_strip_scroll_title">Chuyển giữa các terminal khi cuộn thanh thẻ</string>
 

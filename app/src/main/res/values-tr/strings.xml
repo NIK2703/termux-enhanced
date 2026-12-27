@@ -426,6 +426,10 @@
     <string name="terminal_haptic_feedback_title">Dokunsal geri bildirim</string>
     <string name="terminal_haptic_overview_card_hover_title">Genel bakış modunda bir terminal kartının üzerine gelindiğinde</string>
     <string name="terminal_haptic_scrollbar_mark_title">Kaydırma çubuğu tutamacını sürüklerken bir işaret geçildiğinde</string>
+    <string name="terminal_scrollbar_marks_mode_title">Kaydırma çubuğu için çıktıdaki komut konum işaretleri</string>
+    <string name="terminal_scrollbar_marks_mode_show">Göster</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">Yalnızca kaydırma çubuğunu kaydırırken</string>
+    <string name="terminal_scrollbar_marks_mode_hide">Gizle</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Terminalde ok hareketi adımı</string>
     <string name="terminal_haptic_tab_strip_scroll_title">Sekme panelini kaydırırken terminaller arasında geçiş yap</string>
 

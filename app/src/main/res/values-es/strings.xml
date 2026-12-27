@@ -441,6 +441,10 @@
     <string name="terminal_haptic_feedback_title">Respuesta háptica</string>
     <string name="terminal_haptic_overview_card_hover_title">Al pasar el cursor por una tarjeta de terminal en la vista general</string>
     <string name="terminal_haptic_scrollbar_mark_title">Al cruzar una marca mientras se arrastra el deslizador de la barra de desplazamiento</string>
+    <string name="terminal_scrollbar_marks_mode_title">Marcas de posición de comandos en la salida para la barra de desplazamiento</string>
+    <string name="terminal_scrollbar_marks_mode_show">Mostrar</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">Solo al desplazar la barra de desplazamiento</string>
+    <string name="terminal_scrollbar_marks_mode_hide">Ocultar</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Incremento del gesto de flechas en el terminal</string>
     <string name="terminal_haptic_tab_strip_scroll_title">Cambiar de terminal al desplazar el panel de pestañas</string>
 

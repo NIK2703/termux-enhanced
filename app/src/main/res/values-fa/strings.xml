@@ -523,6 +523,10 @@
     <string name="terminal_haptic_feedback_title">بازخورد لمسی</string>
     <string name="terminal_haptic_overview_card_hover_title">عبور انگشت روی کارت ترمینال در نمای کلی</string>
     <string name="terminal_haptic_scrollbar_mark_title">عبور از یک نشانه هنگام کشیدن دستگیره نوار اسکرول</string>
+    <string name="terminal_scrollbar_marks_mode_title">نشانه‌های مکان فرمان‌ها در خروجی برای نوار اسکرول</string>
+    <string name="terminal_scrollbar_marks_mode_show">نمایش</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">فقط هنگام پیمایش نوار اسکرول</string>
+    <string name="terminal_scrollbar_marks_mode_hide">پنهان کردن</string>
     <string name="terminal_haptic_long_press_arrow_step_title">گام حرکت اشاره پیکان در ترمینال</string>
     <string name="terminal_haptic_tab_strip_scroll_title">جابه‌جایی بین ترمینال‌ها هنگام پیمایش پنل برگه‌ها</string>
 

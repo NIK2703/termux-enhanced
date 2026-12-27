@@ -404,6 +404,10 @@
     <string name="terminal_haptic_feedback_title">हैप्टिक फ़ीडबैक</string>
     <string name="terminal_haptic_overview_card_hover_title">अवलोकन में टर्मिनल कार्ड पर कर्सर ले जाने पर</string>
     <string name="terminal_haptic_scrollbar_mark_title">स्क्रॉलबार हैंडल खींचते समय चिह्न पार करने पर</string>
+    <string name="terminal_scrollbar_marks_mode_title">स्क्रॉलबार के लिए आउटपुट में कमांड के स्थानों के चिह्न</string>
+    <string name="terminal_scrollbar_marks_mode_show">दिखाएँ</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">केवल स्क्रॉलबार को स्क्रॉल करते समय</string>
+    <string name="terminal_scrollbar_marks_mode_hide">छिपाएँ</string>
     <string name="terminal_haptic_long_press_arrow_step_title">टर्मिनल में तीर जेस्चर की स्टेप दूरी</string>
     <string name="terminal_haptic_tab_strip_scroll_title">टैब पैनल स्क्रॉल करते समय टर्मिनल बदलें</string>
 

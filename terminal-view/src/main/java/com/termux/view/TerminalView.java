@@ -3533,7 +3533,7 @@ public final class TerminalView extends View {
         if (viewHeight <= 0) {
             return;
         }
-        PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
+        PromptMarksSnapshot snapshot = visibleScrollbarPromptMarks(mTermSession);
         if (snapshot.getRowCount() == 0
                 || snapshot.getTranscriptRows() <= 0
                 || snapshot.getScreenRows() <= 0) {
@@ -3643,7 +3643,7 @@ public final class TerminalView extends View {
         if (viewWidth <= 0 || viewHeight <= 0 || columns <= 0) {
             return;
         }
-        PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
+        PromptMarksSnapshot snapshot = visibleScrollbarPromptMarks(mTermSession);
         int rowCount = snapshot.getRowCount();
         int transcriptRows = snapshot.getTranscriptRows();
         int screenRows = snapshot.getScreenRows();
@@ -3917,7 +3917,7 @@ public final class TerminalView extends View {
         if (mTermSession == null || mEmulator == null) {
             return;
         }
-        PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
+        PromptMarksSnapshot snapshot = visibleScrollbarPromptMarks(mTermSession);
         int count = snapshot.getRowCount();
         int columns = mEmulator.mColumns;
         if (count == 0 || columns <= 0
@@ -5245,8 +5245,14 @@ public final class TerminalView extends View {
         int markColor = emulator != null
             ? emulator.mColors.mCurrentColors[TextStyle.COLOR_INDEX_FOREGROUND]
             : scrollbarMarksBaseColor();
-        target.setMarks(session.getGhosttyPromptMarks(), markColor);
-        target.setDragging(mScrollbarDragging);
+        final int mode = scrollbarMarksMode();
+        final boolean hidden = mode == TerminalViewClient.SCROLLBAR_MARKS_MODE_HIDDEN;
+        // Configure the fresh target before publishing marks so its alpha snaps to the current
+        // state (in particular, a scrolling-only ghost starts fully transparent when idle).
+        target.setPresentation(mScrollbarDragging,
+            mode == TerminalViewClient.SCROLLBAR_MARKS_MODE_ONLY_WHILE_SCROLLING);
+        target.setMarks(hidden ? PromptMarksSnapshot.empty() : session.getGhosttyPromptMarks(),
+            markColor);
     }
 
     /**
@@ -5265,13 +5271,35 @@ public final class TerminalView extends View {
         if (marks == null) {
             return;
         }
-        marks.setDragging(mScrollbarDragging);
-        if (mTermSession == null) {
+        final int mode = scrollbarMarksMode();
+        marks.setPresentation(mScrollbarDragging,
+            mode == TerminalViewClient.SCROLLBAR_MARKS_MODE_ONLY_WHILE_SCROLLING);
+        if (mTermSession == null || mode == TerminalViewClient.SCROLLBAR_MARKS_MODE_HIDDEN) {
             marks.clear();
             return;
         }
         PromptMarksSnapshot snapshot = mTermSession.getGhosttyPromptMarks();
         marks.setMarks(snapshot, scrollbarMarksBaseColor());
+    }
+
+    private int scrollbarMarksMode() {
+        return mClient == null
+            ? TerminalViewClient.SCROLLBAR_MARKS_MODE_ALWAYS
+            : mClient.getScrollbarMarksMode();
+    }
+
+    /**
+     * The prompt-mark snapshot used by prompt labels and mark-crossing feedback. The hidden mode
+     * suppresses them together with the overlay; the scrolling-only mode keeps the snapshot
+     * available so labels and marks can fade out together after a drag ends.
+     */
+    @NonNull
+    private PromptMarksSnapshot visibleScrollbarPromptMarks(@Nullable TerminalSession session) {
+        if (session == null
+                || scrollbarMarksMode() == TerminalViewClient.SCROLLBAR_MARKS_MODE_HIDDEN) {
+            return PromptMarksSnapshot.empty();
+        }
+        return session.getGhosttyPromptMarks();
     }
 
     /** Refresh the mark overlay and repaint any prompt labels currently shown during a drag. */

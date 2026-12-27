@@ -45,6 +45,7 @@ import com.termux.terminal.KeyHandler;
 import com.termux.terminal.TerminalEmulator;
 import com.termux.terminal.TerminalSession;
 import com.termux.view.TerminalView;
+import com.termux.view.TerminalViewClient;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -772,6 +773,23 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
     public boolean shouldHapticOnScrollbarMark() {
         TermuxAppSharedPreferences prefs = getPreferences();
         return prefs == null || prefs.isTerminalHapticScrollbarMarkEnabled();
+    }
+
+    @Override
+    public int getScrollbarMarksMode() {
+        TermuxAppSharedPreferences prefs = getPreferences();
+        final String mode = prefs == null
+            ? TermuxPreferenceConstants.TERMUX_APP.DEFAULT_VALUE_TERMINAL_SCROLLBAR_MARKS_MODE
+            : prefs.getTerminalScrollbarMarksMode();
+        if (TermuxPreferenceConstants.TERMUX_APP
+                .VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_HIDDEN.equals(mode)) {
+            return TerminalViewClient.SCROLLBAR_MARKS_MODE_HIDDEN;
+        }
+        if (TermuxPreferenceConstants.TERMUX_APP
+                .VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_SCROLLING.equals(mode)) {
+            return TerminalViewClient.SCROLLBAR_MARKS_MODE_ONLY_WHILE_SCROLLING;
+        }
+        return TerminalViewClient.SCROLLBAR_MARKS_MODE_ALWAYS;
     }
 
     @Override

@@ -335,6 +335,10 @@
     <string name="terminal_haptic_feedback_title">Feedback aptico</string>
     <string name="terminal_haptic_overview_card_hover_title">Passaggio del cursore su un riquadro del terminale in modalità panoramica</string>
     <string name="terminal_haptic_scrollbar_mark_title">Superamento di un indicatore mentre si trascina il cursore della barra di scorrimento</string>
+    <string name="terminal_scrollbar_marks_mode_title">Indicatori della posizione dei comandi nell\'output per la barra di scorrimento</string>
+    <string name="terminal_scrollbar_marks_mode_show">Mostra</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">Solo mentre si fa scorrere la barra di scorrimento</string>
+    <string name="terminal_scrollbar_marks_mode_hide">Nascondi</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Passo del gesto con frecce nel terminale</string>
     <string name="terminal_haptic_tab_strip_scroll_title">Cambia terminale scorrendo il pannello delle schede</string>
     <string name="bell_character_title">Comportamento del campanello</string>

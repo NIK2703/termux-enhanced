@@ -334,6 +334,7 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
             prefs::setTerminalSelectLineOnLongPressEnabled);
 
         configureLongPressDragActionPreference(prefs);
+        configureScrollbarMarksModePreference(prefs);
 
         configureSeekBarInt(
             TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_LONG_PRESS_ARROW_GESTURE_HORIZONTAL_STEP,
@@ -503,6 +504,64 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
                     updateStyling();
                 }));
         });
+    }
+
+    /**
+     * Radio dialog for when the OSC 133 command-location marks on the scrollbar track are shown.
+     * The selected option is persisted on OK; the row summary follows the current value.
+     */
+    private void configureScrollbarMarksModePreference(@NonNull TermuxAppSharedPreferences prefs) {
+        final Preference pref = findNonPersistentPreference(
+            TermuxPreferenceConstants.TERMUX_APP.KEY_TERMINAL_SCROLLBAR_MARKS_MODE);
+        if (pref == null) {
+            return;
+        }
+        pref.setSummary(scrollbarMarksModeLabelRes(prefs.getTerminalScrollbarMarksMode()));
+
+        setPreferenceClickListenerWithContext(pref, ctx -> {
+            final String[] values = {
+                TermuxPreferenceConstants.TERMUX_APP.VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_ALWAYS,
+                TermuxPreferenceConstants.TERMUX_APP.VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_SCROLLING,
+                TermuxPreferenceConstants.TERMUX_APP.VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_HIDDEN
+            };
+            final CharSequence[] labels = {
+                ctx.getString(R.string.terminal_scrollbar_marks_mode_show),
+                ctx.getString(R.string.terminal_scrollbar_marks_mode_scrolling),
+                ctx.getString(R.string.terminal_scrollbar_marks_mode_hide)
+            };
+            final String currentMode = prefs.getTerminalScrollbarMarksMode();
+            int initialIndex = 0;
+            for (int i = 0; i < values.length; i++) {
+                if (values[i].equals(currentMode)) {
+                    initialIndex = i;
+                    break;
+                }
+            }
+            final int[] selected = { initialIndex };
+            TermuxActivityUtils.showCancelableDialog(new MaterialAlertDialogBuilder(ctx,
+                R.style.ThemeOverlay_TermuxActivity_Dialog)
+                .setTitle(R.string.terminal_scrollbar_marks_mode_title)
+                .setSingleChoiceItems(labels, initialIndex,
+                    (dialog, which) -> selected[0] = which)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    String mode = values[selected[0]];
+                    prefs.setTerminalScrollbarMarksMode(mode);
+                    pref.setSummary(scrollbarMarksModeLabelRes(mode));
+                    updateStyling(false);
+                }));
+        });
+    }
+
+    private static int scrollbarMarksModeLabelRes(String mode) {
+        if (TermuxPreferenceConstants.TERMUX_APP
+                .VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_SCROLLING.equals(mode)) {
+            return R.string.terminal_scrollbar_marks_mode_scrolling;
+        }
+        if (TermuxPreferenceConstants.TERMUX_APP
+                .VALUE_TERMINAL_SCROLLBAR_MARKS_MODE_HIDDEN.equals(mode)) {
+            return R.string.terminal_scrollbar_marks_mode_hide;
+        }
+        return R.string.terminal_scrollbar_marks_mode_show;
     }
 
     private static int longPressDragActionLabelRes(String action) {

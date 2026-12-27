@@ -527,6 +527,10 @@
     <string name="terminal_haptic_feedback_title">Wibracje dotykowe</string>
     <string name="terminal_haptic_overview_card_hover_title">Najechanie na kafelek terminala w trybie przeglądu</string>
     <string name="terminal_haptic_scrollbar_mark_title">Przekroczenie znacznika podczas przeciągania uchwytu paska przewijania</string>
+    <string name="terminal_scrollbar_marks_mode_title">Znaczniki położenia poleceń w danych wyjściowych na pasku przewijania</string>
+    <string name="terminal_scrollbar_marks_mode_show">Pokaż</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">Tylko podczas przewijania paska</string>
+    <string name="terminal_scrollbar_marks_mode_hide">Ukryj</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Krok gestu strzałkami w terminalu</string>
     <string name="terminal_haptic_tab_strip_scroll_title">Przełączanie terminali podczas przewijania panelu kart</string>
 

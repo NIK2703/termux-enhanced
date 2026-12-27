@@ -489,6 +489,10 @@
     <string name="terminal_haptic_feedback_title">Retour haptique</string>
     <string name="terminal_haptic_overview_card_hover_title">Survol d’une carte de terminal dans l’aperçu</string>
     <string name="terminal_haptic_scrollbar_mark_title">Lors du franchissement d’un repère en faisant glisser le curseur de la barre de défilement</string>
+    <string name="terminal_scrollbar_marks_mode_title">Repères de position des commandes dans la sortie pour la barre de défilement</string>
+    <string name="terminal_scrollbar_marks_mode_show">Afficher</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">Uniquement en faisant défiler la barre de défilement</string>
+    <string name="terminal_scrollbar_marks_mode_hide">Masquer</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Incrément du geste avec les flèches dans le terminal</string>
     <string name="terminal_haptic_tab_strip_scroll_title">Changer de terminal en faisant défiler le panneau d’onglets</string>
 

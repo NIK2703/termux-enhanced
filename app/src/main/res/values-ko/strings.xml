@@ -403,6 +403,10 @@
     <string name="terminal_haptic_feedback_title">햅틱 피드백</string>
     <string name="terminal_haptic_overview_card_hover_title">개요 모드에서 터미널 카드 위에 커서를 올릴 때</string>
     <string name="terminal_haptic_scrollbar_mark_title">스크롤바 손잡이를 드래그하는 동안 마크를 지날 때</string>
+    <string name="terminal_scrollbar_marks_mode_title">스크롤바용 출력 내 명령 위치 마크</string>
+    <string name="terminal_scrollbar_marks_mode_show">표시</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">스크롤바를 스크롤하는 동안만</string>
+    <string name="terminal_scrollbar_marks_mode_hide">숨기기</string>
     <string name="terminal_haptic_long_press_arrow_step_title">터미널에서 화살표 제스처가 한 단계 진행될 때</string>
     <string name="terminal_haptic_tab_strip_scroll_title">탭 패널을 스크롤하여 터미널 전환</string>
 

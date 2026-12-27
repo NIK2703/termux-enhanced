@@ -435,6 +435,10 @@
     <string name="terminal_haptic_feedback_title">触觉反馈</string>
     <string name="terminal_haptic_overview_card_hover_title">悬停在概览中的终端卡片上</string>
     <string name="terminal_haptic_scrollbar_mark_title">拖动滚动条滑块越过标记时</string>
+    <string name="terminal_scrollbar_marks_mode_title">输出中命令位置在滚动条上的标记</string>
+    <string name="terminal_scrollbar_marks_mode_show">显示</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">仅在滚动条滚动时</string>
+    <string name="terminal_scrollbar_marks_mode_hide">隐藏</string>
     <string name="terminal_haptic_long_press_arrow_step_title">终端中的箭头手势步进距离</string>
 <string name="terminal_haptic_tab_strip_scroll_title">滚动标签页面板时切换终端</string>
 

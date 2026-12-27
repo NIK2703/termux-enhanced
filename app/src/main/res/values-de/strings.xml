@@ -411,6 +411,10 @@ Der $PREFIX-Pfad ist in den kompilierten Binärdateien von &TERMUX_APP_NAME; fes
     <string name="terminal_haptic_feedback_title">Haptisches Feedback</string>
     <string name="terminal_haptic_overview_card_hover_title">Beim Überfahren einer Terminal-Karte in der Übersicht</string>
     <string name="terminal_haptic_scrollbar_mark_title">Überschreiten einer Markierung beim Ziehen des Scrollbar-Daumens</string>
+    <string name="terminal_scrollbar_marks_mode_title">Positionsmarkierungen von Befehlen in der Ausgabe für die Bildlaufleiste</string>
+    <string name="terminal_scrollbar_marks_mode_show">Anzeigen</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">Nur beim Scrollen der Bildlaufleiste</string>
+    <string name="terminal_scrollbar_marks_mode_hide">Ausblenden</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Schrittweite der Pfeilgeste im Terminal</string>
     <string name="terminal_haptic_tab_strip_scroll_title">Terminalwechsel beim Scrollen der Tableiste</string>
 

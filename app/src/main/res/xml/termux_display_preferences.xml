@@ -332,6 +332,11 @@
             app:valueZeroText="@string/session_overview_preview_throttle_off_value"
             app:iconSpaceReserved="false" />
 
+        <Preference
+            app:key="terminal-scrollbar-marks-mode"
+            app:title="@string/terminal_scrollbar_marks_mode_title"
+            app:iconSpaceReserved="false" />
+
     </PreferenceCategory>
 
     <PreferenceCategory

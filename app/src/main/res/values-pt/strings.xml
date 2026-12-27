@@ -454,6 +454,10 @@
     <string name="terminal_haptic_feedback_title">Feedback tátil</string>
     <string name="terminal_haptic_overview_card_hover_title">Passar o cursor sobre um cartão de terminal na visão geral</string>
     <string name="terminal_haptic_scrollbar_mark_title">Cruzar uma marca ao arrastar o indicador da barra de rolagem</string>
+    <string name="terminal_scrollbar_marks_mode_title">Marcas de localização dos comandos na saída para a barra de rolagem</string>
+    <string name="terminal_scrollbar_marks_mode_show">Mostrar</string>
+    <string name="terminal_scrollbar_marks_mode_scrolling">Somente ao rolar a barra de rolagem</string>
+    <string name="terminal_scrollbar_marks_mode_hide">Ocultar</string>
     <string name="terminal_haptic_long_press_arrow_step_title">Incremento do gesto de setas no terminal</string>
     <string name="terminal_haptic_tab_strip_scroll_title">Alternar entre terminais ao rolar o painel de abas</string>
 
