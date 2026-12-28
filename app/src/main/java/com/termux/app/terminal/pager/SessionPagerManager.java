@@ -17,6 +17,7 @@ import androidx.viewpager2.widget.ViewPager2;
 
 import com.termux.R;
 
+import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import com.termux.app.TermuxActivity;
@@ -1572,7 +1573,24 @@ public final class SessionPagerManager {
         // placeholder would disappear in a single frame instead of fading.
         mTerminalPagerAdapter.fadeOutPlaceholderOverlay();
 
-        mTerminalPagerAdapter.commitPlaceholder(service.getTermuxSessions(), placeholderIndex);
+        final List<TermuxSession> liveSessions = service.getTermuxSessions();
+        final TerminalSession createdTerminalSession = newSession.getTerminalSession();
+        final int createdIndex = service.getIndexOfSession(createdTerminalSession);
+        // The in-place commit is only valid while the live list is still exactly the old pages
+        // plus the placeholder slot now holding the created session. If the list shifted while
+        // the new session was being created (for example the previous session exited), that
+        // position no longer exists: drop the placeholder and reconcile with the live list.
+        final boolean canCommitInPlace = createdIndex == placeholderIndex
+                && liveSessions.size() == placeholderIndex + 1
+                && liveSessions.get(placeholderIndex).getTerminalSession() == createdTerminalSession;
+        if (canCommitInPlace) {
+            mTerminalPagerAdapter.commitPlaceholder(liveSessions, placeholderIndex);
+        } else {
+            if (mTerminalPagerAdapter.isPlaceholderActive()) {
+                mTerminalPagerAdapter.setPlaceholderActive(false);
+            }
+            mTerminalPagerAdapter.syncWithServiceList(liveSessions);
+        }
         withTabsController(tabs -> {
             tabs.setPlaceholderActive(false);
             // Reserve the right edge before the deferred post() bookkeeping. The guard in
@@ -1581,8 +1599,18 @@ public final class SessionPagerManager {
             // 250ms fallback.
             tabs.setEndScrollReserved(true);
         });
-        if (newSession.getTerminalSession() != null) {
-            client.markPendingEndScrollSession(newSession.getTerminalSession());
+        if (createdTerminalSession != null) {
+            client.markPendingEndScrollSession(createdTerminalSession);
+        }
+        final int targetIndex;
+        if (canCommitInPlace) {
+            targetIndex = placeholderIndex;
+        } else {
+            targetIndex = createdIndex >= 0 ? createdIndex
+                    : Math.max(0, service.getTermuxSessionsSize() - 1);
+            // The pager may still be parked on the removed placeholder index; land it on the
+            // created session now so a structural sync cannot leave it out of range.
+            landOnSession(createdTerminalSession, targetIndex, false);
         }
 
         // NOTE: do NOT re-arm the placeholder synchronously here. Re-inserting during the commit
@@ -1593,7 +1621,7 @@ public final class SessionPagerManager {
         // commitPlaceholder() rebinds the ViewHolder carrying the new session via a payloaded
         // notifyItemChanged. Re-arm the placeholder on the next frame, then re-point the active
         // TerminalView and tab highlight once the rebind has landed.
-        final int idx = placeholderIndex;
+        final int idx = targetIndex;
         mTerminalPager.post(() -> {
             // Inserts at idx+1 (right of current) — does NOT move the current page, so no
             // snapToPage rewind. Without it the placeholder stays dropped forever and the next

@@ -597,8 +597,21 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
             // Entries for the removed sessions are dropped in onViewRecycled() when their
             // ViewHolders go back to the pool; nothing positional to clean up here.
             notifyItemRangeRemoved(oldSize - removedCount, removedCount);
+        } else {
+            // Same size: the list can still have changed identity (for example a finished
+            // session was removed and a new one was created before the adapter heard about it).
+            // Rebind from the first mismatching position so no page keeps pointing at a gone
+            // session.
+            for (int i = 0; i < newSize; i++) {
+                if (mSessions.get(i) != serviceSessions.get(i)) {
+                    mSessions = new java.util.ArrayList<>(serviceSessions);
+                    pruneStaleSessionState();
+                    notifyItemRangeChanged(i, newSize - i, PAYLOAD_REBIND);
+                    return;
+                }
+            }
+            // Exactly the same list — nothing to do.
         }
-        // Same size — no structural change; tab titles etc. handled by updateTabs().
     }
 
     /**
@@ -854,6 +867,12 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
             clearPlaceholderBinding(false);
         }
 
+        if (position < 0 || position >= mSessions.size()) {
+            // Stale layout position after a structural update (for example the placeholder slot
+            // was removed while RecyclerView still had a pending bind for it). Never index past
+            // the live session list; the next layout pass will bind the correct page.
+            return;
+        }
         TermuxSession termuxSession = mSessions.get(position);
         TerminalSession session = termuxSession.getTerminalSession();
         if (session == null) {
@@ -1120,6 +1139,12 @@ public final class TerminalPagerAdapter extends RecyclerView.Adapter<TerminalPag
      * placeholder and a new session is committed.
      */
     public void commitPlaceholder(@NonNull List<TermuxSession> serviceSessions, int placeholderIndex) {
+        if (placeholderIndex < 0 || placeholderIndex >= serviceSessions.size()) {
+            // The live session list no longer contains the placeholder slot (the list shifted
+            // while the gesture was settling). Leave the adapter for syncWithServiceList() to
+            // reconcile instead of binding a position that does not exist.
+            return;
+        }
         mSessions = new java.util.ArrayList<>(serviceSessions);
         mPlaceholderActive = false;
         pruneStaleSessionState();
