@@ -71,7 +71,7 @@ public final class DisplayCutoutUtils {
      * share of the system padding. No-op when the window has no display cutout.
      */
     public static void removeCutoutPadding(@NonNull View view, @NonNull WindowInsets insets) {
-        WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
+        WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets, view);
         Insets cutout = compat.getInsets(WindowInsetsCompat.Type.displayCutout());
         if (cutout.left == 0 && cutout.top == 0 && cutout.right == 0 && cutout.bottom == 0) {
             return;

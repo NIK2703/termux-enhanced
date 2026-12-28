@@ -50,6 +50,7 @@ ext.termuxDefaultArm64Cpu = rootProject.ext.termuxArmV8Cpu
 // distinct.
 ext.termuxAbiFileLabel = { abi ->
     if (abi == 'arm64-v8a') {
+        if (rootProject.ext.isTermuxStoreBuildRequested()) return 'armv8a'
         def cpu = rootProject.findProperty('termuxGhosttyArm64Cpu') ?: System.getenv('TERMUX_GHOSTTY_ARM64_CPU') ?: rootProject.findProperty('termuxGhosttyCpu') ?: System.getenv('TERMUX_GHOSTTY_CPU') ?: rootProject.ext.termuxDefaultArm64Cpu
         def cpuText = cpu.toString()
         if (cpuText.contains('v8_4')) return 'armv8.4'
@@ -80,6 +81,38 @@ ext.termuxBuildTargetTaskNames = [
     'assembleArmV8Release' : 'armv8',
     'assembleArmV84Release': 'armv8.4',
 ]
+
+// Store builds use the dedicated `store` Android build type (release payload
+// without READ_LOGS/WRITE_SECURE_SETTINGS and the logcat debug dump) for the
+// four regular ABIs. There is no armv8.4 store target or APK.
+ext.isTermuxStoreBuildTaskName = { value ->
+    def token = value.toString().tokenize(':').last().toLowerCase(Locale.ROOT)
+    return token == 'store'
+        || token == 'assemblestore'
+        || token == 'assemblestorerelease'
+        || token == 'bundlestore'
+        || token == 'collectstorerelease'
+        || token == 'preparestorerelease'
+        || token == 'packagestore'
+        || token == 'installstore'
+        || token.startsWith('assemblestore')
+        || token.startsWith('bundlestore')
+        || token.startsWith('compilestore')
+        || token.startsWith('lintstore')
+        || token.startsWith('teststore')
+        || token.startsWith('connectedstore')
+}
+
+ext.isTermuxStoreBuildRequested = {
+    def configuredValue = rootProject.findProperty('termuxBuildTarget') ?: System.getenv('TERMUX_BUILD_TARGET')
+    if (configuredValue != null
+            && configuredValue.toString().trim().toLowerCase(Locale.ROOT) == 'store') {
+        return true
+    }
+    return rootProject.gradle.startParameter.taskNames.any {
+        rootProject.ext.isTermuxStoreBuildTaskName(it)
+    }
+}
 
 ext.normalizeTermuxBuildTargetName = { value ->
     def key = value.toString().trim().toLowerCase(Locale.ROOT)
@@ -116,12 +149,23 @@ ext.normalizeTermuxBuildTargetName = { value ->
 // Ghostty CPU before the Android variants are configured.
 ext.resolveTermuxBuildTarget = {
     def configuredValue = rootProject.findProperty('termuxBuildTarget') ?: System.getenv('TERMUX_BUILD_TARGET')
-    def configuredTargetName = configuredValue
+    def configuredRaw = configuredValue?.toString()?.trim()
+    def configuredIsStore = configuredRaw?.toLowerCase(Locale.ROOT) == 'store'
+    def configuredTargetName = configuredValue && !configuredIsStore
         ? rootProject.ext.normalizeTermuxBuildTargetName(configuredValue)
         : null
 
     def requestedTaskTokens = rootProject.gradle.startParameter.taskNames
         .collect { it.tokenize(':').last() }
+    def storeTaskRequested = requestedTaskTokens.any {
+        rootProject.ext.isTermuxStoreBuildTaskName(it)
+    }
+    if (configuredIsStore && !storeTaskRequested) {
+        throw new GradleException(
+            "termuxBuildTarget=store requires the store build type task: " +
+                "run assembleStoreRelease or assembleStore."
+        )
+    }
     def taskTargetNames = requestedTaskTokens
         .findAll { rootProject.ext.termuxBuildTargetTaskNames.containsKey(it) }
         .collect { rootProject.ext.termuxBuildTargetTaskNames[it] }
@@ -151,6 +195,17 @@ ext.resolveTermuxBuildTarget = {
             "Multiple ARM build targets requested: ${taskTargetNames.join(', ')}. " +
                 "Run one target at a time."
         )
+    }
+
+    if (storeTaskRequested) {
+        if (configuredTargetName || !taskTargetNames.isEmpty()) {
+            throw new GradleException(
+                "The store target cannot be combined with an ARM target " +
+                    "(${configuredTargetName ?: taskTargetNames.join(', ')}). " +
+                    "Store builds use the armv8a baseline and do not build armv8.4."
+            )
+        }
+        return null
     }
 
     def taskTargetName = taskTargetNames ? taskTargetNames.first() : null
@@ -577,6 +632,79 @@ tasks.register('assembleFullRelease') {
     group = 'build'
     description = 'Alias for assembleRelease'
     dependsOn collectFullRelease
+}
+
+// Store target: the `store` build type removes READ_LOGS and
+// WRITE_SECURE_SETTINGS (and the logcat debug dump) and builds the four
+// regular ABI splits. It deliberately never builds or packages armv8.4.
+def storeReleaseDir = file('app/build/outputs/apk/store')
+def storeReleaseBuildLabel = System.getenv('TERMUX_APK_VERSION_TAG') ?: 'store'
+def storeReleaseApks = [
+    "termux-enhanced_${storeReleaseBuildLabel}_armv8a.apk",
+    "termux-enhanced_${storeReleaseBuildLabel}_armv7.apk",
+    "termux-enhanced_${storeReleaseBuildLabel}_x86.apk",
+    "termux-enhanced_${storeReleaseBuildLabel}_x86_64.apk",
+].collect { it.toString() }
+
+def prepareStoreRelease = tasks.register('prepareStoreRelease') {
+    group = 'build'
+    description = 'Remove stale store APKs before building the store target'
+    doLast {
+        delete fileTree(storeReleaseDir) {
+            include 'termux-enhanced_*.apk', 'termux-enhanced_*.apk.idsig'
+        }
+    }
+}
+
+gradle.projectsEvaluated {
+    project(':app').tasks.named('assembleStore').configure {
+        mustRunAfter prepareStoreRelease
+    }
+    project(':app').tasks.named('packageStore').configure {
+        mustRunAfter prepareStoreRelease
+    }
+}
+
+def collectStoreRelease = tasks.register('collectStoreRelease') {
+    group = 'build'
+    description = 'Build and verify the store release APKs (armv8a, armv7, x86, x86_64; no armv8.4)'
+    dependsOn prepareStoreRelease, ':app:assembleStore'
+
+    doLast {
+        def present = storeReleaseApks.findAll { new File(storeReleaseDir, it).isFile() }
+        def missing = storeReleaseApks - present
+        if (missing) {
+            throw new GradleException("Store release is incomplete; missing: ${missing.join(', ')}")
+        }
+
+        def extra = (storeReleaseDir.listFiles() ?: []).findAll {
+            it.isFile() && it.name.startsWith('termux-enhanced_') &&
+                (it.name.endsWith('.apk') || it.name.endsWith('.apk.idsig')) &&
+                !storeReleaseApks.contains(it.name)
+        }*.name
+        if (extra) {
+            throw new GradleException("Unexpected APKs in the store-release directory: ${extra.join(', ')}")
+        }
+        logger.lifecycle("Store release APKs: ${storeReleaseApks.join(', ')}")
+    }
+}
+
+tasks.register('assembleStoreRelease') {
+    group = 'build'
+    description = 'Build the four store release APKs: armv8a, armv7, x86, x86_64 (no armv8.4)'
+    dependsOn collectStoreRelease
+}
+
+tasks.register('assembleStore') {
+    group = 'build'
+    description = 'Alias for assembleStoreRelease'
+    dependsOn collectStoreRelease
+}
+
+tasks.register('store') {
+    group = 'build'
+    description = 'Alias for assembleStoreRelease'
+    dependsOn collectStoreRelease
 }
 
 // `./gradlew check` keeps running the Android module checks and also runs the

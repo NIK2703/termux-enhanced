@@ -13,6 +13,7 @@ import android.widget.ListView;
 import androidx.appcompat.app.AlertDialog;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.termux.BuildConfig;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.app.TermuxActivityUtils;
@@ -40,6 +41,7 @@ import com.termux.shared.logger.Logger;
 import com.termux.shared.markdown.MarkdownUtils;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.data.TermuxUrlUtils;
+import com.termux.shared.termux.file.TermuxFileUtils;
 import com.termux.shared.view.KeyboardUtils;
 import com.termux.terminal.KeyHandler;
 import com.termux.terminal.TerminalEmulator;
@@ -1695,7 +1697,11 @@ public class TermuxTerminalViewClient extends TermuxTerminalViewClientBase {
                 }
 
                 if (addTermuxDebugInfo) {
-                    String termuxDebugInfo = TermuxUtils.getTermuxDebugMarkdownString(mActivity);
+                    // Store builds omit READ_LOGS (and the logcat dump), so only
+                    // the filesystem stat section is available there.
+                    String termuxDebugInfo = BuildConfig.TERMUX_STORE_BUILD
+                        ? TermuxFileUtils.getTermuxFilesStatMarkdownString(mActivity)
+                        : TermuxUtils.getTermuxDebugMarkdownString(mActivity);
                     if (termuxDebugInfo != null)
                     {
                         reportString.append(MarkdownUtils.SECTION_SEPARATOR).append(termuxDebugInfo);

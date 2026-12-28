@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const testing = std.testing;
 const ghostty = @import("ghostty-vt");
 const ghostty_log = @import("android_log.zig");
@@ -6,6 +7,48 @@ const ghostty_log = @import("android_log.zig");
 // Android Scudo rejects the 8-byte pointers returned by c_allocator's posix_memalign path.
 const native_allocator = std.heap.c_allocator;
 const state_snapshot_continuation_max_bytes = ghostty.apc.Protocol.maxDefaultBytes();
+
+// Zig's std.Io.Threaded uses the lfs64_abi symbols preadv64/pwritev64 on Android
+// (as well as Ghostty's TinyIo positional read path). Bionic only exports those
+// symbols starting with API 24, so on API 21-23 dlopen fails with an unresolved
+// symbol before any Java code can run. Route the calls through the kernel
+// preadv/pwritev syscalls, which are available on all supported Android kernels,
+// and report errors through bionic's errno.
+fn androidCompatSyscallResult(rc: usize) isize {
+    const signed: isize = @bitCast(rc);
+    if (signed < 0 and signed >= -4095) {
+        std.c._errno().* = @intCast(-signed);
+        return -1;
+    }
+    return signed;
+}
+
+fn androidCompatPreadv64(
+    fd: c_int,
+    iov: [*]const std.posix.iovec,
+    iovcnt: c_uint,
+    offset: i64,
+) callconv(.c) isize {
+    const rc = std.os.linux.preadv(fd, iov, @intCast(iovcnt), offset);
+    return androidCompatSyscallResult(rc);
+}
+
+fn androidCompatPwritev64(
+    fd: c_int,
+    iov: [*]const std.posix.iovec_const,
+    iovcnt: c_uint,
+    offset: i64,
+) callconv(.c) isize {
+    const rc = std.os.linux.pwritev(fd, iov, @intCast(iovcnt), offset);
+    return androidCompatSyscallResult(rc);
+}
+
+comptime {
+    if (builtin.abi.isAndroid()) {
+        @export(&androidCompatPreadv64, .{ .name = "preadv64", .linkage = .strong });
+        @export(&androidCompatPwritev64, .{ .name = "pwritev64", .linkage = .strong });
+    }
+}
 
 pub const compression_result_unsupported: i32 = 0;
 pub const compression_result_pending: i32 = 1;

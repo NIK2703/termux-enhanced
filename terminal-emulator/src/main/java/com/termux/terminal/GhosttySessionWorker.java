@@ -14,12 +14,9 @@ import androidx.annotation.Nullable;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.function.IntSupplier;
-import java.util.function.Supplier;
 
 /**
  * A dedicated worker thread for Ghostty-backed terminal sessions.
@@ -170,7 +167,7 @@ final class GhosttySessionWorker extends Thread {
     /** Bumped whenever a resize/reset/restore/screen change invalidates touch geometry. */
     private final java.util.concurrent.atomic.AtomicLong mSelectionGeneration =
         new java.util.concurrent.atomic.AtomicLong();
-    private final java.util.Set<CompletableFuture<String>> mPendingSelectionCopies =
+    private final java.util.Set<TerminalFuture<String>> mPendingSelectionCopies =
         java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
     // Tracing-only delta verification, see verifyPublishedFrame(). Worker thread only.
@@ -468,8 +465,16 @@ final class GhosttySessionWorker extends Thread {
         sendWorkerMessage(MSG_INPUT, items);
     }
 
+    private interface WorkerOperation<T> {
+        T run();
+    }
+
+    private interface IntWorkerOperation {
+        int run();
+    }
+
     @Nullable
-    private Handler workerHandlerForFuture(CompletableFuture<?> future) {
+    private Handler workerHandlerForFuture(TerminalFuture<?> future) {
         Handler handler = getWorkerHandler();
         if (handler == null) {
             future.completeExceptionally(new IllegalStateException("Terminal worker is stopped"));
@@ -481,15 +486,15 @@ final class GhosttySessionWorker extends Thread {
      * Run {@code operation} on the worker and complete the returned future with its result. A
      * stopped worker or a rejected post fails the future instead of leaving it pending.
      */
-    private <T> CompletableFuture<T> postOnWorker(@NonNull Supplier<T> operation) {
-        CompletableFuture<T> future = new CompletableFuture<>();
+    private <T> TerminalFuture<T> postOnWorker(@NonNull WorkerOperation<T> operation) {
+        TerminalFuture<T> future = new TerminalFuture<>();
         Handler handler = workerHandlerForFuture(future);
         if (handler == null) {
             return future;
         }
         boolean queued = handler.post(() -> {
             try {
-                future.complete(operation.get());
+                future.complete(operation.run());
             } catch (RuntimeException error) {
                 future.completeExceptionally(error);
             }
@@ -500,7 +505,7 @@ final class GhosttySessionWorker extends Thread {
         return future;
     }
 
-    CompletableFuture<byte[]> encodeInputSequence(TerminalInputItem[] items) {
+    TerminalFuture<byte[]> encodeInputSequence(TerminalInputItem[] items) {
         return postOnWorker(() -> {
             boolean appendedOutput = appendQueuedOutputBeforeInput();
             try {
@@ -579,8 +584,8 @@ final class GhosttySessionWorker extends Thread {
             mSelectionGeneration.get(), which, column, externalRow, edge));
     }
 
-    CompletableFuture<String> requestSelectionText(int flags) {
-        CompletableFuture<String> future = new CompletableFuture<>();
+    TerminalFuture<String> requestSelectionText(int flags) {
+        TerminalFuture<String> future = new TerminalFuture<>();
         Handler handler = workerHandlerForFuture(future);
         if (handler == null) {
             return future;
@@ -596,7 +601,7 @@ final class GhosttySessionWorker extends Thread {
     }
 
     /** Called from the UI thread when geometry changed synchronously in native content. */
-    CompletableFuture<Integer> scrollToPrompt(int delta) {
+    TerminalFuture<Integer> scrollToPrompt(int delta) {
         return postScrollOperation(() -> handleScrollToPrompt(delta));
     }
 
@@ -606,12 +611,12 @@ final class GhosttySessionWorker extends Thread {
      * compensation, so the result tells it only whether the scroll became mouse input, alternate
      * buffer keys, or a transcript movement.
      */
-    CompletableFuture<Integer> sendScrollEventAwaitingRoute(GhosttyScrollEvent event) {
+    TerminalFuture<Integer> sendScrollEventAwaitingRoute(GhosttyScrollEvent event) {
         return postScrollOperation(() -> handleScrollEvent(event));
     }
 
-    private CompletableFuture<Integer> postScrollOperation(@NonNull IntSupplier operation) {
-        return postOnWorker(operation::getAsInt);
+    private TerminalFuture<Integer> postScrollOperation(@NonNull IntWorkerOperation operation) {
+        return postOnWorker(operation::run);
     }
 
     void sendTerminalFocus(boolean focused) {
@@ -708,7 +713,7 @@ final class GhosttySessionWorker extends Thread {
         }
         if (!mPendingSelectionCopies.isEmpty()) {
             IllegalStateException stopped = new IllegalStateException("Terminal worker is stopped");
-            for (CompletableFuture<String> future : mPendingSelectionCopies.toArray(new CompletableFuture[0])) {
+            for (TerminalFuture<String> future : mPendingSelectionCopies.toArray(new TerminalFuture[0])) {
                 future.completeExceptionally(stopped);
             }
             mPendingSelectionCopies.clear();
@@ -772,8 +777,8 @@ final class GhosttySessionWorker extends Thread {
         return mPublishedFrameCount;
     }
 
-    private <T> CompletableFuture<T> requestOnWorker(int what) {
-        CompletableFuture<T> future = new CompletableFuture<>();
+    private <T> TerminalFuture<T> requestOnWorker(int what) {
+        TerminalFuture<T> future = new TerminalFuture<>();
         Handler handler = workerHandlerForFuture(future);
         if (handler != null) {
             handler.obtainMessage(what, future).sendToTarget();
@@ -781,12 +786,12 @@ final class GhosttySessionWorker extends Thread {
         return future;
     }
 
-    CompletableFuture<byte[]> captureStateSnapshot() {
+    TerminalFuture<byte[]> captureStateSnapshot() {
         return requestOnWorker(MSG_CAPTURE_STATE_SNAPSHOT);
     }
 
-    CompletableFuture<Void> restoreStateSnapshot(byte[] snapshot) {
-        CompletableFuture<Void> future = new CompletableFuture<>();
+    TerminalFuture<Void> restoreStateSnapshot(byte[] snapshot) {
+        TerminalFuture<Void> future = new TerminalFuture<>();
         if (snapshot == null || snapshot.length == 0) {
             future.completeExceptionally(new IllegalArgumentException("snapshot must not be empty"));
             return future;
@@ -1544,7 +1549,7 @@ final class GhosttySessionWorker extends Thread {
             + mSession.mHandle + " elapsedMs=" + elapsedMillis);
     }
 
-    private void handleCaptureStateSnapshot(CompletableFuture<byte[]> future) {
+    private void handleCaptureStateSnapshot(TerminalFuture<byte[]> future) {
         boolean appendedOutput = appendQueuedOutputBeforeInput();
         try {
             byte[] snapshot = mContent.captureStateSnapshot();
@@ -2183,7 +2188,7 @@ final class GhosttySessionWorker extends Thread {
         });
     }
 
-    private void handleSelectionCopy(int flags, CompletableFuture<String> future) {
+    private void handleSelectionCopy(int flags, TerminalFuture<String> future) {
         boolean appended = appendQueuedOutputBeforeInput();
         String text = null;
         boolean changed = false;
@@ -2391,9 +2396,9 @@ final class GhosttySessionWorker extends Thread {
 
     private static final class StateSnapshotRestore {
         final byte[] snapshot;
-        final CompletableFuture<Void> future;
+        final TerminalFuture<Void> future;
 
-        StateSnapshotRestore(byte[] snapshot, CompletableFuture<Void> future) {
+        StateSnapshotRestore(byte[] snapshot, TerminalFuture<Void> future) {
             this.snapshot = snapshot;
             this.future = future;
         }
@@ -2482,7 +2487,7 @@ final class GhosttySessionWorker extends Thread {
                     handleCompressScrollback();
                     return;
                 case MSG_CAPTURE_STATE_SNAPSHOT:
-                    handleCaptureStateSnapshot((CompletableFuture<byte[]>) msg.obj);
+                    handleCaptureStateSnapshot((TerminalFuture<byte[]>) msg.obj);
                     break;
                 case MSG_RESTORE_STATE_SNAPSHOT:
                     handleRestoreStateSnapshot((StateSnapshotRestore) msg.obj);
@@ -2514,7 +2519,7 @@ final class GhosttySessionWorker extends Thread {
                     handleSelectionMoveEndpoint((SelectionEndpointRequest) msg.obj);
                     break;
                 case MSG_SELECTION_COPY:
-                    handleSelectionCopy(msg.arg1, (CompletableFuture<String>) msg.obj);
+                    handleSelectionCopy(msg.arg1, (TerminalFuture<String>) msg.obj);
                     break;
                 case MSG_SELECTION_CLEAR_ON_TYPING:
                     handleSelectionClearOnTyping();

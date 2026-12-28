@@ -193,11 +193,26 @@ public final class TermuxBackupUtils {
      * is drained so the process still terminates on its own as long as the kernel schedules it.
      */
     private static boolean waitForExit(@NonNull Process proc) throws InterruptedException {
+        return waitForExit(proc, DU_ESTIMATE_TIMEOUT_SECONDS);
+    }
+
+    private static boolean waitForExit(@NonNull Process proc, long timeoutSeconds)
+            throws InterruptedException {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            return proc.waitFor(DU_ESTIMATE_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            return proc.waitFor(timeoutSeconds, TimeUnit.SECONDS);
         }
-        proc.waitFor();
-        return true;
+        final long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
+        while (true) {
+            try {
+                proc.exitValue();
+                return true;
+            } catch (IllegalThreadStateException stillRunning) {
+                if (System.nanoTime() >= deadlineNanos) {
+                    return false;
+                }
+                Thread.sleep(50);
+            }
+        }
     }
 
     /**
@@ -236,7 +251,7 @@ public final class TermuxBackupUtils {
             boolean exited = waitForExit(proc);
             if (!exited) {
                 proc.destroy();
-                try { proc.waitFor(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) { /* Ignored. */ }
+                try { waitForExit(proc, 5); } catch (InterruptedException ignored) { /* Ignored. */ }
                 return 0;
             }
 
@@ -411,7 +426,7 @@ public final class TermuxBackupUtils {
             return;
         }
         final String filesDir = context.getFilesDir().getAbsolutePath();
-        final String parentDir = context.getDataDir().getAbsolutePath();
+        final String parentDir = context.getApplicationInfo().dataDir;
 
         String[] cmd;
         if (isSystemTar(tarBinary)) {
@@ -507,7 +522,7 @@ public final class TermuxBackupUtils {
                                @Nullable ProgressCallback progress,
                                @Nullable java.util.concurrent.atomic.AtomicBoolean cancelled) {
         final String filesDir = context.getFilesDir().getAbsolutePath();
-        final String parentDir = context.getDataDir().getAbsolutePath();
+        final String parentDir = context.getApplicationInfo().dataDir;
 
         final String tarBinary = requireHealthyTar(context, listener);
         if (tarBinary == null) {

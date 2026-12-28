@@ -173,8 +173,8 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
             throw new IllegalStateException("stringTableBytes must be >= 0");
         }
 
-        int recordBytes = segmentCount * (5 * Integer.BYTES);
-        int expectedBytes = (6 * Integer.BYTES) + recordBytes + stringTableBytes;
+        int recordBytes = segmentCount * (5 * 4);
+        int expectedBytes = (6 * 4) + recordBytes + stringTableBytes;
         if (expectedBytes != mRequiredBytes) {
             throw new IllegalStateException("Unexpected viewport link snapshot size: required="
                 + mRequiredBytes + ", parsed=" + expectedBytes);

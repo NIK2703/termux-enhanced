@@ -22,6 +22,7 @@ import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AlertDialog;
+import androidx.core.content.ContextCompat;
 import androidx.fragment.app.DialogFragment;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -566,7 +567,7 @@ public class SignalPickerDialogFragment extends DialogFragment {
         chip.setCheckedIconVisible(false);
         chip.setEnsureMinTouchTargetSize(false);
         chip.setChipBackgroundColor(ColorStateList.valueOf(
-            context.getColor(R.color.signal_picker_underlay_fill)
+            ContextCompat.getColor(context, R.color.signal_picker_underlay_fill)
         ));
         try {
             java.lang.reflect.Method m = chip.getChipDrawable().getClass().getDeclaredMethod("setChipSurfaceColor", ColorStateList.class);

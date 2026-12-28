@@ -8,12 +8,12 @@ import androidx.annotation.Nullable;
 
 import com.termux.app.TermuxAppConstants;
 import com.termux.shared.logger.Logger;
+import com.termux.terminal.TerminalFuture;
 import com.termux.terminal.TerminalSession;
 
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * Process-local store of serialized Ghostty VT state snapshots.
@@ -68,7 +68,7 @@ public final class TerminalStateSnapshotStore {
             return;
         }
         final String key = session.mHandle;
-        final CompletableFuture<byte[]> future;
+        final TerminalFuture<byte[]> future;
         try {
             future = session.captureStateSnapshot();
         } catch (RuntimeException e) {

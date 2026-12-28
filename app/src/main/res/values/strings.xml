@@ -807,6 +807,7 @@
     <string name="error_bootstrap_download_storage">Insufficient storage. Need at least %1$s free, have %2$s.</string>
     <string name="error_bootstrap_download_https">Only HTTPS URLs are allowed.</string>
     <string name="error_bootstrap_download_http">HTTP %1$d for %2$s</string>
+    <string name="error_bootstrap_download_redirect">Too many or invalid redirects for %1$s</string>
     <string name="error_bootstrap_download_sha_mismatch">SHA-256 mismatch. Expected %1$s, got %2$s</string>
     <string name="error_bootstrap_download_rename">Failed to rename the temporary file</string>
 

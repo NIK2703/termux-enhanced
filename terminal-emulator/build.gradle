@@ -236,6 +236,13 @@ def resolveTermuxGhosttyCpu = { abiConfig, variantConfig = null ->
         return rootProject.ext.termuxArmV84Cpu.toString()
     }
 
+    // Store builds never target armv8.4: ARM64 uses the ARMv8.0-A baseline
+    // even if a shared CPU override is present in the environment.
+    if (variantConfig?.name == 'release' && abiConfig.abi == 'arm64-v8a'
+            && rootProject.ext.isTermuxStoreBuildRequested()) {
+        return abiConfig.defaultCpu.toString()
+    }
+
     def buildTarget = rootProject.ext.resolveTermuxBuildTarget()
     // The release arm64 task always produces the ARMv8.0-A payload. A
     // single-target ARMv8.4 build gets arm64 from the dedicated armv84

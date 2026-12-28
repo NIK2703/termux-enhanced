@@ -10,6 +10,7 @@ import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
 import android.graphics.Rect;
 import android.graphics.drawable.Drawable;
+import android.os.Build;
 import android.os.SystemClock;
 import android.view.View;
 import android.view.animation.AccelerateDecelerateInterpolator;
@@ -439,6 +440,17 @@ public final class TabProgressDrawable extends BaseColorDrawable {
         drawStroke(canvas, bounds, radius);
     }
 
+    private boolean isRtl() {
+        final Drawable.Callback callback = getCallback();
+        if (callback instanceof View) {
+            return ((View) callback).getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            return getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        }
+        return false;
+    }
+
     private float effectiveRadius(Rect bounds) {
         return Math.min(mCornerRadius, Math.min(bounds.width(), bounds.height()) / 2f);
     }
@@ -464,7 +476,7 @@ public final class TabProgressDrawable extends BaseColorDrawable {
         if (alpha == 0 || mTabStatusRadius <= 0f) {
             return;
         }
-        final float left = getLayoutDirection() == View.LAYOUT_DIRECTION_RTL
+        final float left = isRtl()
             ? bounds.right - mTabStatusInset - 2f * mTabStatusRadius
             : bounds.left + mTabStatusInset;
         final float centerX = left + mTabStatusRadius;

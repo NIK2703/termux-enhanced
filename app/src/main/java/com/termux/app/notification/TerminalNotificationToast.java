@@ -295,7 +295,7 @@ public final class TerminalNotificationToast {
      * platform's generic effect when a specific prebaked effect is missing.
      */
     private static boolean playPredefinedTick(@NonNull Vibrator vibrator, boolean error) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return false;
         }
         try {

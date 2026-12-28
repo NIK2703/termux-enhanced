@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Store builds do not request these protected permissions. The features
+         that depend on them (logcat debug dumps and external secure-settings
+         access) are excluded from the store build as well. -->
+    <uses-permission
+        android:name="android.permission.READ_LOGS"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:node="remove" />
+</manifest>

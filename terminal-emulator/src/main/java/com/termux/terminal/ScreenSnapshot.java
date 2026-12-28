@@ -1120,7 +1120,7 @@ public final class ScreenSnapshot extends NativeSnapshotBuffer {
         // must fit in the bytes that remain. No artificial 4096 limit is imposed.
         long headerBytes = (long) placementCount * IMAGE_PLACEMENT_BYTES
             + (long) payloadCount * IMAGE_PAYLOAD_RECORD_BYTES
-            + (long) liveImageCount * Integer.BYTES;
+            + (long) liveImageCount * 4;
         if (headerBytes > buffer.remaining()) {
             throw new IllegalStateException("Image section counts exceed snapshot bytes: placements="
                 + placementCount + " payloads=" + payloadCount + " live=" + liveImageCount

@@ -580,7 +580,12 @@ public final class TerminalPreviewRenderer {
      * background preview rasterizer never share Paint/rect scratch state.
      */
     private static final ThreadLocal<KittyImageLayer> IMAGE_LAYER =
-            ThreadLocal.withInitial(KittyImageLayer::new);
+            new ThreadLocal<KittyImageLayer>() {
+                @Override
+                protected KittyImageLayer initialValue() {
+                    return new KittyImageLayer();
+                }
+            };
 
     /**
      * Density-independent variant of

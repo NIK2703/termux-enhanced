@@ -9,6 +9,7 @@ import androidx.annotation.AnyThread;
 import androidx.annotation.MainThread;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.annotation.RequiresApi;
 
 import com.termux.shared.logger.Logger;
 
@@ -289,6 +290,12 @@ public final class MonetSchemeStore {
     }
 
     private static void readWallpaperLocked(@NonNull Context context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
+            sWallpaperColors = null;
+            sWallpaperId = -1;
+            sWallpaperRead = true;
+            return;
+        }
         try {
             android.app.WallpaperManager wm = android.app.WallpaperManager.getInstance(context);
             sWallpaperColors = wm.getWallpaperColors(android.app.WallpaperManager.FLAG_SYSTEM);
@@ -376,6 +383,9 @@ public final class MonetSchemeStore {
 
         @MainThread
         static synchronized void register(@NonNull Context context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
+                return;
+            }
             if (sListener != null) {
                 return;
             }
@@ -386,6 +396,9 @@ public final class MonetSchemeStore {
 
         @MainThread
         static synchronized void unregister(@NonNull Context context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) {
+                return;
+            }
             if (sListener == null) {
                 return;
             }
@@ -402,6 +415,7 @@ public final class MonetSchemeStore {
         private WallpaperListenerHolder() {}
     }
 
+    @RequiresApi(Build.VERSION_CODES.O_MR1)
     @MainThread
     private static final class WallpaperListener
             implements android.app.WallpaperManager.OnColorsChangedListener {

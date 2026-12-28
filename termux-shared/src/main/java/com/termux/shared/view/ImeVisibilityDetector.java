@@ -2,8 +2,10 @@ package com.termux.shared.view;
 
 import android.app.Activity;
 import android.graphics.Rect;
+import android.os.Build;
 import android.view.View;
 import android.view.ViewTreeObserver;
+import android.view.WindowInsets;
 
 import androidx.annotation.NonNull;
 
@@ -16,8 +18,9 @@ import androidx.annotation.NonNull;
  *
  * <p>The detector registers a {@link ViewTreeObserver.OnGlobalLayoutListener}
  * on the decor view and compares the visible display frame height against the
- * total screen height. If the bottom-edge shrinkage exceeds a 15% threshold
- * (typical navigation bars are ~5–8 %, keyboards are 25–40 %), the IME is
+ * total window height. The navigation-bar area is subtracted from that gap on
+ * API 23+ so a gesture/3-button bar is never mistaken for a keyboard. If the
+ * remaining bottom-edge shrinkage exceeds a 15% threshold, the IME is
  * considered visible.
  */
 public final class ImeVisibilityDetector {
@@ -40,7 +43,6 @@ public final class ImeVisibilityDetector {
 
     private boolean mLastVisible = false;
     private int mLastHeightPx = 0;
-    private int mScreenHeightPx;
     private boolean mAttached = false;
 
     private final ViewTreeObserver.OnGlobalLayoutListener mLayoutListener =
@@ -53,7 +55,6 @@ public final class ImeVisibilityDetector {
     public ImeVisibilityDetector(@NonNull Activity activity, @NonNull Listener listener) {
         mDecorView = activity.getWindow().getDecorView();
         mListener = listener;
-        mScreenHeightPx = activity.getResources().getDisplayMetrics().heightPixels;
     }
 
     /** Start listening. Idempotent. */
@@ -111,17 +112,42 @@ public final class ImeVisibilityDetector {
     }
 
     private int computeKeyboardHeight() {
-        mDecorView.getWindowVisibleDisplayFrame(mVisibleFrame);
-
-        int screenH = mDecorView.getHeight();
-        if (screenH <= 0) {
-            screenH = mScreenHeightPx;
+        final int decorHeight = mDecorView.getHeight();
+        if (decorHeight <= 0) {
+            // Not laid out yet: a missing frame must read as hidden, not as a full-height gap.
+            return 0;
         }
+        mDecorView.getWindowVisibleDisplayFrame(mVisibleFrame);
+        if (mVisibleFrame.bottom <= 0 || mVisibleFrame.width() <= 0
+                || mVisibleFrame.height() <= 0) {
+            return 0;
+        }
+        return computeKeyboardHeight(decorHeight, mVisibleFrame.bottom,
+                getStableBottomInset());
+    }
 
-        int hidden = screenH - mVisibleFrame.bottom;
-        if (hidden > screenH * KEYBOARD_THRESHOLD_FRACTION) {
-            return hidden;
+    /**
+     * Net IME height from the window/visible-frame geometry. Package-visible so the threshold
+     * arithmetic can be unit tested without an Android view tree.
+     */
+    static int computeKeyboardHeight(int decorHeight, int visibleBottom, int stableBottomInset) {
+        if (decorHeight <= 0 || visibleBottom <= 0) {
+            return 0;
+        }
+        // The visible frame ends above the navigation bar even when no keyboard is shown, and
+        // this window draws edge-to-edge. Subtract the stable bar inset to get only the IME.
+        int keyboardHeight = decorHeight - visibleBottom - Math.max(0, stableBottomInset);
+        if (keyboardHeight > decorHeight * KEYBOARD_THRESHOLD_FRACTION) {
+            return keyboardHeight;
         }
         return 0;
+    }
+
+    private int getStableBottomInset() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return 0;
+        }
+        WindowInsets insets = mDecorView.getRootWindowInsets();
+        return insets != null ? insets.getStableInsetBottom() : 0;
     }
 }

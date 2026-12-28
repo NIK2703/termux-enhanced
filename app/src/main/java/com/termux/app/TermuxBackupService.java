@@ -583,8 +583,10 @@ public final class TermuxBackupService extends Service {
             contentIntent(), null, NotificationUtils.NOTIFICATION_MODE_SILENT);
         if (builder == null) {
             builder = new Notification.Builder(this)
-                .setChannelId(TermuxConstants.TERMUX_BACKUP_PROGRESS_NOTIFICATION_CHANNEL_ID)
                 .setContentTitle(title).setContentText(text);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setChannelId(TermuxConstants.TERMUX_BACKUP_PROGRESS_NOTIFICATION_CHANNEL_ID);
+            }
         }
         builder.setSmallIcon(R.drawable.ic_service_notification)
             .setShowWhen(false)
@@ -683,8 +685,10 @@ public final class TermuxBackupService extends Service {
             contentIntent(), null, NotificationUtils.NOTIFICATION_MODE_SOUND);
         if (builder == null) {
             builder = new Notification.Builder(this)
-                .setChannelId(TermuxConstants.TERMUX_BACKUP_RESULT_NOTIFICATION_CHANNEL_ID)
                 .setContentTitle(title).setContentText(text);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                builder.setChannelId(TermuxConstants.TERMUX_BACKUP_RESULT_NOTIFICATION_CHANNEL_ID);
+            }
         }
         return builder.setSmallIcon(success ? R.drawable.ic_service_notification : R.drawable.ic_error_notification)
             .setOngoing(false)

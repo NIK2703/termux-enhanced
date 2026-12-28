@@ -6397,10 +6397,10 @@ public final class TerminalRenderer {
         if (count <= 0) {
             return;
         }
-        if (drawText) {
-            canvas.drawText(text, start, count, x, y, paint);
-        } else {
+        if (!drawText && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
             canvas.drawTextRun(text, start, count, start, count, x, y, false, paint);
+        } else {
+            canvas.drawText(text, start, count, x, y, paint);
         }
     }
 

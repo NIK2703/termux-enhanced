@@ -23,6 +23,7 @@ import com.termux.app.TermuxActivityUtils;
 import com.termux.app.TermuxInstaller;
 import com.termux.installer.AbiUtils;
 import com.termux.installer.BootstrapSource;
+import com.termux.installer.BootstrapTls;
 import com.termux.installer.Sha256;
 import com.termux.shared.notification.NotificationUtils;
 
@@ -37,6 +38,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLSocketFactory;
 
 public class BootstrapDownloadService extends Service {
 
@@ -51,6 +53,7 @@ public class BootstrapDownloadService extends Service {
     private static final int NOTIFICATION_ID = 4001;
     private static final String CHANNEL_ID = "termux_bootstrap";
     private static final long MIN_STORAGE_BYTES = 512L * 1024 * 1024;
+    private static final int MAX_REDIRECTS = 5;
 
     public enum Status { IDLE, CONNECTING, DOWNLOADING, VERIFYING, INSTALLING, SUCCESS, FAILED }
 
@@ -389,7 +392,13 @@ public class BootstrapDownloadService extends Service {
         }
         Intent intent = new Intent(this, com.termux.installer.BootstrapSelectorActivity.class);
         PendingIntent pi = createActivityPendingIntent(intent);
-        Notification n = new Notification.Builder(this, CHANNEL_ID)
+        Notification.Builder builder;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            builder = new Notification.Builder(this, CHANNEL_ID);
+        } else {
+            builder = new Notification.Builder(this);
+        }
+        Notification n = builder
             .setContentTitle(getString(com.termux.R.string.bootstrap_download_notification_title_failed))
             .setContentText(msg)
             .setSmallIcon(android.R.drawable.stat_sys_warning)
@@ -578,9 +587,9 @@ public class BootstrapDownloadService extends Service {
             Logger.i(LOG_TAG, "downloading to tempFile=" + tempFile);
             deleteIfExists(tempFile);
 
-            HttpsURLConnection conn = openHttpsConnection(resolvedUrl);
+            HttpsURLConnection conn = openFollowingRedirects(resolvedUrl);
             try {
-                downloadToFile(conn, tempFile, resolvedUrl);
+                downloadToFile(conn, tempFile, conn.getURL().toString());
                 verifyDownloadedFile(source, tempFile);
                 requireRename(tempFile, finalFile);
                 return finalFile;
@@ -619,27 +628,69 @@ public class BootstrapDownloadService extends Service {
         }
 
         @NonNull
-        private HttpsURLConnection openHttpsConnection(@NonNull String resolvedUrl) throws IOException {
+        private HttpsURLConnection openFollowingRedirects(@NonNull String resolvedUrl)
+                throws IOException {
+            SSLSocketFactory socketFactory = BootstrapTls.socketFactory(mService);
+            String currentUrl = resolvedUrl;
+            for (int redirects = 0; ; redirects++) {
+                requireHttpsUrl(currentUrl);
+                HttpsURLConnection conn = openHttpsConnection(currentUrl, socketFactory);
+                int responseCode = conn.getResponseCode();
+                if (!isRedirect(responseCode)) {
+                    return conn;
+                }
+                String location = conn.getHeaderField("Location");
+                conn.disconnect();
+                if (location == null || redirects >= MAX_REDIRECTS) {
+                    throw new IOException(mService.getString(
+                        com.termux.R.string.error_bootstrap_download_redirect, currentUrl));
+                }
+                URL next = new URL(new URL(currentUrl), location);
+                Logger.i(LOG_TAG, "redirect " + responseCode + " -> " + next);
+                currentUrl = next.toString();
+            }
+        }
+
+        private static boolean isRedirect(int responseCode) {
+            return responseCode == HttpURLConnection.HTTP_MOVED_PERM
+                || responseCode == HttpURLConnection.HTTP_MOVED_TEMP
+                || responseCode == HttpURLConnection.HTTP_SEE_OTHER
+                || responseCode == 307
+                || responseCode == 308;
+        }
+
+        @NonNull
+        private HttpsURLConnection openHttpsConnection(@NonNull String resolvedUrl,
+                                                       @NonNull SSLSocketFactory socketFactory)
+                throws IOException {
             URL url = new URL(resolvedUrl);
             HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
+            conn.setSSLSocketFactory(socketFactory);
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(60000);
-            conn.setInstanceFollowRedirects(true);
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestProperty("User-Agent", "Termux/1.0");
             conn.setRequestProperty("Accept-Encoding", "identity");
             conn.connect();
             return conn;
         }
 
+        private static long getContentLength(@NonNull HttpsURLConnection conn) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                return conn.getContentLengthLong();
+            }
+            return conn.getContentLength();
+        }
+
         private void downloadToFile(@NonNull HttpsURLConnection conn, @NonNull File tempFile,
                                     @NonNull String resolvedUrl) throws IOException {
             int responseCode = conn.getResponseCode();
-            Logger.i(LOG_TAG, "HTTP response=" + responseCode + " content-length=" + conn.getContentLengthLong());
+            Logger.i(LOG_TAG, "HTTP response=" + responseCode + " content-length=" + getContentLength(conn));
             if (responseCode != HttpURLConnection.HTTP_OK) {
                 throw new IOException(mService.getString(com.termux.R.string.error_bootstrap_download_http, responseCode, resolvedUrl));
             }
 
-            long total = conn.getContentLengthLong();
+            long total = getContentLength(conn);
             long downloaded = 0;
 
             try (InputStream in = conn.getInputStream();

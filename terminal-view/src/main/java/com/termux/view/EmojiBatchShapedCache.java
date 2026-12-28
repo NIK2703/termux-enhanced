@@ -173,6 +173,9 @@ abstract class EmojiBatchShapedCache {
         final Paint shapingPaint = new Paint(textPaint);
         shapingPaint.setLetterSpacing(0f);
         final long configHash = VisualShapedGlyphCache.shapingConfigHash(typeface, shapingPaint);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return null;
+        }
         final ShapedGlyphFrontCache front = sharedFrontCache != null
             ? sharedFrontCache : new ShapedGlyphFrontCache(1024);
         return new EmojiBatchShapedCacheV31(configHash, shapingPaint, front);

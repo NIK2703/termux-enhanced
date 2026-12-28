@@ -78,6 +78,9 @@ abstract class VisualShapedGlyphCache {
         if (!isShapingSupported(customPaint, typeface, textPaint)) {
             return null;
         }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            return null;
+        }
         final long configHash = shapingConfigHash(typeface, textPaint);
         final ShapedGlyphFrontCache front = sharedFrontCache != null
             ? sharedFrontCache : new ShapedGlyphFrontCache(512);
@@ -109,7 +112,9 @@ abstract class VisualShapedGlyphCache {
         hash = mix(hash, Float.floatToRawIntBits(paint.getTextSize()));
         hash = mix(hash, Float.floatToRawIntBits(paint.getTextScaleX()));
         hash = mix(hash, Float.floatToRawIntBits(paint.getTextSkewX()));
-        hash = mix(hash, Float.floatToRawIntBits(paint.getWordSpacing()));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            hash = mix(hash, Float.floatToRawIntBits(paint.getWordSpacing()));
+        }
         hash = mix(hash, Float.floatToRawIntBits(paint.getLetterSpacing()));
         hash = mix(hash, paint.isFakeBoldText() ? 1 : 0);
         hash = mix(hash, paint.getTextAlign().ordinal());

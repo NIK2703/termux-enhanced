@@ -43,6 +43,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import androidx.annotation.RequiresApi;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
@@ -1218,7 +1219,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         //   3) Startup/recreate race → whichever fires first sets the state
         View content = findViewById(android.R.id.content);
         content.setOnApplyWindowInsetsListener((v, insets) -> {
-            WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
+            // Pass the view so API < 30 compatibility can compare the system-window bottom
+            // inset against the root's stable inset. Without it the stable inset is 0 and any
+            // navigation-bar inset is misreported as an IME inset on Android 10 and older.
+            WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets, v);
             // Independent signal of the real keyboard height. It is not derived from
             // getWindowVisibleDisplayFrame(), so it stays correct while that reading is
             // garbage (IME height change in multi-window).
@@ -4050,6 +4054,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * edge when that anchor is not on screen — nothing is left below it then, and an unresolved
      * anchor would leave it floating wherever RelativeLayout happens to put it.
      */
+    private static int getRelativeRule(@NonNull RelativeLayout.LayoutParams lp, int verb) {
+        final int[] rules = lp.getRules();
+        return rules != null && verb >= 0 && verb < rules.length ? rules[verb] : 0;
+    }
+
     private static void anchorAboveStrip(@Nullable ViewGroup root, int viewId, int anchorId) {
         if (root == null) {
             return;
@@ -4064,8 +4073,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         final boolean anchorVisible = anchor.getVisibility() == View.VISIBLE;
         final int wantedAbove = anchorVisible ? anchorId : 0;
         final int wantedBottom = anchorVisible ? 0 : RelativeLayout.TRUE;
-        if (lp.getRule(RelativeLayout.ABOVE) == wantedAbove
-                && lp.getRule(RelativeLayout.ALIGN_PARENT_BOTTOM) == wantedBottom) {
+        if (getRelativeRule(lp, RelativeLayout.ABOVE) == wantedAbove
+                && getRelativeRule(lp, RelativeLayout.ALIGN_PARENT_BOTTOM) == wantedBottom) {
             return;
         }
         lp.removeRule(RelativeLayout.ABOVE);
@@ -4087,13 +4096,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      */
     private static boolean setAboveRule(@NonNull RelativeLayout.LayoutParams lp, int anchorId) {
         if (anchorId == BottomStripAnchors.NO_BOTTOM_EDGE) {
-            if (lp.getRule(RelativeLayout.ABOVE) == 0) {
+            if (getRelativeRule(lp, RelativeLayout.ABOVE) == 0) {
                 return false;
             }
             lp.removeRule(RelativeLayout.ABOVE);
             return true;
         }
-        if (lp.getRule(RelativeLayout.ABOVE) == anchorId) {
+        if (getRelativeRule(lp, RelativeLayout.ABOVE) == anchorId) {
             return false;
         }
         lp.removeRule(RelativeLayout.ABOVE);
@@ -6170,11 +6179,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (window == null) {
             return 0;
         }
-        final WindowInsets insets = window.getDecorView().getRootWindowInsets();
-        if (insets == null) {
+        final WindowInsetsCompat compat = ViewCompat.getRootWindowInsets(window.getDecorView());
+        if (compat == null) {
             return 0;
         }
-        final WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
         if (!compat.isVisible(WindowInsetsCompat.Type.statusBars())) {
             return 0;
         }
@@ -9019,7 +9027,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 return;
             }
 
-            WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets);
+            WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets, this);
 
             int imeBottom = compat.getInsets(WindowInsetsCompat.Type.ime()).bottom;
             if (imeBottom <= 0) {

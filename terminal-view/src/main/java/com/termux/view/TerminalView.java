@@ -73,7 +73,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
-import java.util.function.Consumer;
 import com.termux.view.support.AnimatorUtils;
 
 /** View displaying and interacting with a {@link TerminalSession}. */
@@ -5853,12 +5852,20 @@ public final class TerminalView extends View {
         }
     }
 
+    @FunctionalInterface
+    private interface AutoFillAction {
+        void run(@NonNull AutofillManager manager);
+    }
+
     private void withEnabledAutoFillManager(@NonNull String errorMessage,
-                                            @NonNull Consumer<AutofillManager> action) {
+                                            @NonNull AutoFillAction action) {
+        if (Build.VERSION.SDK_INT < 26) {
+            return;
+        }
         try {
             final AutofillManager autofillManager = getAutoFillManagerService();
             if (autofillManager != null && autofillManager.isEnabled()) {
-                action.accept(autofillManager);
+                action.run(autofillManager);
             }
         } catch (Exception e) {
             this.mClient.logStackTraceWithMessage("TerminalView", errorMessage, e);

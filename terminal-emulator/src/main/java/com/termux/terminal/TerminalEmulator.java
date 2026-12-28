@@ -632,7 +632,7 @@ public final class TerminalEmulator implements TerminalRenderSource {
         mSession.sendSelectionMoveEndpoint(which, column, externalRow, edge);
     }
 
-    public java.util.concurrent.CompletableFuture<String> requestSelectionText(int flags) {
+    public TerminalFuture<String> requestSelectionText(int flags) {
         return mSession.requestSelectionText(flags);
     }
 

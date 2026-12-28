@@ -21,7 +21,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -1099,15 +1098,15 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      * Moves the viewport to the previous/next semantic prompt and completes
      * with the new top row. Negative {@code delta} walks toward older prompts.
      */
-    public CompletableFuture<Integer> scrollToPromptAwaitingTopRow(int delta) {
+    public TerminalFuture<Integer> scrollToPromptAwaitingTopRow(int delta) {
         if (!GhosttyNative.OSC133_APIS_AVAILABLE) {
-            return CompletableFuture.completedFuture(null);
+            return TerminalFuture.completedFuture(null);
         }
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker != null) {
             return worker.scrollToPrompt(delta);
         }
-        return CompletableFuture.completedFuture(null);
+        return TerminalFuture.completedFuture(null);
     }
 
     /** Exit status from the last OSC 133;D, or {@link GhosttyNative#NO_COMMAND_EXIT_CODE}. */
@@ -1305,13 +1304,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         }
     }
 
-    private static <T> CompletableFuture<T> backendUnavailableFuture() {
-        CompletableFuture<T> future = new CompletableFuture<>();
-        future.completeExceptionally(new IllegalStateException("Terminal backend is unavailable"));
-        return future;
+    private static <T> TerminalFuture<T> backendUnavailableFuture() {
+        return TerminalFuture.failedFuture(
+            new IllegalStateException("Terminal backend is unavailable"));
     }
 
-    public CompletableFuture<String> requestSelectionText(int flags) {
+    public TerminalFuture<String> requestSelectionText(int flags) {
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker != null) {
             return worker.requestSelectionText(flags);
@@ -1331,7 +1329,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      * can reconcile a scroll that was decided as mouse tracking or alternate-buffer keys instead
      * of assuming every wheel or drag moved the transcript.
      */
-    public CompletableFuture<Integer> sendGhosttyScrollEventAwaitingRoute(GhosttyScrollEvent event) {
+    public TerminalFuture<Integer> sendGhosttyScrollEventAwaitingRoute(GhosttyScrollEvent event) {
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker == null) {
             return backendUnavailableFuture();
@@ -1408,7 +1406,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      * input slot before awaiting this result, keeping text and structured keys in the same transport queue. The
      * result is empty when the active protocol suppresses the whole sequence.
      */
-    public CompletableFuture<byte[]> encodeInputSequence(List<TerminalInputItem> items) {
+    public TerminalFuture<byte[]> encodeInputSequence(List<TerminalInputItem> items) {
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker != null) {
             return worker.encodeInputSequence(items.toArray(new TerminalInputItem[0]));
@@ -1452,7 +1450,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     }
 
     /** Capture the complete Ghostty VT state after all output currently queued for parsing. */
-    public CompletableFuture<byte[]> captureStateSnapshot() {
+    public TerminalFuture<byte[]> captureStateSnapshot() {
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker != null) {
             return worker.captureStateSnapshot();
@@ -1461,7 +1459,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     }
 
     /** Transactionally restore a Ghostty VT state snapshot on the native-state owner thread. */
-    public CompletableFuture<Void> restoreStateSnapshot(byte[] snapshot) {
+    public TerminalFuture<Void> restoreStateSnapshot(byte[] snapshot) {
         GhosttySessionWorker worker = mGhosttySessionWorker;
         if (worker != null) {
             mGhosttyPromptMarks = PromptMarksSnapshot.empty();

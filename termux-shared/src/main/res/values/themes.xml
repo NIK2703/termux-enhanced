@@ -155,7 +155,7 @@
          <item name="android:windowBackground">@color/scheme_dialog_background</item>
          <item name="android:statusBarColor">@color/scheme_dialog_background</item>
          <item name="android:navigationBarColor">@color/scheme_dialog_background</item>
-         <item name="android:colorBackgroundFloating">@color/scheme_dialog_background</item>
+         <item name="android:colorBackgroundFloating" tools:targetApi="23">@color/scheme_dialog_background</item>
         <item name="colorSurface">@color/scheme_dialog_surface</item>
         <item name="colorOnSurface">@color/scheme_dialog_on_surface</item>
         <item name="android:colorBackground">@color/scheme_dialog_background</item>
@@ -192,7 +192,7 @@
              android:-prefixed framework ones, so both must be set. The menu ListView itself
              reads android:divider + android:listSelector (not android:listDivider), so those
              are set explicitly to make the popup born scheme-coloured with no repaint. -->
-        <item name="android:contextPopupMenuStyle">@style/BaseActivity.Scheme.ContextMenu</item>
+        <item name="android:contextPopupMenuStyle" tools:targetApi="24">@style/BaseActivity.Scheme.ContextMenu</item>
         <item name="android:popupMenuStyle">@style/BaseActivity.Scheme.PopupMenu</item>
         <item name="android:listPopupWindowStyle">@style/BaseActivity.Scheme.ListPopup</item>
         <item name="popupMenuStyle">@style/BaseActivity.Scheme.PopupMenu</item>

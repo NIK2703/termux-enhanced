@@ -18,11 +18,11 @@ import androidx.annotation.Nullable;
 
 import com.termux.terminal.ScreenSnapshot;
 import com.termux.terminal.TerminalEmulator;
+import com.termux.terminal.TerminalFuture;
 import com.termux.view.FiniteMath;
 import com.termux.view.R;
 import com.termux.view.TerminalView;
 
-import java.util.concurrent.CompletableFuture;
 
 public class TextSelectionCursorController implements CursorController {
 
@@ -1017,7 +1017,7 @@ public class TextSelectionCursorController implements CursorController {
             callback.onText(null);
             return;
         }
-        CompletableFuture<String> future;
+        TerminalFuture<String> future;
         try {
             future = emulator.requestSelectionText(SELECTION_FORMAT_FLAGS);
         } catch (RuntimeException error) {

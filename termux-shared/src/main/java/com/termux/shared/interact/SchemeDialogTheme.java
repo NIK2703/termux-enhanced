@@ -3,6 +3,7 @@ package com.termux.shared.interact;
 import android.content.Context;
 import android.content.res.ColorStateList;
 import android.content.res.Resources;
+import android.os.Build;
 import android.content.res.Resources.Theme;
 import android.util.TypedValue;
 import android.view.ContextThemeWrapper;
@@ -109,7 +110,13 @@ public final class SchemeDialogTheme {
         @Override
         public int getColor(int id, @NonNull Theme theme) throws NotFoundException {
             int resolved = mapSchemeColor(id);
-            return resolved != 0 ? resolved : mBase.getColor(id, theme);
+            if (resolved != 0) {
+                return resolved;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                return mBase.getColor(id, theme);
+            }
+            return mBase.getColor(id);
         }
 
         @Override

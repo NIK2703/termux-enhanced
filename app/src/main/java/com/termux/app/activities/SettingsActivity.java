@@ -13,6 +13,7 @@ import android.view.WindowManager;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 
@@ -76,7 +77,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         // Give the settings header a slightly different background from the content so it does
         // not blend in, and match the status bar to it so the two read as one bar.
-        int headerColor = getResources().getColor(com.termux.shared.R.color.settings_header_background, getTheme());
+        int headerColor = ContextCompat.getColor(this, com.termux.shared.R.color.settings_header_background);
         // The insets are applied on the root, since it is the only view spanning the window: with
         // the header handling them, the list below was laid out right under the bars and the cutout.
         // The root is deliberately NOT painted the header colour — the preference list is

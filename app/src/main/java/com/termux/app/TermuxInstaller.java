@@ -450,7 +450,7 @@ public final class TermuxInstaller {
         chmodQuietly(backup, 0700);
         String sha1 = sha1Hex(backup);
         File shaFile = new File(context.getFilesDir(), NIX_PROOT_BACKUP_SHA1_NAME);
-        java.nio.file.Files.write(shaFile.toPath(), (sha1 + "\n").getBytes(StandardCharsets.US_ASCII));
+        writeAllBytes(shaFile, (sha1 + "\n").getBytes(StandardCharsets.US_ASCII));
         debugLog("backed up bootstrap proot-static -> " + backup.getName() + " sha1=" + sha1);
     }
 
@@ -458,12 +458,30 @@ public final class TermuxInstaller {
         if (!file.isFile()) {
             return null;
         }
-        return new String(java.nio.file.Files.readAllBytes(file.toPath()),
-            StandardCharsets.US_ASCII).trim();
+        return new String(readAllBytes(file), StandardCharsets.US_ASCII).trim();
     }
 
     private static String sha1Hex(File file) throws IOException {
         return Sha256.hexOfFile(file, "SHA-1", "SHA-1 not available");
+    }
+
+    private static byte[] readAllBytes(File file) throws IOException {
+        try (FileInputStream in = new FileInputStream(file)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream(
+                (int) Math.max(0, Math.min(file.length(), Integer.MAX_VALUE)));
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                out.write(buf, 0, n);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static void writeAllBytes(File file, byte[] data) throws IOException {
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(data);
+        }
     }
 
     private static void copyFile(File from, File to) throws IOException {
@@ -478,11 +496,11 @@ public final class TermuxInstaller {
         String filesDir = context.getFilesDir().getAbsolutePath();
         String[] pairs = getNixPathPairs(filesDir, getNixDataDir(filesDir));
         try {
-            String content = new String(java.nio.file.Files.readAllBytes(login.toPath()), StandardCharsets.UTF_8);
+            String content = new String(readAllBytes(login), StandardCharsets.UTF_8);
             String patched = replaceNixPaths(content, pairs);
             patched = disableProotStaticSelfUpdate(patched);
             if (!patched.equals(content)) {
-                java.nio.file.Files.write(login.toPath(), patched.getBytes(StandardCharsets.UTF_8));
+                writeAllBytes(login, patched.getBytes(StandardCharsets.UTF_8));
                 debugLog("patched hardcoded nix dir in bin/login");
             }
             chmodQuietly(login, 0700);
@@ -566,7 +584,7 @@ public final class TermuxInstaller {
         String dataDir = getNixDataDir(filesDir);
         String home = filesDir + "/home";
         try {
-            String content = new String(java.nio.file.Files.readAllBytes(loginInner.toPath()), StandardCharsets.UTF_8);
+            String content = new String(readAllBytes(loginInner), StandardCharsets.UTF_8);
             if (content.contains(NIX_PATH_PATCH_BEGIN)) {
                 return;
             }
@@ -588,7 +606,7 @@ public final class TermuxInstaller {
             content = content.replace("exec /usr/bin/env bash",
                 "if [ -x /usr/bin/env ]; then\n  exec /usr/bin/env bash\nelse\n  exec /bin/sh\nfi");
 
-            java.nio.file.Files.write(loginInner.toPath(), content.getBytes(StandardCharsets.UTF_8));
+            writeAllBytes(loginInner, content.getBytes(StandardCharsets.UTF_8));
             debugLog("patched login-inner (paths + session-init runtime patch)");
         } catch (Exception e) {
             debugLogError("failed to patch login-inner", e);
@@ -1822,7 +1840,7 @@ public final class TermuxInstaller {
 
         // bin/login must be fully patched: no runtime patch block, no legacy prefix.
         File login = new File(destDir, "bin/login");
-        String loginContent = new String(java.nio.file.Files.readAllBytes(login.toPath()), StandardCharsets.UTF_8);
+        String loginContent = new String(readAllBytes(login), StandardCharsets.UTF_8);
         if (loginContent.contains(NIX_PATH_PATCH_BEGIN) || loginContent.contains(NIX_PATH_PATCH_END)) {
             throw new IOException("Nix bootstrap bin/login unexpectedly contains runtime patch markers");
         }
@@ -1832,7 +1850,7 @@ public final class TermuxInstaller {
 
         // login-inner: legacy prefix allowed only inside our runtime patch block.
         File loginInner = new File(destDir, "usr/lib/login-inner");
-        String innerContent = new String(java.nio.file.Files.readAllBytes(loginInner.toPath()), StandardCharsets.UTF_8);
+        String innerContent = new String(readAllBytes(loginInner), StandardCharsets.UTF_8);
         boolean hasBegin = innerContent.contains(NIX_PATH_PATCH_BEGIN);
         boolean hasEnd = innerContent.contains(NIX_PATH_PATCH_END);
         if (hasBegin != hasEnd) {

@@ -2,6 +2,7 @@ package com.termux.shared.termux.settings.preferences;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.util.TypedValue;
 
 import androidx.annotation.NonNull;
@@ -835,7 +836,9 @@ public class TermuxAppSharedPreferences extends AppSharedPreferences {
     }
 
     public boolean shouldRunTermuxAmSocketServer() {
-        return getBooleanByKey(TERMUX_APP.KEY_RUN_TERMUX_AM_SOCKET_SERVER, TERMUX_APP.DEFAULT_VALUE_RUN_TERMUX_AM_SOCKET_SERVER);
+        boolean defaultValue = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
+            && TERMUX_APP.DEFAULT_VALUE_RUN_TERMUX_AM_SOCKET_SERVER;
+        return getBooleanByKey(TERMUX_APP.KEY_RUN_TERMUX_AM_SOCKET_SERVER, defaultValue);
     }
 
     public void setRunTermuxAmSocketServer(boolean value) {
