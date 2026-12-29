@@ -93,6 +93,17 @@ public final class ImeVisibilityDetector {
         return mLastVisible;
     }
 
+    /**
+     * Whether {@code WindowInsetsCompat.Type.ime()} is reliable on the given API level.
+     *
+     * <p>Before API 23 androidx cannot read the root stable insets, so the compatibility
+     * implementation treats the navigation-bar inset as an IME inset. Callers must not use the
+     * insets-based IME signal below API 23 and should use this detector instead.</p>
+     */
+    public static boolean areInsetsImeReliable(int sdkInt) {
+        return sdkInt >= Build.VERSION_CODES.M;
+    }
+
     // ---- internal ----
 
     private void onGlobalLayout() {

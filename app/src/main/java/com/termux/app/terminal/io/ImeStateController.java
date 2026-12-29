@@ -37,7 +37,9 @@ public final class ImeStateController {
         SWITCH_POLICY,
         RESTORE,
         BACKGROUND,
-        OVERVIEW
+        OVERVIEW,
+        /** A hide reported while a SHOW request was still outstanding; not a user hide. */
+        STALE_HIDE
     }
 
     public enum SwitchMode {
@@ -213,6 +215,15 @@ public final class ImeStateController {
     private boolean mPolicyActionVisibility;
     private Cause mPolicyActionCause = Cause.SWITCH_POLICY;
 
+    /**
+     * An explicit user show is pending until the IME confirms visible. Set before the deferred
+     * SHOW runnable runs so an older hide transition cannot arrive in between and be classified
+     * as a user hide that collapses the just-opened panel.
+     */
+    private boolean mUserShowPending;
+    /** Generation token so an abandoned deferred show cannot clear a newer explicit show. */
+    private long mUserShowGuardSeq = 0;
+
     private boolean mStructuralSyncPosted;
 
     /** Active page view bound while the pager was moving; consumed at IDLE. */
@@ -242,6 +253,7 @@ public final class ImeStateController {
     public void setDesiredVisibleForRestore(boolean desired) {
         mDesiredVisible = desired;
         mPolicyActionPending = false;
+        mUserShowPending = false;
     }
 
     /** Idempotent query used by the activity when writing startup/capture state. */
@@ -274,6 +286,7 @@ public final class ImeStateController {
         mDesiredAtBegin = mOverviewSelection ? false : mDesiredVisible;
         mTargetSession = target;
         mUserOverride = false;
+        mUserShowPending = false;
         mExpectedStructuralDrop = false;
         mPreviousFocusView = mPlatform.getCurrentFocus();
         mPreviousActiveView = mPlatform.getActiveTerminalView();
@@ -415,11 +428,26 @@ public final class ImeStateController {
             return;
         }
         markUserOverride(true);
+        // Guard the whole show request, even when the visibility probe currently says visible:
+        // on API 21-22 (and while returning from the picker) that reading can be stale, and the
+        // first hide event after the request then represents the old state. Recording it as
+        // pending keeps that transition from being classified as a user hide that closes the
+        // just-opened input panel.
+        mUserShowPending = true;
+        final long guardSeq = ++mUserShowGuardSeq;
         target.post(() -> {
             if (mDesiredVisible && mPlatform.canShowForUser()
-                    && target.isAttachedToWindow()
-                    && !mPlatform.computeImeVisibility()) {
+                    && target.isAttachedToWindow()) {
+                if (!target.hasFocus()) {
+                    target.requestFocus();
+                }
+                // Issue even when the visibility probe currently says visible: on some API
+                // levels (notably 21-22 without stable insets) or during a transition that
+                // reading is a false positive, and skipping the request leaves the keyboard
+                // hidden after the panel was explicitly shown.
                 issueRequest(true, target, Cause.USER_ACTION);
+            } else if (mUserShowGuardSeq == guardSeq) {
+                mUserShowPending = false;
             }
         });
     }
@@ -455,11 +483,17 @@ public final class ImeStateController {
         }
     }
 
+    private void clearUserShowPending() {
+        mUserShowPending = false;
+        mUserShowGuardSeq++;
+    }
+
     private void markUserOverride(boolean desiredVisible) {
         mDesiredVisible = desiredVisible;
         mUserOverride = true;
         mExpectedStructuralDrop = false;
         mPolicyActionPending = false;
+        clearUserShowPending();
     }
 
     /** Set the logical restore/startup intent and issue one request only when it differs. */
@@ -467,6 +501,7 @@ public final class ImeStateController {
         mDesiredVisible = desired;
         mExpectedStructuralDrop = false;
         mPolicyActionPending = false;
+        clearUserShowPending();
         if (mPlatform.computeImeVisibility() != desired) {
             issueRequest(desired, target, cause);
         }
@@ -479,6 +514,7 @@ public final class ImeStateController {
 
     /** Hide the IME on behalf of the overview without changing the logical user intent. */
     public void hideForOverview(@Nullable View target) {
+        clearUserShowPending();
         if (!mPlatform.computeImeVisibility()) {
             return;
         }
@@ -513,6 +549,9 @@ public final class ImeStateController {
     }
 
     private void issueRequest(boolean visible, @Nullable View target, Cause cause) {
+        if (!visible) {
+            clearUserShowPending();
+        }
         final View resolved = mPlatform.resolveIssueTarget(target);
         if (resolved == null) {
             return;
@@ -541,6 +580,7 @@ public final class ImeStateController {
             mUserOverride = true;
         }
         mExpectedStructuralDrop = false;
+        clearUserShowPending();
     }
 
     /**
@@ -550,6 +590,22 @@ public final class ImeStateController {
     @Nullable
     public Cause onPhysicalVisibilityChanged(boolean visible, boolean changed) {
         mPhysicalVisible = visible;
+        if (mUserShowPending) {
+            if (visible && changed) {
+                // A real hidden-to-visible transition confirms the explicit show. A visible=true
+                // with changed=false does not: on API 21-22 the probe can still report the stale
+                // pre-picker visible state before the real hide transition arrives.
+                clearUserShowPending();
+            } else if (!visible && changed) {
+                // A hide arriving before the explicit show landed is the old, transitional
+                // state, not the user closing the panel that was just opened.
+                clearUserShowPending();
+                if (mPolicyActionPending && mPolicyActionVisibility) {
+                    mPolicyActionPending = false;
+                }
+                return Cause.STALE_HIDE;
+            }
+        }
         if (mPolicyActionPending) {
             if (mPolicyActionVisibility == visible) {
                 final Cause cause = mPolicyActionCause;
@@ -557,6 +613,13 @@ public final class ImeStateController {
                 return changed ? cause : null;
             }
             if (changed) {
+                if (mPolicyActionVisibility && !visible) {
+                    // We requested SHOW and are still waiting for it; a hide reporting the
+                    // state before the request landed must not collapse the panel as a user hide.
+                    mPolicyActionPending = false;
+                    clearUserShowPending();
+                    return Cause.STALE_HIDE;
+                }
                 // A different value than requested means the pending action was superseded.
                 mPolicyActionPending = false;
             } else {

@@ -4,6 +4,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import android.os.Bundle;
@@ -120,6 +121,20 @@ public class ImeStateControllerTest {
 
     private static View stubView() {
         return new View(RuntimeEnvironment.getApplication());
+    }
+
+    /** A view whose deferred post runs immediately, for testing showFromUserDeferred(). */
+    private static View attachedPostingView() {
+        return new View(RuntimeEnvironment.getApplication()) {
+            @Override public boolean post(Runnable action) {
+                action.run();
+                return true;
+            }
+
+            @Override public boolean isAttachedToWindow() {
+                return true;
+            }
+        };
     }
 
     // ── OFF: PRESERVE_CURRENT never reads/writes target keyboard memory ─────────
@@ -873,6 +888,95 @@ public class ImeStateControllerTest {
         assertTrue(controller.hasUserOverride());
         assertFalse(controller.hasUserVisibleOverride());
         assertFalse(controller.isDesiredVisible());
+    }
+
+    @Test
+    public void deferredUserShowIssuesShowEvenWhenProbeAlreadySaysVisible() {
+        store.setSoftKeyboardVisibleIntent(false);
+        platform.imeVisible = true; // stale/false-positive reading
+        controller = new ImeStateController(platform, store);
+
+        controller.showFromUserDeferred(attachedPostingView());
+
+        assertEquals(Arrays.asList("show"), platform.requests);
+        assertTrue(controller.isDesiredVisible());
+        assertTrue(controller.hasUserVisibleOverride());
+    }
+
+    @Test
+    public void staleHideAfterDeferredShowWhenProbeWasStaleTrueIsNotAUserAction() {
+        store.setSoftKeyboardVisibleIntent(false);
+        platform.imeVisible = true; // stale/false-positive reading from before the picker return
+        controller = new ImeStateController(platform, store);
+
+        controller.showFromUserDeferred(attachedPostingView());
+        assertEquals(Arrays.asList("show"), platform.requests);
+
+        // A stale visible=true reading from before the show landed must not clear the guard.
+        assertNull(controller.onPhysicalVisibilityChanged(true, false));
+
+        // The pending hide from the pre-request state arrives after the explicit show.
+        assertEquals(ImeStateController.Cause.STALE_HIDE,
+                controller.onPhysicalVisibilityChanged(false, true));
+        assertTrue(controller.isDesiredVisible());
+        assertTrue(controller.hasUserVisibleOverride());
+
+        // The keyboard's real show confirmation remains a normal user-visible transition.
+        assertEquals(ImeStateController.Cause.USER_ACTION,
+                controller.onPhysicalVisibilityChanged(true, true));
+        assertTrue(controller.isDesiredVisible());
+    }
+
+    @Test
+    public void deferredUserShowGuardClearsOnRealVisibleTransition() {
+        store.setSoftKeyboardVisibleIntent(false);
+        platform.imeVisible = false;
+        controller = new ImeStateController(platform, store);
+
+        controller.showFromUserDeferred(attachedPostingView());
+        assertEquals(Arrays.asList("show"), platform.requests);
+
+        // Confirming the show clears the guard: a later hide is a real user hide again.
+        assertEquals(ImeStateController.Cause.USER_ACTION,
+                controller.onPhysicalVisibilityChanged(true, true));
+        assertEquals(ImeStateController.Cause.USER_ACTION,
+                controller.onPhysicalVisibilityChanged(false, true));
+    }
+
+    @Test
+    public void staleHideWhileUserShowPendingIsNotAUserAction() {
+        store.setSoftKeyboardVisibleIntent(false);
+        platform.imeVisible = false;
+        controller = new ImeStateController(platform, store);
+
+        controller.showFromUserDeferred(attachedPostingView());
+        assertTrue(controller.isDesiredVisible());
+        assertEquals(Arrays.asList("show"), platform.requests);
+
+        // The old hidden state arrives after the explicit show request was issued.
+        assertEquals(ImeStateController.Cause.STALE_HIDE,
+                controller.onPhysicalVisibilityChanged(false, true));
+        assertTrue(controller.isDesiredVisible());
+        assertTrue(controller.hasUserVisibleOverride());
+
+        // The real show confirmation is still classified as the user's show.
+        assertEquals(ImeStateController.Cause.USER_ACTION,
+                controller.onPhysicalVisibilityChanged(true, true));
+        assertTrue(controller.isDesiredVisible());
+    }
+
+    @Test
+    public void staleHideWhilePolicyShowPendingIsNotAUserAction() {
+        store.setSoftKeyboardVisibleIntent(false);
+        platform.imeVisible = false;
+        controller = new ImeStateController(platform, store);
+
+        controller.applyRestore(targetView, true);
+        assertEquals(Arrays.asList("show"), platform.requests);
+
+        assertEquals(ImeStateController.Cause.STALE_HIDE,
+                controller.onPhysicalVisibilityChanged(false, true));
+        assertTrue(controller.isDesiredVisible());
     }
 
     @Test

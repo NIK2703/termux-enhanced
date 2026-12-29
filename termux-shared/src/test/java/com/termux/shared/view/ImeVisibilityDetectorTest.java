@@ -1,10 +1,21 @@
 package com.termux.shared.view;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
 
 public class ImeVisibilityDetectorTest {
+
+    @Test
+    public void insetsImeIsOnlyReliableFromApi23() {
+        // API 21-22 compat reports the navigation-bar inset as IME; the frame detector is used.
+        assertFalse(ImeVisibilityDetector.areInsetsImeReliable(21));
+        assertFalse(ImeVisibilityDetector.areInsetsImeReliable(22));
+        assertTrue(ImeVisibilityDetector.areInsetsImeReliable(23));
+        assertTrue(ImeVisibilityDetector.areInsetsImeReliable(34));
+    }
 
     @Test
     public void navigationBarAloneIsNotKeyboard() {

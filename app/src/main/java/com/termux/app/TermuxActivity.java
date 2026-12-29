@@ -1251,12 +1251,20 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             // inset against the root's stable inset. Without it the stable inset is 0 and any
             // navigation-bar inset is misreported as an IME inset on Android 10 and older.
             WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets, v);
+            // Below API 23 compat has no root stable insets to subtract, so the whole
+            // navigation-bar inset is reported as an IME inset. That false positive is
+            // permanent and suppresses explicit keyboard shows, so use the visible-frame
+            // detector there and only trust ime() insets from API 23 up.
+            final boolean trustInsetsIme =
+                ImeVisibilityDetector.areInsetsImeReliable(Build.VERSION.SDK_INT);
             // Independent signal of the real keyboard height. It is not derived from
             // getWindowVisibleDisplayFrame(), so it stays correct while that reading is
             // garbage (IME height change in multi-window).
-            mLastImeBottomPx = compat.getInsets(WindowInsetsCompat.Type.ime()).bottom;
-            onImeInsetsChanged(compat.isVisible(WindowInsetsCompat.Type.ime())
-                || mLastImeBottomPx > 0);
+            mLastImeBottomPx = trustInsetsIme
+                ? compat.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
+            onImeInsetsChanged(trustInsetsIme
+                && (compat.isVisible(WindowInsetsCompat.Type.ime())
+                    || mLastImeBottomPx > 0));
             return v.onApplyWindowInsets(insets);
         });
 
@@ -5670,21 +5678,19 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * immediately here.</p>
      */
     private void updateTextInputText(@NonNull Consumer<EditText> edit, boolean showKeyboard) {
-        final boolean panelWasVisible = isTextInputVisible();
         final EditText editText = prepareTextInputForInsertion();
         if (editText == null) {
             return;
         }
         edit.accept(editText);
         setFocusOnInputForCurrentSession(true);
-        if (panelWasVisible) {
-            editText.requestFocus();
-        }
+        editText.requestFocus();
         saveTextInputForCurrentSession();
-        if (panelWasVisible && showKeyboard && mImeController != null) {
+        if (showKeyboard && mImeController != null) {
+            // Request the keyboard after the edit and focus, whether the panel was already open
+            // or was just shown by prepareTextInputForInsertion(). The controller owns the
+            // logical intent and ignores stale hide readings while this request is pending.
             mImeController.showFromUserDeferred(editText);
-        }
-        if (showKeyboard) {
             // The inserted selection is only highlighted while the field is focused and its
             // cursor blink is armed. Re-assert that after layout (and again on window focus).
             editText.post(this::refreshTextInputSelectionAndCursor);
@@ -5735,7 +5741,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return null;
         }
         if (!isTextInputVisible()) {
-            setTextInputVisible(true);
+            // updateTextInputText() requests the keyboard itself after applying the edit and
+            // focusing the field, so avoid a second, earlier deferred request here.
+            setTextInputVisibleInternal(true, false);
         }
         return editText;
     }
@@ -7664,6 +7672,16 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 // Do not write memory/close the panel; restore only the logical state after the
                 // switch target is ready.
                 mImeController.onStructuralHide();
+            } else if (cause == ImeStateController.Cause.STALE_HIDE
+                    && !imeVisible && mImeController != null
+                    && mImeController.hasUserVisibleOverride() && isTextInputVisible()) {
+                // A hide from the previous state arrived before the keyboard finished showing
+                // after an explicit panel open (for example an attachment insertion on picker
+                // return). Re-assert the show so the panel cannot be left without its keyboard.
+                final EditText textInput = getTerminalToolbarTextInput();
+                if (textInput != null) {
+                    mImeController.showFromUserDeferred(textInput);
+                }
             }
         }
 
@@ -9070,7 +9088,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
 
             WindowInsetsCompat compat = WindowInsetsCompat.toWindowInsetsCompat(insets, this);
 
-            int imeBottom = compat.getInsets(WindowInsetsCompat.Type.ime()).bottom;
+            // See the content insets listener: ime() on API 21-22 is just the navigation bar.
+            int imeBottom = ImeVisibilityDetector.areInsetsImeReliable(Build.VERSION.SDK_INT)
+                ? compat.getInsets(WindowInsetsCompat.Type.ime()).bottom : 0;
             if (imeBottom <= 0) {
                 return;
             }
