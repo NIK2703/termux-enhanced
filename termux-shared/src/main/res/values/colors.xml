@@ -61,12 +61,14 @@
          context menu. The matching style variant is selected in Java from the app's NightMode
          instead of relying on values-night, which is not applied to the Activity theme on those
          versions. These colours never follow the active Termux:Style scheme. -->
-    <color name="legacy_menu_light_background">#FFFFFFFF</color>
+    <!-- Match the light settings header background (#F2F2F2) instead of pure white. -->
+    <color name="legacy_menu_light_background">#FFF2F2F2</color>
     <color name="legacy_menu_light_text">#FF000000</color>
     <color name="legacy_menu_light_divider">#1F000000</color>
     <color name="legacy_menu_light_selector">#1F000000</color>
 
-    <color name="legacy_menu_dark_background">#FF000000</color>
+    <!-- Match the dark settings header background (#0D0D0D) instead of pure black. -->
+    <color name="legacy_menu_dark_background">#FF0D0D0D</color>
     <color name="legacy_menu_dark_text">#FFFFFFFF</color>
     <color name="legacy_menu_dark_divider">#33FFFFFF</color>
     <color name="legacy_menu_dark_selector">#33FFFFFF</color>
