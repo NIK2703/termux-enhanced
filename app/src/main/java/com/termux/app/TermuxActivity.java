@@ -1481,6 +1481,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         // used to pin the strip to the wrong mode until the next rotation.
         scheduleTabHeightWindowShapeCheck();
 
+        // A system light/dark switch arrives here because uiMode is in configChanges. Re-apply the
+        // same scheme/font pass used by tab switches and styling reloads; its key includes the
+        // night mode, so it only does work when the theme actually changed.
+        if (mTermuxTerminalSessionActivityClient != null) {
+            mTermuxTerminalSessionActivityClient.checkForFontAndColors();
+        }
+
         // An unfold or split-screen expansion is a foreground transition without onResume().
         // Rotations are filtered out by the area check, so this keeps the strip hidden for a
         // plain orientation change while still showing it after the window really grew.
