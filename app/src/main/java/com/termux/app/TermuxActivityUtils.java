@@ -12,6 +12,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
@@ -389,6 +390,34 @@ public final class TermuxActivityUtils {
         final int viewRight = viewLeft + view.getWidth();
         return rawX >= viewLeft && rawX <= viewRight
                 && rawY >= viewTop && rawY <= viewBottom;
+    }
+
+    /**
+     * Horizontal offset to pass to {@link android.widget.PopupWindow#showAsDropDown} so the
+     * popup lies fully inside the window and aligned to the anchor for the given gravity.
+     *
+     * <p>Pre-clamping keeps the popup from overflowing the window edge. Besides giving a stable
+     * position on every version, this avoids the API 21-22 dropdown re-evaluation path: when a
+     * horizontally overflowing popup is shown above its anchor with a negative y offset, that
+     * path recomputes the vertical position with the offset applied twice and places the popup
+     * below the anchor instead of above it.</p>
+     */
+    public static int resolvePopupXOffset(@NonNull View anchor, int popupWidth, int gravity) {
+        final View root = anchor.getRootView();
+        final int rootWidth = root != null ? root.getWidth() : 0;
+        if (rootWidth <= 0) {
+            return 0;
+        }
+        final int[] location = new int[2];
+        anchor.getLocationInWindow(location);
+        final int hgrav = Gravity.getAbsoluteGravity(gravity, anchor.getLayoutDirection())
+                & Gravity.HORIZONTAL_GRAVITY_MASK;
+        final int baseLeft = hgrav == Gravity.RIGHT
+                ? location[0] + anchor.getWidth() - popupWidth
+                : location[0];
+        final int maxLeft = Math.max(0, rootWidth - popupWidth);
+        final int clampedLeft = Math.max(0, Math.min(baseLeft, maxLeft));
+        return clampedLeft - baseLeft;
     }
 
     public static int measurePopupContent(@NonNull View content, int widthPx) {

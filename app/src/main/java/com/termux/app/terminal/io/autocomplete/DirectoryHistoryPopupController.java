@@ -244,7 +244,9 @@ public final class DirectoryHistoryPopupController {
             int popupHeight = Math.min(contentHeight, maxHeight);
             mPopup.setHeight(popupHeight);
             // Position the popup BELOW the anchor, flush to it (no gap).
-            mPopup.showAsDropDown(anchor, 0, 0, Gravity.START);
+            mPopup.showAsDropDown(anchor,
+                    TermuxActivityUtils.resolvePopupXOffset(anchor, popupWidth, Gravity.START),
+                    0, Gravity.START);
 
             // Start scrolled to the TOP — newest entries are at the top in inverted mode.
             final ScrollView scrollRef = scroll;
@@ -254,7 +256,9 @@ public final class DirectoryHistoryPopupController {
             maxHeight = Math.min(TermuxActivityUtils.dpToPx(mContext, mPopupMaxHeightDp), roomAbove);
             int popupHeight = Math.min(contentHeight, maxHeight);
             mPopup.setHeight(popupHeight);
-            mPopup.showAsDropDown(anchor, 0, -(anchor.getHeight() + popupHeight + popupGap), Gravity.START);
+            mPopup.showAsDropDown(anchor,
+                    TermuxActivityUtils.resolvePopupXOffset(anchor, popupWidth, Gravity.START),
+                    -(anchor.getHeight() + popupHeight + popupGap), Gravity.START);
 
             // jump straight to the bottom — fullScroll(FOCUS_DOWN) animates, which looks
             // like the list is scrolling past entries as the popup appears.

@@ -352,7 +352,9 @@ public final class TermuxActivityPopupController {
                 R.dimen.message_history_popup_max_height), roomAbove);
         int popupHeight = Math.min(contentHeight, maxHeight);
         mHistoryPopup.setHeight(popupHeight);
-        mHistoryPopup.showAsDropDown(anchor, 0,
+        final int popupX = TermuxActivityUtils.resolvePopupXOffset(anchor, popupWidth,
+                Gravity.START);
+        mHistoryPopup.showAsDropDown(anchor, popupX,
                 -(anchor.getHeight() + popupHeight + popupGap), Gravity.START);
         mHistoryAnchor = anchor;
         mHistoryInteractive = interactive;
