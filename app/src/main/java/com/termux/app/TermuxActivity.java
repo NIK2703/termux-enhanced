@@ -1069,11 +1069,16 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
                 : com.termux.shared.R.style.ThemeOverlay_BaseActivity_Scheme;
         theme.applyStyle(overlay, true);
         // Pre-Android 8 shows the selection "More" context menu as a framework AlertDialog and
-        // its selection ActionMode without light-theme styling. Framework theme resolution does
-        // not follow the runtime SchemeResources colours reliably, so force that legacy menu
-        // and ActionMode to fixed standard colours after the scheme overlay.
+        // its selection ActionMode without scheme-aware styling. Framework theme resolution does
+        // not follow the runtime SchemeResources colours reliably, so force that legacy menu and
+        // ActionMode to standard light/dark colours after the scheme overlay. Pick the variant
+        // from the app's NightMode in Java: values-night is not applied to the Activity theme on
+        // these API levels, and on API < 26 "system" has no system dark mode, so it stays light.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            theme.applyStyle(com.termux.shared.R.style.ThemeOverlay_BaseActivity_LegacyMenu, true);
+            int legacyMenuOverlay = NightMode.getAppNightMode() == NightMode.TRUE
+                    ? com.termux.shared.R.style.ThemeOverlay_BaseActivity_LegacyMenu_Dark
+                    : com.termux.shared.R.style.ThemeOverlay_BaseActivity_LegacyMenu_Light;
+            theme.applyStyle(legacyMenuOverlay, true);
         }
     }
 
@@ -6325,8 +6330,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     public void onCreateContextMenu(ContextMenu menu, View v, ContextMenuInfo menuInfo) {
         mPopupCtrl.onCreateContextMenu(menu, v, menuInfo);
         // API < 26 presents this menu as a framework AlertDialog; leave it on the fixed
-        // standard colours applied by ThemeOverlay.BaseActivity.LegacyMenu instead of trying
-        // to repaint it with the active scheme.
+        // standard light/dark colours applied by ThemeOverlay.BaseActivity.LegacyMenu.* instead
+        // of trying to repaint it with the active scheme.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             tintContextMenu();
         }

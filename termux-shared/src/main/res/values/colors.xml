@@ -58,10 +58,16 @@
     <color name="settings_header_background">#F2F2F2</color>
 
     <!-- Standard light/dark colours for the legacy (Android < 8) text-selection ActionMode and
-         context menu. They follow the app's light/dark theme via values-night, but never the
-         active Termux:Style colour scheme. -->
-    <color name="legacy_menu_background">#FFFFFFFF</color>
-    <color name="legacy_menu_text">#FF000000</color>
-    <color name="legacy_menu_divider">#1F000000</color>
-    <color name="legacy_menu_selector">#1F000000</color>
+         context menu. The matching style variant is selected in Java from the app's NightMode
+         instead of relying on values-night, which is not applied to the Activity theme on those
+         versions. These colours never follow the active Termux:Style scheme. -->
+    <color name="legacy_menu_light_background">#FFFFFFFF</color>
+    <color name="legacy_menu_light_text">#FF000000</color>
+    <color name="legacy_menu_light_divider">#1F000000</color>
+    <color name="legacy_menu_light_selector">#1F000000</color>
+
+    <color name="legacy_menu_dark_background">#FF000000</color>
+    <color name="legacy_menu_dark_text">#FFFFFFFF</color>
+    <color name="legacy_menu_dark_divider">#33FFFFFF</color>
+    <color name="legacy_menu_dark_selector">#33FFFFFF</color>
 </resources>

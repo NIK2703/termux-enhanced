@@ -36,9 +36,4 @@
          tint, which disappears on a dark surface; activities that are NOT wrapped in the
          colour-scheme context (report/About) fall back to this, so tint white instead. -->
     <color name="scheme_dialog_code_block">#14FFFFFF</color>
-
-    <color name="legacy_menu_background">#FF000000</color>
-    <color name="legacy_menu_text">#FFFFFFFF</color>
-    <color name="legacy_menu_divider">#33FFFFFF</color>
-    <color name="legacy_menu_selector">#33FFFFFF</color>
 </resources>

@@ -202,84 +202,184 @@
     </style>
 
     <!--
-      Pre-Android 8 (API < 26) compatibility overlay. On those versions the framework still
+      Pre-Android 8 (API < 26) compatibility overlays. On those versions the framework still
       implements the long-press context menu as a window AlertDialog (MenuDialogHelper) and
       builds its rows from activity/native theme attributes, which cannot reliably follow the
       runtime Termux:Style scheme (the scheme colours are only replaced by SchemeResources in
       Java lookups, not in framework theme resolution). Use standard light/dark menu colours
       instead: black text on white in light/system theme, white text on black in dark theme.
-      The legacy_menu_* colours switch via values-night, independently of the active scheme.
+      The light/dark overlay is chosen in Java from the app's NightMode and applied after the
+      scheme overlay; it deliberately does not rely on values-night, which is not applied to
+      the Activity theme on these API levels. These colours never follow Termux:Style.
     -->
-    <style name="ThemeOverlay.BaseActivity.LegacyMenu" parent="">
-        <item name="android:alertDialogTheme">@style/BaseActivity.LegacyMenu.DialogAlert</item>
-        <item name="actionModeTheme">@style/BaseActivity.LegacyMenu.ActionModeTheme</item>
-        <item name="actionModeStyle">@style/BaseActivity.LegacyMenu.ActionMode</item>
-        <item name="actionModePopupWindowStyle">@style/BaseActivity.LegacyMenu.Popup</item>
+    <style name="ThemeOverlay.BaseActivity.LegacyMenu.Light" parent="">
+        <item name="android:alertDialogTheme">@style/BaseActivity.LegacyMenu.DialogAlert.Light</item>
+        <item name="actionModeTheme">@style/BaseActivity.LegacyMenu.ActionModeTheme.Light</item>
+        <item name="actionModeStyle">@style/BaseActivity.LegacyMenu.ActionMode.Light</item>
+        <item name="actionModePopupWindowStyle">@style/BaseActivity.LegacyMenu.ListPopup.Light</item>
+        <item name="actionOverflowMenuStyle">@style/BaseActivity.LegacyMenu.Overflow.Light</item>
     </style>
 
-    <style name="BaseActivity.LegacyMenu.ActionModeTheme" parent="ThemeOverlay.AppCompat.Dark.ActionBar">
-        <item name="android:textColorPrimary">@color/legacy_menu_text</item>
-        <item name="android:textColorSecondary">@color/legacy_menu_text</item>
-        <item name="android:textColor">@color/legacy_menu_text</item>
-        <item name="colorControlNormal">@color/legacy_menu_text</item>
-        <item name="android:colorControlNormal">@color/legacy_menu_text</item>
-        <item name="colorControlActivated">@color/legacy_menu_text</item>
-        <item name="android:colorControlActivated">@color/legacy_menu_text</item>
-        <item name="actionMenuTextColor">@color/legacy_menu_text</item>
+    <style name="ThemeOverlay.BaseActivity.LegacyMenu.Dark" parent="">
+        <item name="android:alertDialogTheme">@style/BaseActivity.LegacyMenu.DialogAlert.Dark</item>
+        <item name="actionModeTheme">@style/BaseActivity.LegacyMenu.ActionModeTheme.Dark</item>
+        <item name="actionModeStyle">@style/BaseActivity.LegacyMenu.ActionMode.Dark</item>
+        <item name="actionModePopupWindowStyle">@style/BaseActivity.LegacyMenu.ListPopup.Dark</item>
+        <item name="actionOverflowMenuStyle">@style/BaseActivity.LegacyMenu.Overflow.Dark</item>
     </style>
 
-    <style name="BaseActivity.LegacyMenu.DialogAlert" parent="@android:style/Theme.Material.Light.Dialog.Alert">
-        <item name="android:colorBackground">@color/legacy_menu_background</item>
-        <item name="android:colorBackgroundFloating" tools:targetApi="23">@color/legacy_menu_background</item>
-        <item name="android:textColorPrimary">@color/legacy_menu_text</item>
-        <item name="android:textColorSecondary">@color/legacy_menu_text</item>
-        <item name="android:textColor">@color/legacy_menu_text</item>
-        <item name="android:textColorAlertDialogListItem">@color/legacy_menu_text</item>
-        <item name="textColorAlertDialogListItem">@color/legacy_menu_text</item>
-        <item name="android:textAppearanceListItemSmall">@style/BaseActivity.LegacyMenu.ListItemText</item>
-        <item name="android:colorAccent">@color/legacy_menu_text</item>
-        <item name="colorAccent">@color/legacy_menu_text</item>
-        <item name="android:colorControlNormal">@color/legacy_menu_text</item>
-        <item name="colorControlNormal">@color/legacy_menu_text</item>
-        <item name="android:colorControlActivated">@color/legacy_menu_text</item>
-        <item name="colorControlActivated">@color/legacy_menu_text</item>
-        <item name="android:colorControlHighlight">@color/legacy_menu_selector</item>
-        <item name="colorControlHighlight">@color/legacy_menu_selector</item>
-        <item name="android:listDivider">@color/legacy_menu_divider</item>
-        <item name="android:listSelector">@color/legacy_menu_selector</item>
+    <style name="BaseActivity.LegacyMenu.ActionModeTheme.Light" parent="ThemeOverlay.AppCompat.Light">
+        <item name="android:textColorPrimary">@color/legacy_menu_light_text</item>
+        <item name="android:textColorSecondary">@color/legacy_menu_light_text</item>
+        <item name="android:textColor">@color/legacy_menu_light_text</item>
+        <item name="colorControlNormal">@color/legacy_menu_light_text</item>
+        <item name="android:colorControlNormal">@color/legacy_menu_light_text</item>
+        <item name="colorControlActivated">@color/legacy_menu_light_text</item>
+        <item name="android:colorControlActivated">@color/legacy_menu_light_text</item>
+        <item name="actionMenuTextColor">@color/legacy_menu_light_text</item>
+    </style>
+
+    <style name="BaseActivity.LegacyMenu.ActionModeTheme.Dark" parent="ThemeOverlay.AppCompat.Dark.ActionBar">
+        <item name="android:textColorPrimary">@color/legacy_menu_dark_text</item>
+        <item name="android:textColorSecondary">@color/legacy_menu_dark_text</item>
+        <item name="android:textColor">@color/legacy_menu_dark_text</item>
+        <item name="colorControlNormal">@color/legacy_menu_dark_text</item>
+        <item name="android:colorControlNormal">@color/legacy_menu_dark_text</item>
+        <item name="colorControlActivated">@color/legacy_menu_dark_text</item>
+        <item name="android:colorControlActivated">@color/legacy_menu_dark_text</item>
+        <item name="actionMenuTextColor">@color/legacy_menu_dark_text</item>
+    </style>
+
+    <style name="BaseActivity.LegacyMenu.DialogAlert.Light" parent="@android:style/Theme.Material.Light.Dialog.Alert">
+        <item name="android:colorBackground">@color/legacy_menu_light_background</item>
+        <item name="android:colorBackgroundFloating" tools:targetApi="23">@color/legacy_menu_light_background</item>
+        <item name="android:textColorPrimary">@color/legacy_menu_light_text</item>
+        <item name="android:textColorSecondary">@color/legacy_menu_light_text</item>
+        <item name="android:textColor">@color/legacy_menu_light_text</item>
+        <item name="android:textColorAlertDialogListItem">@color/legacy_menu_light_text</item>
+        <item name="textColorAlertDialogListItem">@color/legacy_menu_light_text</item>
+        <item name="android:textAppearanceListItemSmall">@style/BaseActivity.LegacyMenu.ListItemText.Light</item>
+        <item name="android:colorAccent">@color/legacy_menu_light_text</item>
+        <item name="colorAccent">@color/legacy_menu_light_text</item>
+        <item name="android:colorControlNormal">@color/legacy_menu_light_text</item>
+        <item name="colorControlNormal">@color/legacy_menu_light_text</item>
+        <item name="android:colorControlActivated">@color/legacy_menu_light_text</item>
+        <item name="colorControlActivated">@color/legacy_menu_light_text</item>
+        <item name="android:colorControlHighlight">@color/legacy_menu_light_selector</item>
+        <item name="colorControlHighlight">@color/legacy_menu_light_selector</item>
+        <item name="android:listDivider">@color/legacy_menu_light_divider</item>
+        <item name="android:listSelector">@color/legacy_menu_light_selector</item>
         <item name="android:windowTranslucentStatus">false</item>
         <item name="android:windowTranslucentNavigation">false</item>
     </style>
 
-    <style name="BaseActivity.LegacyMenu.ListItemText" parent="@android:style/TextAppearance.Material.Subhead">
-        <item name="android:textColor">@color/legacy_menu_text</item>
+    <style name="BaseActivity.LegacyMenu.DialogAlert.Dark" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorBackground">@color/legacy_menu_dark_background</item>
+        <item name="android:colorBackgroundFloating" tools:targetApi="23">@color/legacy_menu_dark_background</item>
+        <item name="android:textColorPrimary">@color/legacy_menu_dark_text</item>
+        <item name="android:textColorSecondary">@color/legacy_menu_dark_text</item>
+        <item name="android:textColor">@color/legacy_menu_dark_text</item>
+        <item name="android:textColorAlertDialogListItem">@color/legacy_menu_dark_text</item>
+        <item name="textColorAlertDialogListItem">@color/legacy_menu_dark_text</item>
+        <item name="android:textAppearanceListItemSmall">@style/BaseActivity.LegacyMenu.ListItemText.Dark</item>
+        <item name="android:colorAccent">@color/legacy_menu_dark_text</item>
+        <item name="colorAccent">@color/legacy_menu_dark_text</item>
+        <item name="android:colorControlNormal">@color/legacy_menu_dark_text</item>
+        <item name="colorControlNormal">@color/legacy_menu_dark_text</item>
+        <item name="android:colorControlActivated">@color/legacy_menu_dark_text</item>
+        <item name="colorControlActivated">@color/legacy_menu_dark_text</item>
+        <item name="android:colorControlHighlight">@color/legacy_menu_dark_selector</item>
+        <item name="colorControlHighlight">@color/legacy_menu_dark_selector</item>
+        <item name="android:listDivider">@color/legacy_menu_dark_divider</item>
+        <item name="android:listSelector">@color/legacy_menu_dark_selector</item>
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:windowTranslucentNavigation">false</item>
     </style>
 
-    <style name="BaseActivity.LegacyMenu.ActionMode" parent="Widget.AppCompat.ActionMode">
-        <item name="background">@color/legacy_menu_background</item>
-        <item name="actionModeBackground">@color/legacy_menu_background</item>
-        <item name="actionModeSplitBackground">@color/legacy_menu_background</item>
-        <item name="actionMenuTextColor">@color/legacy_menu_text</item>
-        <item name="titleTextStyle">@style/BaseActivity.LegacyMenu.ActionMode.Title</item>
-        <item name="subtitleTextStyle">@style/BaseActivity.LegacyMenu.ActionMode.Title</item>
+    <style name="BaseActivity.LegacyMenu.ListItemText.Light" parent="@android:style/TextAppearance.Material.Subhead">
+        <item name="android:textColor">@color/legacy_menu_light_text</item>
     </style>
 
-    <style name="BaseActivity.LegacyMenu.ActionMode.Title" parent="TextAppearance.AppCompat.Widget.ActionMode.Title">
-        <item name="android:textColor">@color/legacy_menu_text</item>
+    <style name="BaseActivity.LegacyMenu.ListItemText.Dark" parent="@android:style/TextAppearance.Material.Subhead">
+        <item name="android:textColor">@color/legacy_menu_dark_text</item>
     </style>
 
-    <style name="BaseActivity.LegacyMenu.Popup" parent="Widget.MaterialComponents.PopupMenu.ListPopupWindow">
-        <item name="android:popupBackground">@color/legacy_menu_background</item>
-        <item name="android:textColorPrimary">@color/legacy_menu_text</item>
-        <item name="android:textColor">@color/legacy_menu_text</item>
-        <item name="android:colorControlNormal">@color/legacy_menu_text</item>
-        <item name="colorControlNormal">@color/legacy_menu_text</item>
-        <item name="textAppearanceLargePopupMenu">@style/BaseActivity.LegacyMenu.Popup.Text</item>
-        <item name="textAppearanceSmallPopupMenu">@style/BaseActivity.LegacyMenu.Popup.Text</item>
+    <style name="BaseActivity.LegacyMenu.ActionMode.Light" parent="Widget.AppCompat.ActionMode">
+        <item name="background">@color/legacy_menu_light_background</item>
+        <item name="actionModeBackground">@color/legacy_menu_light_background</item>
+        <item name="actionModeSplitBackground">@color/legacy_menu_light_background</item>
+        <item name="actionMenuTextColor">@color/legacy_menu_light_text</item>
+        <item name="titleTextStyle">@style/BaseActivity.LegacyMenu.ActionMode.Title.Light</item>
+        <item name="subtitleTextStyle">@style/BaseActivity.LegacyMenu.ActionMode.Title.Light</item>
     </style>
 
-    <style name="BaseActivity.LegacyMenu.Popup.Text" parent="TextAppearance.MaterialComponents.Subtitle1">
-        <item name="android:textColor">@color/legacy_menu_text</item>
+    <style name="BaseActivity.LegacyMenu.ActionMode.Dark" parent="Widget.AppCompat.ActionMode">
+        <item name="background">@color/legacy_menu_dark_background</item>
+        <item name="actionModeBackground">@color/legacy_menu_dark_background</item>
+        <item name="actionModeSplitBackground">@color/legacy_menu_dark_background</item>
+        <item name="actionMenuTextColor">@color/legacy_menu_dark_text</item>
+        <item name="titleTextStyle">@style/BaseActivity.LegacyMenu.ActionMode.Title.Dark</item>
+        <item name="subtitleTextStyle">@style/BaseActivity.LegacyMenu.ActionMode.Title.Dark</item>
+    </style>
+
+    <style name="BaseActivity.LegacyMenu.ActionMode.Title.Light" parent="TextAppearance.AppCompat.Widget.ActionMode.Title">
+        <item name="android:textColor">@color/legacy_menu_light_text</item>
+    </style>
+
+    <style name="BaseActivity.LegacyMenu.ActionMode.Title.Dark" parent="TextAppearance.AppCompat.Widget.ActionMode.Title">
+        <item name="android:textColor">@color/legacy_menu_dark_text</item>
+    </style>
+
+    <style name="BaseActivity.LegacyMenu.ListPopup.Light" parent="Widget.MaterialComponents.PopupMenu.ListPopupWindow">
+        <item name="android:popupBackground">@color/legacy_menu_light_background</item>
+        <item name="android:listSelector">@color/legacy_menu_light_selector</item>
+        <item name="android:textColorPrimary">@color/legacy_menu_light_text</item>
+        <item name="android:textColor">@color/legacy_menu_light_text</item>
+        <item name="android:colorControlNormal">@color/legacy_menu_light_text</item>
+        <item name="colorControlNormal">@color/legacy_menu_light_text</item>
+        <item name="textAppearanceLargePopupMenu">@style/BaseActivity.LegacyMenu.Popup.Text.Light</item>
+        <item name="textAppearanceSmallPopupMenu">@style/BaseActivity.LegacyMenu.Popup.Text.Light</item>
+    </style>
+
+    <style name="BaseActivity.LegacyMenu.ListPopup.Dark" parent="Widget.MaterialComponents.PopupMenu.ListPopupWindow">
+        <item name="android:popupBackground">@color/legacy_menu_dark_background</item>
+        <item name="android:listSelector">@color/legacy_menu_dark_selector</item>
+        <item name="android:textColorPrimary">@color/legacy_menu_dark_text</item>
+        <item name="android:textColor">@color/legacy_menu_dark_text</item>
+        <item name="android:colorControlNormal">@color/legacy_menu_dark_text</item>
+        <item name="colorControlNormal">@color/legacy_menu_dark_text</item>
+        <item name="textAppearanceLargePopupMenu">@style/BaseActivity.LegacyMenu.Popup.Text.Dark</item>
+        <item name="textAppearanceSmallPopupMenu">@style/BaseActivity.LegacyMenu.Popup.Text.Dark</item>
+    </style>
+
+    <style name="BaseActivity.LegacyMenu.Overflow.Light" parent="Widget.MaterialComponents.PopupMenu.Overflow">
+        <item name="android:popupBackground">@color/legacy_menu_light_background</item>
+        <item name="android:listSelector">@color/legacy_menu_light_selector</item>
+        <item name="android:textColorPrimary">@color/legacy_menu_light_text</item>
+        <item name="android:textColor">@color/legacy_menu_light_text</item>
+        <item name="android:colorControlNormal">@color/legacy_menu_light_text</item>
+        <item name="colorControlNormal">@color/legacy_menu_light_text</item>
+        <item name="textAppearanceLargePopupMenu">@style/BaseActivity.LegacyMenu.Popup.Text.Light</item>
+        <item name="textAppearanceSmallPopupMenu">@style/BaseActivity.LegacyMenu.Popup.Text.Light</item>
+    </style>
+
+    <style name="BaseActivity.LegacyMenu.Overflow.Dark" parent="Widget.MaterialComponents.PopupMenu.Overflow">
+        <item name="android:popupBackground">@color/legacy_menu_dark_background</item>
+        <item name="android:listSelector">@color/legacy_menu_dark_selector</item>
+        <item name="android:textColorPrimary">@color/legacy_menu_dark_text</item>
+        <item name="android:textColor">@color/legacy_menu_dark_text</item>
+        <item name="android:colorControlNormal">@color/legacy_menu_dark_text</item>
+        <item name="colorControlNormal">@color/legacy_menu_dark_text</item>
+        <item name="textAppearanceLargePopupMenu">@style/BaseActivity.LegacyMenu.Popup.Text.Dark</item>
+        <item name="textAppearanceSmallPopupMenu">@style/BaseActivity.LegacyMenu.Popup.Text.Dark</item>
+    </style>
+
+    <style name="BaseActivity.LegacyMenu.Popup.Text.Light" parent="TextAppearance.MaterialComponents.Subtitle1">
+        <item name="android:textColor">@color/legacy_menu_light_text</item>
+    </style>
+
+    <style name="BaseActivity.LegacyMenu.Popup.Text.Dark" parent="TextAppearance.MaterialComponents.Subtitle1">
+        <item name="android:textColor">@color/legacy_menu_dark_text</item>
     </style>
 
     <style name="BaseActivity.Scheme.ActionMode" parent="Widget.AppCompat.ActionMode">
