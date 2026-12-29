@@ -214,6 +214,8 @@
     -->
     <style name="ThemeOverlay.BaseActivity.LegacyMenu.Light" parent="">
         <item name="android:alertDialogTheme">@style/BaseActivity.LegacyMenu.DialogAlert.Light</item>
+        <item name="alertDialogTheme">@style/BaseActivity.LegacyDialog.Light</item>
+        <item name="materialAlertDialogTheme">@style/BaseActivity.LegacyDialog.Light</item>
         <item name="actionModeTheme">@style/BaseActivity.LegacyMenu.ActionModeTheme.Light</item>
         <item name="actionModeStyle">@style/BaseActivity.LegacyMenu.ActionMode.Light</item>
         <item name="actionModePopupWindowStyle">@style/BaseActivity.LegacyMenu.ListPopup.Light</item>
@@ -222,6 +224,8 @@
 
     <style name="ThemeOverlay.BaseActivity.LegacyMenu.Dark" parent="">
         <item name="android:alertDialogTheme">@style/BaseActivity.LegacyMenu.DialogAlert.Dark</item>
+        <item name="alertDialogTheme">@style/BaseActivity.LegacyDialog.Dark</item>
+        <item name="materialAlertDialogTheme">@style/BaseActivity.LegacyDialog.Dark</item>
         <item name="actionModeTheme">@style/BaseActivity.LegacyMenu.ActionModeTheme.Dark</item>
         <item name="actionModeStyle">@style/BaseActivity.LegacyMenu.ActionMode.Dark</item>
         <item name="actionModePopupWindowStyle">@style/BaseActivity.LegacyMenu.ListPopup.Dark</item>
@@ -301,6 +305,57 @@
     </style>
 
     <style name="BaseActivity.LegacyMenu.ListItemText.Dark" parent="@android:style/TextAppearance.Material.Subhead">
+        <item name="android:textColor">@color/legacy_menu_dark_text</item>
+    </style>
+
+    <style name="BaseActivity.LegacyDialog.Light" parent="@style/ThemeOverlay.BaseDialog.Light">
+        <item name="colorSurface">@color/legacy_menu_light_background</item>
+        <item name="colorOnSurface">@color/legacy_menu_light_text</item>
+        <item name="colorPrimary">@color/legacy_menu_light_text</item>
+        <item name="colorOnPrimary">@color/legacy_menu_light_background</item>
+        <item name="colorControlNormal">@color/legacy_menu_light_text</item>
+        <item name="android:colorControlNormal">@color/legacy_menu_light_text</item>
+        <item name="colorControlActivated">@color/legacy_menu_light_text</item>
+        <item name="android:colorControlActivated">@color/legacy_menu_light_text</item>
+        <item name="colorControlHighlight">@color/legacy_menu_light_selector</item>
+        <item name="android:colorControlHighlight">@color/legacy_menu_light_selector</item>
+        <item name="android:colorBackground">@color/legacy_menu_light_background</item>
+        <item name="android:colorBackgroundFloating" tools:targetApi="23">@color/legacy_menu_light_background</item>
+        <item name="android:textColorPrimary">@color/legacy_menu_light_text</item>
+        <item name="android:textColorSecondary">@color/legacy_menu_light_text</item>
+        <item name="android:textColor">@color/legacy_menu_light_text</item>
+        <item name="android:textColorAlertDialogListItem">@color/legacy_menu_light_text</item>
+        <item name="textColorAlertDialogListItem">@color/legacy_menu_light_text</item>
+        <item name="elevationOverlayEnabled">false</item>
+        <item name="materialAlertDialogTitleTextStyle">@style/BaseDialog.Title.Text.Light</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/BaseDialog.Message.Text.Light</item>
+        <item name="android:checkedTextViewStyle">@style/BaseDialog.CheckedTextView.Light</item>
+    </style>
+
+    <style name="BaseActivity.LegacyDialog.Dark" parent="@style/BaseActivity.LegacyDialog.Light">
+        <item name="colorSurface">@color/legacy_menu_dark_background</item>
+        <item name="colorOnSurface">@color/legacy_menu_dark_text</item>
+        <item name="colorPrimary">@color/legacy_menu_dark_text</item>
+        <item name="colorOnPrimary">@color/legacy_menu_dark_background</item>
+        <item name="colorControlNormal">@color/legacy_menu_dark_text</item>
+        <item name="android:colorControlNormal">@color/legacy_menu_dark_text</item>
+        <item name="colorControlActivated">@color/legacy_menu_dark_text</item>
+        <item name="android:colorControlActivated">@color/legacy_menu_dark_text</item>
+        <item name="colorControlHighlight">@color/legacy_menu_dark_selector</item>
+        <item name="android:colorControlHighlight">@color/legacy_menu_dark_selector</item>
+        <item name="android:colorBackground">@color/legacy_menu_dark_background</item>
+        <item name="android:colorBackgroundFloating" tools:targetApi="23">@color/legacy_menu_dark_background</item>
+        <item name="android:textColorPrimary">@color/legacy_menu_dark_text</item>
+        <item name="android:textColorSecondary">@color/legacy_menu_dark_text</item>
+        <item name="android:textColor">@color/legacy_menu_dark_text</item>
+        <item name="android:textColorAlertDialogListItem">@color/legacy_menu_dark_text</item>
+        <item name="textColorAlertDialogListItem">@color/legacy_menu_dark_text</item>
+        <item name="materialAlertDialogTitleTextStyle">@style/BaseDialog.Title.Text.Dark</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/BaseDialog.Message.Text.Dark</item>
+        <item name="android:checkedTextViewStyle">@style/BaseActivity.LegacyDialog.CheckedTextView.Dark</item>
+    </style>
+
+    <style name="BaseActivity.LegacyDialog.CheckedTextView.Dark" parent="Widget.MaterialComponents.CheckedTextView">
         <item name="android:textColor">@color/legacy_menu_dark_text</item>
     </style>
 
