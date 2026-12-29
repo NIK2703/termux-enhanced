@@ -770,11 +770,6 @@ public final class TerminalRenderer {
     private float mCurlyUnderlineThickness;
     private boolean mCurlyUnderlineThicknessSet;
     /**
-     * Caller transform captured before the stretched-grid scale/translate, so integer masks can be
-     * painted without going through that scale a second time.
-     */
-    private final Matrix mVisualCanvasMatrix = new Matrix();
-    /**
      * Caller transform captured before this frame's scale/translate. The image-underlay callback
      * runs between the background and glyph passes but must draw in view coordinates, so the
      * renderer temporarily restores this matrix around it.
@@ -1845,14 +1840,13 @@ public final class TerminalRenderer {
         // translates to the run's cell origin and only then scales, so it composes with this
         // translate and lands exactly on the shifted cells without any manual left/right
         // compensation.
-        if (mVisualGrid) {
-            canvas.getMatrix(mVisualCanvasMatrix);
-        }
         canvas.save();
-        if (contentScaleX != 1f || contentScaleY != 1f) {
-            canvas.scale(contentScaleX, contentScaleY);
+        if (!mVisualGrid) {
+            if (contentScaleX != 1f || contentScaleY != 1f) {
+                canvas.scale(contentScaleX, contentScaleY);
+            }
+            canvas.translate(xOffset, yOffset);
         }
-        canvas.translate(xOffset, yOffset);
 
         ensureRunCapacity(columns);
         if (mVisualGrid) {
@@ -1912,8 +1906,8 @@ public final class TerminalRenderer {
         mVisualTextGridLeft = visualGridLeft;
         mVisualTextGridTop = visualGridTop;
         mVisualTextRowHeight = visualRowHeight;
-        // The visual text pass installs its own matrix and clips each row to its own overflow
-        // envelope in view pixels, using these shared horizontal bounds.
+        // The visual text pass clips each row to its own overflow envelope in view pixels,
+        // using these shared horizontal bounds.
         final int visualClipRight = Math.round(Math.max(
             visualGridLeft + columns * visualCellWidth, viewWidth * contentScaleX));
 
@@ -1924,7 +1918,17 @@ public final class TerminalRenderer {
         final boolean fullFrame = dirtyRect == null;
         if (fullFrame) {
             canvas.save();
-            canvas.clipRect(0f, gridTop, clipRight, gridBottom);
+            if (mVisualGrid) {
+                // The visual passes run in the caller's coordinates (view pixels), so the frame
+                // clip has to be expressed there too. The natural path gets the same rectangle
+                // through the scale/translate transform installed above.
+                canvas.clipRect(visualGridLeft,
+                    visualGridTop - visualRowHeight,
+                    visualClipRight,
+                    visualGridTop + (endRow - topRow + 1) * visualRowHeight);
+            } else {
+                canvas.clipRect(0f, gridTop, clipRight, gridBottom);
+            }
         }
 
         // Local image layers in the reference order: base fill, below_background images,
@@ -1988,7 +1992,6 @@ public final class TerminalRenderer {
         final int visualBatchStartIndex = Math.max(0, lastVisualTextRow - topRow);
         if (mVisualGrid) {
             canvas.save();
-            canvas.setMatrix(mVisualCanvasMatrix);
             if (cursorVisible
                     && cursorShape != TerminalConstants.TERMINAL_CURSOR_STYLE_BLOCK_HOLLOW
                     && cursorRow >= topRow && cursorRow < endRow
@@ -2267,7 +2270,11 @@ public final class TerminalRenderer {
     private void drawImageBand(Canvas canvas, KittyImageLayer images,
                                KittyImageGeometry geometry, int renderTopRow, int layer) {
         canvas.save();
-        canvas.setMatrix(mEntryCanvasMatrix);
+        if (!mVisualGrid) {
+            // The natural pass is under the scale/translate transform; images use view
+            // coordinates, so restore the caller's matrix around the underlay callback.
+            canvas.setMatrix(mEntryCanvasMatrix);
+        }
         try {
             if (layer == ScreenSnapshot.ImagePlacement.LAYER_BELOW_BACKGROUND) {
                 images.drawBelowBackground(canvas, geometry, renderTopRow);
@@ -3345,7 +3352,6 @@ public final class TerminalRenderer {
                                       int renderEndRow, Rect dirtyRect, boolean pixelsValid,
                                       boolean forceDraw, Paint baseFillPaint) {
         canvas.save();
-        canvas.setMatrix(mVisualCanvasMatrix);
         try {
             // Only rows inside the dirty render window can be painted; starting there avoids
             // walking the skipped viewport rows on a small partial repaint.
@@ -3383,8 +3389,8 @@ public final class TerminalRenderer {
                                          boolean drawSelection, boolean reverseVideo, int[] palette,
                                          int rawBgColor, Rect dirtyRect, boolean pixelsValid,
                                          boolean forceDraw) {
-        // The whole pre-pass runs in view coordinates. Installing the caller's pre-scale matrix
-        // once avoids a save/setMatrix/restore pair for every row's background and selection.
+        // The whole pre-pass runs in view coordinates, which is the matrix the visual path
+        // keeps in the caller's coordinate space (no grid scale/translate is installed for it).
         if (mVisualRunCache == null) {
             mVisualRunCache = new FixedBucketLruCache<>(64, 8, 16,
                 VISUAL_RUN_CACHE_POLICY);
@@ -3393,7 +3399,6 @@ public final class TerminalRenderer {
         final long paletteHash = source.getPaletteHash(0);
         final int cursorOverrideColor = source.getCursorOverrideColor();
         canvas.save();
-        canvas.setMatrix(mVisualCanvasMatrix);
         mPendingVisualBgCount = 0;
         try {
             final RowWindow window = mRowWindow.begin(topRow, endRow, renderStartRow,
