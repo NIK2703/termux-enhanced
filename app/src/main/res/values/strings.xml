@@ -323,8 +323,6 @@
     <string name="theme_mode_entry_dark">Dark</string>
     <string name="theme_mode_entry_light">Light</string>
     <string name="theme_mode_entry_system">System default</string>
-    <!-- Android < 8 has no system dark theme, so the default app theme is dark there. -->
-    <string name="theme_mode_default_value">true</string>
 
     <!-- Screen orientation entries -->
     <string name="screen_orientation_entry_follow_sensor">Follow sensor</string>

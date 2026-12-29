@@ -170,15 +170,19 @@ public final class OverviewInsetsController {
         return mNavigationBarBottomExtension;
     }
 
-    /** Keep the navigation bar transparent and its icons matched to the overview backdrop. */
+    /**
+     * Match the navigation bar colour and icons to the overview backdrop (transparent with
+     * matching icon shade as of API 26, translucent scrim over light backdrops below that).
+     */
     public void applyNavigation(int background) {
         final Window window = mHost.window();
         if (window == null) {
             return;
         }
+        final boolean lightBackground = ColorSchemeUtils.isColorLight(background);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            window.setNavigationBarColor(SystemBarUtils.overlayNavigationBarColor(
-                    ColorSchemeUtils.isColorLight(background)));
+            window.setNavigationBarColor(
+                    SystemBarUtils.overlayNavigationBarColor(lightBackground));
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.setNavigationBarDividerColor(Color.TRANSPARENT);
@@ -189,15 +193,15 @@ public final class OverviewInsetsController {
         final View decor = window.getDecorView();
         int flags = decor.getSystemUiVisibility();
         flags |= View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-        flags = SystemBarUtils.withLightNavigationBar(flags,
-                ColorSchemeUtils.isColorLight(background));
+        flags = SystemBarUtils.withLightNavigationBar(flags, lightBackground);
         decor.setSystemUiVisibility(flags);
     }
 
     /**
-     * Keep the status bar transparent while the overview is visible. The window surface paints
-     * the live terminal background underneath the bar, so the icon appearance follows that
-     * background's lightness.
+     * Match the status bar colour and icons to the overview backdrop while it is visible. The
+     * window surface paints the live terminal background underneath the bar, so the icon
+     * appearance follows that background's lightness (with the legacy immutable-icons scrim over
+     * light backdrops on API 21-22).
      */
     public void applyStatus(int background) {
         final Window window = mHost.window();

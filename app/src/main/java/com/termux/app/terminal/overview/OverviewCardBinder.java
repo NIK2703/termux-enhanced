@@ -227,25 +227,23 @@ public final class OverviewCardBinder {
     private void updateStateStyling(@NonNull SessionOverviewCardView.Card card,
                                     @NonNull TerminalSession session, int textColor) {
         final boolean running = session.isRunning();
-        final int exitStatus = session.getExitStatus();
         // OSC titles can arrive at 10-30 Hz. Re-tint the cross and re-style the pill only when the
         // colour or run state actually changed, instead of allocating a ColorStateList and
         // invalidating the cross on every title tick.
-        if (!stateDescriptionChanged(card, running, exitStatus, textColor)) {
+        if (!stateDescriptionChanged(card, running, textColor)) {
             return;
         }
         card.views.close.setImageTintList(ColorStateList.valueOf(textColor));
         SessionAppearanceUtils.applyFinishedSessionStyling(card.views.tab, running, textColor);
         card.model.stateValid = true;
         card.model.running = running;
-        card.model.exitStatus = exitStatus;
         card.model.textColor = textColor;
     }
 
     private static boolean stateDescriptionChanged(@NonNull SessionOverviewCardView.Card card,
-                                                   boolean running, int exitStatus, int textColor) {
+                                                   boolean running, int textColor) {
         return !card.model.stateValid || card.model.running != running
-                || card.model.exitStatus != exitStatus || card.model.textColor != textColor;
+                || card.model.textColor != textColor;
     }
 
     /**

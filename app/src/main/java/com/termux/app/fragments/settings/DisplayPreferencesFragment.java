@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.TextUtils;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
@@ -102,9 +103,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         if (themePref == null) {
             return;
         }
-        String defaultValue = com.termux.shared.termux.settings.properties.TermuxPropertyConstants.DEFAULT_IVALUE_NIGHT_MODE;
+        String defaultValue = TermuxPropertyConstants.DEFAULT_IVALUE_NIGHT_MODE;
         String currentValue = prefs != null ? prefs.getNightMode() : defaultValue;
-        themePref.setValue(!android.text.TextUtils.isEmpty(currentValue) ? currentValue : defaultValue);
+        themePref.setValue(!TextUtils.isEmpty(currentValue) ? currentValue : defaultValue);
 
         themePref.setOnPreferenceChangeListener((preference, newValue) -> {
             String val = (String) newValue;

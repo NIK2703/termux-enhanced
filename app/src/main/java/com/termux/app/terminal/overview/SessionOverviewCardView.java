@@ -683,7 +683,6 @@ public class SessionOverviewCardView extends FrameLayout {
             public boolean selected;
             public boolean stateValid;
             public boolean running;
-            public int exitStatus;
             public int textColor;
 
             public Model(TerminalSession session) {

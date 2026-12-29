@@ -192,8 +192,9 @@ public final class SchemeDialogTheme {
 
     /**
      * Apply the scheme background + title + navigation-icon colour to the activity's toolbar,
-     * overriding the theme's red {@code colorPrimary}; make the status bar transparent with icon
-     * tint following the scheme foreground.
+     * overriding the theme's red {@code colorPrimary}; match the status bar to the scheme
+     * background with icon tint following the scheme foreground (transparent on API 23+, legacy
+     * translucent scrim over light backgrounds on API 21-22).
      */
     public static void applyToToolbar(@NonNull android.app.Activity activity) {
         int fg = ColorSchemeUtils.getSchemeForeground();

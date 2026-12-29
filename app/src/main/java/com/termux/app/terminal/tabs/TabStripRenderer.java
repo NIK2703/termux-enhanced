@@ -430,22 +430,16 @@ public final class TabStripRenderer {
                                         @Nullable ImageButton closeButton,
                                         @NonNull TerminalSession terminalSession,
                                         boolean freshState) {
-        // Text colour, close tint and strike-through derive solely from (running, exit).
+        // Text colour, close tint and strike-through derive solely from (running, scheme).
         boolean sessionRunning = terminalSession.isRunning();
-        int exitStatus = terminalSession.getExitStatus();
-        boolean isErrorTab = !sessionRunning && exitStatus != 0;
-        tabView.setTag(R.id.session_tab_error_tag, isErrorTab);
         // The colour also depends on the scheme's text colour, so a scheme change must be
         // part of the diff — otherwise the (no longer invalidated) cache would keep the
         // previous scheme's colour forever.
         final int schemeTextColor = mHost.schemeTextColor();
-        if (!needsColorRefresh(state, freshState, sessionRunning, exitStatus, isErrorTab,
-                schemeTextColor)) {
+        if (!needsColorRefresh(state, freshState, sessionRunning, schemeTextColor)) {
             return;
         }
         state.running = sessionRunning;
-        state.exitStatus = exitStatus;
-        state.errorColor = isErrorTab;
         state.textColorApplied = schemeTextColor;
         // Close-icon colour from the scheme.
         if (closeButton != null && mHost.schemeApplied()) {
@@ -459,10 +453,8 @@ public final class TabStripRenderer {
     }
 
     private static boolean needsColorRefresh(@NonNull State state, boolean freshState,
-                                             boolean sessionRunning, int exitStatus,
-                                             boolean isErrorTab, int schemeTextColor) {
+                                             boolean sessionRunning, int schemeTextColor) {
         return freshState || state.running != sessionRunning
-                || state.exitStatus != exitStatus || state.errorColor != isErrorTab
                 || state.textColorApplied != schemeTextColor;
     }
 
@@ -743,8 +735,6 @@ public final class TabStripRenderer {
         public int surfaceShadowColor;
         public boolean selected;
         public boolean running = true;
-        public int exitStatus;
-        public boolean errorColor;
         /** Theme-derived title color captured when the tab was inflated, before any scheme pass. */
         public final int defaultTitleColor;
         public int textColorApplied = 0;

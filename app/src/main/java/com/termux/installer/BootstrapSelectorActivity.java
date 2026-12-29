@@ -18,6 +18,8 @@ import android.widget.TextView;
 
 import com.termux.app.TermuxInstaller;
 import com.termux.services.BootstrapDownloadService;
+import com.termux.shared.theme.ThemeUtils;
+import com.termux.shared.view.SystemBarUtils;
 
 import java.util.List;
 
@@ -92,14 +94,11 @@ public class BootstrapSelectorActivity extends Activity {
             return;
         }
 
-        // Android < 6 (API < 23) cannot draw dark status-bar icons; the light theme has a light
-        // window background, so use the translucent scrim over it instead of an opaque black bar.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
-                && Build.VERSION.SDK_INT < Build.VERSION_CODES.M
-                && !com.termux.shared.theme.ThemeUtils.isNightModeEnabled(this)) {
-            getWindow().setStatusBarColor(
-                    com.termux.shared.view.SystemBarUtils.LEGACY_SCRIM_COLOR);
-        }
+        // The theme asks for a transparent status bar over the white/black window background.
+        // On API 21-22 the light theme needs the translucent scrim because dark icons do not
+        // exist there; on API 23+ the helper returns transparent, matching the theme.
+        getWindow().setStatusBarColor(SystemBarUtils.overlayStatusBarColor(
+                !ThemeUtils.isNightModeEnabled(this)));
 
         setContentView(com.termux.R.layout.activity_bootstrap_selector);
 

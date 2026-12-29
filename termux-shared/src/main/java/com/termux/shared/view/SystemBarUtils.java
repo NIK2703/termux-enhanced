@@ -8,22 +8,28 @@ import android.view.Window;
 import androidx.annotation.NonNull;
 
 /**
- * Version-aware status-bar appearance shared by all Termux screens.
+ * Version-aware status- and navigation-bar appearance shared by all Termux screens.
  *
- * <p>Android 6+ (API 23+) can draw dark status-bar icons and supports a transparent status bar
- * over the content, so the status bar can behave like on recent Android versions: the content
- * shows through and the icon colour follows the background lightness.</p>
- *
- * <p>Android 5.0-5.1 (API 21-22) only has white status-bar icons. On a dark background the bar
- * stays transparent; on a light background a 50% black scrim keeps the white icons readable while
- * the content underneath is still visible through the bar.</p>
+ * <p>Android 6+ (API 23+) can draw dark status-bar icons, and Android 8+ (API 26+) can draw dark
+ * navigation-bar icons. Where supported, an overlaid bar stays transparent and its icon shade
+ * follows the background lightness, matching modern Android. Until dark status-bar icons exist
+ * (API 21-22) or dark navigation-bar icons exist (API 21-25), a light background gets a 50% black
+ * scrim that keeps the white icons readable while the content underneath still shows through; a
+ * dark background keeps the bar transparent.</p>
  */
 public final class SystemBarUtils {
 
-    /** 50% black scrim used over light backgrounds on API 21-22, where dark icons are unavailable. */
-    public static final int LEGACY_SCRIM_COLOR = 0x80000000;
+    /** 50% black scrim used over light backgrounds where dark icons are unavailable. */
+    private static final int LEGACY_SCRIM_COLOR = 0x80000000;
 
     private SystemBarUtils() {}
+
+    private static int overlayBarColor(boolean lightBackground, int darkIconsApi) {
+        if (Build.VERSION.SDK_INT >= darkIconsApi) {
+            return Color.TRANSPARENT;
+        }
+        return lightBackground ? LEGACY_SCRIM_COLOR : Color.TRANSPARENT;
+    }
 
     /**
      * Colour for a status bar that overlays {@code background} edge-to-edge (the content or
@@ -32,26 +38,16 @@ public final class SystemBarUtils {
      * @param lightBackground whether the background behind the status bar is light.
      */
     public static int overlayStatusBarColor(boolean lightBackground) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            return Color.TRANSPARENT;
-        }
-        // API 21-22: white icons are readable on dark backgrounds without any tint, while a
-        // light background needs the translucent scrim so the background still shows through.
-        return lightBackground ? LEGACY_SCRIM_COLOR : Color.TRANSPARENT;
+        return overlayBarColor(lightBackground, Build.VERSION_CODES.M);
     }
 
     /**
      * Colour for the navigation bar that overlays {@code background} edge-to-edge.
      *
-     * <p>Android 8+ (API 26+) can draw dark navigation icons, so the bar stays transparent and the
-     * icon shade follows the background lightness. API 21-25 only has white navigation icons:
-     * transparent on dark backgrounds, and the same translucent scrim over light backgrounds.</p>
+     * @param lightBackground whether the background behind the navigation bar is light.
      */
     public static int overlayNavigationBarColor(boolean lightBackground) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            return Color.TRANSPARENT;
-        }
-        return lightBackground ? LEGACY_SCRIM_COLOR : Color.TRANSPARENT;
+        return overlayBarColor(lightBackground, Build.VERSION_CODES.O);
     }
 
     /**

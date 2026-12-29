@@ -4,7 +4,6 @@ import com.termux.shared.markdown.MarkdownUtils;
 
 import android.content.Context;
 import android.content.res.Configuration;
-import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;

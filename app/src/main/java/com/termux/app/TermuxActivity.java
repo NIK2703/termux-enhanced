@@ -5867,9 +5867,10 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * {@link TermuxColorSchemeManager} colours.
      */
     public void applySchemeColors() {
-        // Window surface follows the scheme; the status and navigation bars are transparent so the
-        // scheme background shows through, with matching icon/text appearance (dark on a light
-        // scheme, light on a dark one) — the bars never stand out from or darken the terminal.
+        // Window surface follows the scheme; the system bars show the scheme background through
+        // them where dark icons are supported (transparent), and on older APIs fall back to a
+        // translucent scrim over a light scheme (see SystemBarUtils), with matching icon/text
+        // appearance (dark on a light scheme, light on a dark one).
         // Effective, not configured: when blur is requested but unavailable the terminal is made
         // more opaque, and the decor view must follow it or the bars would show a different blend
         // than the terminal area. applyTerminalWindowBackground() keeps the overview's more
@@ -5878,18 +5879,23 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     }
 
     /**
-     * Make the status and navigation bars fully transparent so the content (or the window
-     * surface painted below with {@code surfaceBackground}) shows through unchanged, and set
-     * their icon/text appearance: dark icons when {@code isLight} is true, light icons otherwise.
+     * Show the content (or the window surface painted below with {@code surfaceBackground}) behind
+     * the status and navigation bars, and set their icon/text appearance: dark icons when
+     * {@code isLight} is true, light icons otherwise.
+     * <p>
+     * On API 23+ the status bar stays transparent; on API 21-22 it uses a 50% black scrim over a
+     * light scheme because dark status icons do not exist there. The navigation bar follows the
+     * same rule until API 26, when dark navigation icons become available (see
+     * {@link SystemBarUtils}).
      * <p>
      * The activity theme sets {@code windowTranslucentStatus} / {@code windowTranslucentNavigation}
      * (for edge-to-edge drawing), which on API 21-28 draws a dark translucent scrim over both bars
      * and makes {@code setStatusBarColor()} / {@code setNavigationBarColor()} no-ops. Clearing those
-     * flags and painting the window surface ourselves with the scheme colour kills the scrim while
-     * the {@code LAYOUT_*} flags keep the content laid out edge-to-edge exactly as before, so the
-     * terminal size does not change. On Android 10+ the system would additionally draw a contrast
-     * scrim over the bars with gesture navigation, so that is disabled too — the transparent bars
-     * then always show exactly what is behind them: the terminal background.
+     * flags and painting the window surface ourselves with the scheme colour replaces that scrim
+     * with our own bar colours while the {@code LAYOUT_*} flags keep the content laid out
+     * edge-to-edge exactly as before, so the terminal size does not change. On Android 10+ the
+     * system would additionally draw a contrast scrim over the bars with gesture navigation, so
+     * that is disabled too.
      *
      * @param transparencyPercent 0 = opaque terminal (feature disabled — the historic
      *                            behaviour), up to 50. Drives the alpha of the decor-view
