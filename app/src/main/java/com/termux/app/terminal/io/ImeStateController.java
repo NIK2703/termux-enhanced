@@ -253,7 +253,7 @@ public final class ImeStateController {
     public void setDesiredVisibleForRestore(boolean desired) {
         mDesiredVisible = desired;
         mPolicyActionPending = false;
-        mUserShowPending = false;
+        clearUserShowPending();
     }
 
     /** Idempotent query used by the activity when writing startup/capture state. */
@@ -286,7 +286,7 @@ public final class ImeStateController {
         mDesiredAtBegin = mOverviewSelection ? false : mDesiredVisible;
         mTargetSession = target;
         mUserOverride = false;
-        mUserShowPending = false;
+        clearUserShowPending();
         mExpectedStructuralDrop = false;
         mPreviousFocusView = mPlatform.getCurrentFocus();
         mPreviousActiveView = mPlatform.getActiveTerminalView();
@@ -436,6 +436,9 @@ public final class ImeStateController {
         mUserShowPending = true;
         final long guardSeq = ++mUserShowGuardSeq;
         target.post(() -> {
+            if (mUserShowGuardSeq != guardSeq) {
+                return;
+            }
             if (mDesiredVisible && mPlatform.canShowForUser()
                     && target.isAttachedToWindow()) {
                 if (!target.hasFocus()) {
@@ -446,7 +449,7 @@ public final class ImeStateController {
                 // reading is a false positive, and skipping the request leaves the keyboard
                 // hidden after the panel was explicitly shown.
                 issueRequest(true, target, Cause.USER_ACTION);
-            } else if (mUserShowGuardSeq == guardSeq) {
+            } else {
                 mUserShowPending = false;
             }
         });
