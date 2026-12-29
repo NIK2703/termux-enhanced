@@ -11,6 +11,7 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
+import com.termux.shared.view.SystemBarUtils;
 
 
 /**
@@ -176,7 +177,8 @@ public final class OverviewInsetsController {
             return;
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            window.setNavigationBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(SystemBarUtils.overlayNavigationBarColor(
+                    ColorSchemeUtils.isColorLight(background)));
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.setNavigationBarDividerColor(Color.TRANSPARENT);
@@ -187,10 +189,8 @@ public final class OverviewInsetsController {
         final View decor = window.getDecorView();
         int flags = decor.getSystemUiVisibility();
         flags |= View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            flags = withLightFlag(flags, ColorSchemeUtils.isColorLight(background),
-                    View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-        }
+        flags = SystemBarUtils.withLightNavigationBar(flags,
+                ColorSchemeUtils.isColorLight(background));
         decor.setSystemUiVisibility(flags);
     }
 
@@ -205,7 +205,8 @@ public final class OverviewInsetsController {
             return;
         }
 
-        window.setStatusBarColor(Color.TRANSPARENT);
+        final boolean lightBackground = ColorSchemeUtils.isColorLight(background);
+        window.setStatusBarColor(SystemBarUtils.overlayStatusBarColor(lightBackground));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             window.setStatusBarContrastEnforced(false);
         }
@@ -214,10 +215,7 @@ public final class OverviewInsetsController {
         flags |= View.SYSTEM_UI_FLAG_LAYOUT_STABLE
                 | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                 | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags = withLightFlag(flags, ColorSchemeUtils.isColorLight(background),
-                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-        }
+        flags = SystemBarUtils.withLightStatusBar(flags, lightBackground);
         decor.setSystemUiVisibility(flags);
     }
 
@@ -230,14 +228,7 @@ public final class OverviewInsetsController {
 
         final View decor = window.getDecorView();
         int flags = decor.getSystemUiVisibility();
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            flags = withLightFlag(flags, mHost.isSchemeLight(),
-                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
-        }
+        flags = SystemBarUtils.withLightStatusBar(flags, mHost.isSchemeLight());
         decor.setSystemUiVisibility(flags);
-    }
-
-    private static int withLightFlag(int flags, boolean light, int flag) {
-        return light ? flags | flag : flags & ~flag;
     }
 }

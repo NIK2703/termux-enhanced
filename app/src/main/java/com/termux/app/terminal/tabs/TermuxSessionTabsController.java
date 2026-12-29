@@ -27,6 +27,7 @@ import com.termux.terminal.TerminalSession;
 import java.util.ArrayList;
 import java.util.List;
 import com.termux.app.terminal.shared.FloatingControlStyles;
+import com.termux.app.terminal.shared.SessionAppearanceUtils;
 import com.termux.app.terminal.shared.FloatingShadow;
 import com.termux.app.terminal.pager.SessionPagerManager;
 import com.termux.app.terminal.pager.ElasticHorizontalScrollView;
@@ -2356,11 +2357,12 @@ public class TermuxSessionTabsController {
             if (skipSchemeApply()) {
                 return;
             }
-            Boolean errorTag = Boolean.TRUE;
             forEachTabState((tabView, state) -> {
-                // Error (finished-with-exit) tabs keep their red color; normal tabs use the scheme fg.
-                if (state.titleView != null && !errorTag.equals(tabView.getTag(R.id.session_tab_error_tag))) {
-                    state.titleView.setTextColor(textColor);
+                // Running tabs use the scheme foreground; finished tabs use the same colour at
+                // 50% alpha with strike-through.
+                if (state.titleView != null) {
+                    SessionAppearanceUtils.applyFinishedSessionStyling(
+                            state.titleView, state.running, textColor);
                 }
                 if (state.closeButton != null) {
                     state.closeButton.setColorFilter(textColor, android.graphics.PorterDuff.Mode.SRC_ATOP);

@@ -770,9 +770,9 @@ public final class TerminalRenderer {
     private float mCurlyUnderlineThickness;
     private boolean mCurlyUnderlineThicknessSet;
     /**
-     * Caller transform captured before this frame's scale/translate. The image-underlay callback
-     * runs between the background and glyph passes but must draw in view coordinates, so the
-     * renderer temporarily restores this matrix around it.
+     * Natural-grid caller transform captured before this frame's scale/translate. The
+     * image-underlay callback runs between the background and glyph passes but must draw in view
+     * coordinates, so the renderer temporarily restores this matrix around it.
      */
     private final Matrix mEntryCanvasMatrix = new Matrix();
     /**
@@ -1726,9 +1726,9 @@ public final class TerminalRenderer {
         }
         mVisualGrid = visualGrid;
         mDrawRowBackgrounds = true;
-        if (hasImageUnderlay) {
-            // drawImageBand() restores this entry matrix around each underlay image pass; only
-            // underlay frames need the native matrix copy.
+        if (hasImageUnderlay && !mVisualGrid) {
+            // Only the natural pass installs scale/translate, so drawImageBand() needs the
+            // entry matrix to restore view coordinates around each image-underlay callback.
             canvas.getMatrix(mEntryCanvasMatrix);
         }
         final boolean reverseVideo = source.isReverseVideo();
@@ -1853,17 +1853,14 @@ public final class TerminalRenderer {
             ensureVisualRunCapacity(endRow - topRow);
         }
 
-        // Right edge of the glyph grid, and the two edges of the *view*, both in post-translate
-        // coordinates. The per-row base fill spans the view, not the grid.
+        // Natural-grid geometry in post-translate coordinates. The visual grid draws directly in
+        // view pixels and derives its own metrics below.
         final float gridRight = columns * mFontWidth;
-        // The canvas has been shifted by xOffset, so the view's own x = 0 and x = viewWidth sit
-        // at -xOffset and viewWidth - xOffset here.
+        // The natural canvas has been shifted by xOffset, so the view's own x = 0 and x =
+        // viewWidth sit at -xOffset and viewWidth - xOffset there.
         final float viewLeft = -xOffset;
         final float viewRight = viewWidth - xOffset;
-        // In the stretched grid the natural grid edge and the view edge are the same line, but
-        // their float round-trip through contentScaleX can land a hair short of the framebuffer.
-        // Clip to the wider natural edge so the last visual pixel column is never shaved off.
-        final float clipRight = mVisualGrid ? Math.max(gridRight, viewRight) : gridRight;
+        final float clipRight = gridRight;
         final Paint baseFillPaint = (mBackgroundAlpha >= 255) ? mBaseFillPaint : mBaseFillSrcPaint;
         // A full visual frame already received drawColor() above and never reaches a per-row
         // base-fill path, so the paint colour only needs to be installed for partial repaints.
@@ -1923,9 +1920,9 @@ public final class TerminalRenderer {
                 // clip has to be expressed there too. The natural path gets the same rectangle
                 // through the scale/translate transform installed above.
                 canvas.clipRect(visualGridLeft,
-                    visualGridTop - visualRowHeight,
+                    visualRowClipTop(0),
                     visualClipRight,
-                    visualGridTop + (endRow - topRow + 1) * visualRowHeight);
+                    visualRowClipBottom(endRow - topRow - 1));
             } else {
                 canvas.clipRect(0f, gridTop, clipRight, gridBottom);
             }
@@ -1985,9 +1982,9 @@ public final class TerminalRenderer {
         // this frame. Their cached minifont spans are replayed at frame end instead of switching
         // the matrix per row; rows above it keep the immediate text-then-minifont sequence. B3:
         // the background pre-pass already recorded the last such row while it stored the runs.
-        // Every visual text, cursor and minifont draw uses the same visual matrix. The cursor
-        // stays outside the per-row glyph clip so a bar at column 0 keeps the half of its stroke
-        // that spills left of the grid; every text and minifont draw is clipped to E(row).
+        // Every visual text, cursor and minifont draw shares the caller's canvas matrix. The
+        // cursor stays outside the per-row glyph clip so a bar at column 0 keeps the half of its
+        // stroke that spills left of the grid; every text and minifont draw is clipped to E(row).
         final int lastVisualTextRow = mVisualGrid ? mVisualLastTextRow : -1;
         final int visualBatchStartIndex = Math.max(0, lastVisualTextRow - topRow);
         if (mVisualGrid) {
@@ -3315,11 +3312,18 @@ public final class TerminalRenderer {
      * TerminalView's damage rects, so clip and damage cannot disagree by one pixel.
      */
     private void clipVisualTextRow(Canvas canvas, int visualRowIndex, int clipRight) {
-        final int top = Math.round(mVisualTextGridTop
+        canvas.clipRect(0, visualRowClipTop(visualRowIndex), clipRight,
+            visualRowClipBottom(visualRowIndex));
+    }
+
+    private int visualRowClipTop(int visualRowIndex) {
+        return Math.round(mVisualTextGridTop
             + (visualRowIndex - GLYPH_OVERFLOW_ROWS) * mVisualTextRowHeight);
-        final int bottom = Math.round(mVisualTextGridTop
+    }
+
+    private int visualRowClipBottom(int visualRowIndex) {
+        return Math.round(mVisualTextGridTop
             + (visualRowIndex + 1 + GLYPH_OVERFLOW_ROWS) * mVisualTextRowHeight);
-        canvas.clipRect(0, top, clipRight, bottom);
     }
 
     /**

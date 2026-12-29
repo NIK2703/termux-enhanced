@@ -12,6 +12,7 @@ import androidx.annotation.NonNull;
 
 import com.termux.shared.R;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
+import com.termux.shared.view.SystemBarUtils;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TextStyle;
 import com.termux.view.ColorBlend;
@@ -225,22 +226,11 @@ public final class SchemeDialogTheme {
                 // Born scheme-coloured: the window background is the scheme background from the
                 // first frame, so the markdown/editor content never flashes the default theme bg.
                 window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(bg));
-                window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
-                // The status bar is transparent, so its text/icons are drawn over the toolbar's
-                // scheme background. On a light scheme the default white icons would be invisible,
-                // so force dark status-bar text/icons (API 23+).
-                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                    int visibility = window.getDecorView().getSystemUiVisibility();
-                    if (isBgLight)
-                    {
-                        visibility |= android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                    }
-                    else
-                    {
-                        visibility &= ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                    }
-                    window.getDecorView().setSystemUiVisibility(visibility);
-                }
+                // The status bar shows the scheme background through/under it. API 23+ uses a
+                // transparent bar with icon shade following the background; API 21-22 uses a
+                // translucent scrim over light backgrounds because dark icons are unavailable.
+                window.setStatusBarColor(SystemBarUtils.overlayStatusBarColor(isBgLight));
+                SystemBarUtils.setLightStatusBar(window, isBgLight);
             }
         }
     }

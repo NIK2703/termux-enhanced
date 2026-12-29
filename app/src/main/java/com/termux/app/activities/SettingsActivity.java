@@ -4,6 +4,7 @@ import com.termux.shared.markdown.MarkdownUtils;
 
 import android.content.Context;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
@@ -32,9 +33,11 @@ import com.termux.shared.termux.TermuxConstants;
 import com.termux.shared.termux.TermuxUtils;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.activity.media.AppCompatActivityUtils;
+import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
 import com.termux.shared.theme.NightMode;
 import com.termux.shared.theme.ThemeUtils;
 import com.termux.shared.view.DisplayCutoutUtils;
+import com.termux.shared.view.SystemBarUtils;
 
 public class SettingsActivity extends AppCompatActivity {
 
@@ -105,7 +108,10 @@ public class SettingsActivity extends AppCompatActivity {
             Window window = getWindow();
             window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
             // Match the status bar colour to the settings header so it reads as one continuous bar.
-            window.setStatusBarColor(headerColor);
+            // API 23+ keeps the original header colour; on API 21-22 a light header gets the
+            // translucent scrim because dark status-bar icons are unavailable.
+            window.setStatusBarColor(SystemBarUtils.surfaceStatusBarColor(
+                    headerColor, ColorSchemeUtils.isColorLight(headerColor)));
         }
 
         applyWindowStyling();
@@ -166,11 +172,8 @@ public class SettingsActivity extends AppCompatActivity {
         int visibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN;
         // In light theme the header is light, so force dark status-bar text/icons (API 23+); in
         // night theme keep the default light text.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-                && !ThemeUtils.isNightModeEnabled(this))
-        {
-            visibility |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-        }
+        visibility = SystemBarUtils.withLightStatusBar(visibility,
+                !ThemeUtils.isNightModeEnabled(this));
         getWindow().getDecorView().setSystemUiVisibility(visibility);
 
         if (mCutoutInsetsListener != null)

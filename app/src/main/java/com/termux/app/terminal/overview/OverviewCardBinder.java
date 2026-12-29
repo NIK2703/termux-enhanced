@@ -9,7 +9,6 @@ import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.core.content.ContextCompat;
 
 import com.termux.R;
 import com.termux.app.terminal.shared.FloatingShadow;
@@ -236,10 +235,7 @@ public final class OverviewCardBinder {
             return;
         }
         card.views.close.setImageTintList(ColorStateList.valueOf(textColor));
-        final int errorColor = ContextCompat.getColor(mHost.context(),
-                com.termux.shared.R.color.terminal_tab_text_error);
-        SessionAppearanceUtils.applyFinishedSessionStyling(card.views.tab,
-                running, exitStatus, errorColor, textColor);
+        SessionAppearanceUtils.applyFinishedSessionStyling(card.views.tab, running, textColor);
         card.model.stateValid = true;
         card.model.running = running;
         card.model.exitStatus = exitStatus;

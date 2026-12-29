@@ -150,7 +150,7 @@ public final class TabStripRenderer {
         if (terminalSession != null) {
             titleChanged = applyDisplayTitle(state, terminalSession, activity);
             applySessionAppearance(tabView, state, titleView, closeButton, terminalSession,
-                    freshState, activity);
+                    freshState);
         }
 
         // A title refresh during an active selection must not cancel the shift and snap the
@@ -429,7 +429,7 @@ public final class TabStripRenderer {
                                         @NonNull TextView titleView,
                                         @Nullable ImageButton closeButton,
                                         @NonNull TerminalSession terminalSession,
-                                        boolean freshState, @NonNull TermuxActivity activity) {
+                                        boolean freshState) {
         // Text colour, close tint and strike-through derive solely from (running, exit).
         boolean sessionRunning = terminalSession.isRunning();
         int exitStatus = terminalSession.getExitStatus();
@@ -447,24 +447,14 @@ public final class TabStripRenderer {
         state.exitStatus = exitStatus;
         state.errorColor = isErrorTab;
         state.textColorApplied = schemeTextColor;
-        final int errorColor = androidx.core.content.ContextCompat.getColor(
-                activity, com.termux.shared.R.color.terminal_tab_text_error);
-        // Red for finished-with-error sessions, otherwise scheme foreground. Before a scheme
-        // palette has been pushed to this controller, keep the theme-derived title color from
-        // the inflated layout instead of overwriting it with the palette's black default.
-        if (isErrorTab) {
-            titleView.setTextColor(errorColor);
-        } else if (mHost.schemeApplied()) {
-            titleView.setTextColor(schemeTextColor);
-        }
         // Close-icon colour from the scheme.
         if (closeButton != null && mHost.schemeApplied()) {
             closeButton.setColorFilter(schemeTextColor, android.graphics.PorterDuff.Mode.SRC_ATOP);
         }
-        // Strike through for finished sessions. Use the layout's own default title color until
-        // the scheme palette is installed so an unapplied palette cannot turn labels black.
+        // Scheme foreground while running, the same colour at 50% alpha with strike-through once
+        // finished. Before a scheme palette is pushed, keep the theme-derived title color from
+        // the inflated layout instead of overwriting it with the palette's black default.
         SessionAppearanceUtils.applyFinishedSessionStyling(titleView, sessionRunning,
-                exitStatus, errorColor,
                 mHost.schemeApplied() ? schemeTextColor : state.defaultTitleColor);
     }
 

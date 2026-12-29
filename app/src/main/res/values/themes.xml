@@ -162,6 +162,13 @@
         <item name="android:windowContentOverlay">@null</item>
     </style>
 
+    <!-- Scheme overlay applied after the manifest theme for the wallpaper variant: same scheme
+         attributes as ThemeOverlay.BaseActivity.Scheme, but the window background stays
+         transparent so the device wallpaper remains visible behind the terminal. -->
+    <style name="ThemeOverlay.TermuxActivity.Wallpaper" parent="ThemeOverlay.BaseActivity.Scheme">
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+
     <!--
       Dialog theme overlay for TermuxActivity dialogs on MIUI/HyperOS.
       The system overlay can force dialog button text to near-black even in

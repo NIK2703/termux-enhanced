@@ -92,6 +92,15 @@ public class BootstrapSelectorActivity extends Activity {
             return;
         }
 
+        // Android < 6 (API < 23) cannot draw dark status-bar icons; the light theme has a light
+        // window background, so use the translucent scrim over it instead of an opaque black bar.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP
+                && Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+                && !com.termux.shared.theme.ThemeUtils.isNightModeEnabled(this)) {
+            getWindow().setStatusBarColor(
+                    com.termux.shared.view.SystemBarUtils.LEGACY_SCRIM_COLOR);
+        }
+
         setContentView(com.termux.R.layout.activity_bootstrap_selector);
 
         mDownloadButton = findViewById(com.termux.R.id.download_button);

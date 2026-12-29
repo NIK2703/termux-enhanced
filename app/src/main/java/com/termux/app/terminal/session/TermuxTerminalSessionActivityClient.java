@@ -2605,7 +2605,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // input-panel selection handles.
             tv.setTextSelectionHandleColor(buttonText);
             // The ActionMode (text-selection CAB) bar + title also follow the scheme.
-            tv.setTextSelectionActionModeColors(buttonActiveBg, buttonText);
+            // Android < 8 keeps the legacy ActionMode theme (ThemeOverlay.BaseActivity.LegacyMenu)
+            // so the selection UI and its "More" menu stay in standard colours there.
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+                tv.setTextSelectionActionModeColors(buttonActiveBg, buttonText);
+            }
         });
 
         // NOTE: the status-bar styling is deliberately NOT applied here: applyPanelColors() has

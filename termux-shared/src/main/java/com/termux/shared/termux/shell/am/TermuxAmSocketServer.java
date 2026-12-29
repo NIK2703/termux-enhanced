@@ -44,10 +44,9 @@ import com.termux.shared.termux.shell.command.environment.TermuxAppShellEnvironm
  * (and "/system/bin/am"), but should be faster since it does not require starting a dalvik vm for
  * every command as done by "am" via termux/TermuxAm.
  *
- * The server is started by termux-app Application class but is not started if
- * {@link TermuxPropertyConstants#KEY_RUN_TERMUX_AM_SOCKET_SERVER} is `false` which can be done by
- * adding the prop with value "false" to the "~/.termux/termux.properties" file. Changes
- * require termux-app to be force stopped and restarted.
+ * The server is disabled by default. It is started by the termux-app Application class only when
+ * {@link TermuxPropertyConstants#KEY_RUN_TERMUX_AM_SOCKET_SERVER} is explicitly enabled in the
+ * Terminal preferences. Changes require termux-app to be force stopped and restarted.
  *
  * The current state of the server can be checked with the
  * {@link TermuxAppShellEnvironment#ENV_TERMUX_APP__AM_SOCKET_SERVER_ENABLED} env variable, which is exported

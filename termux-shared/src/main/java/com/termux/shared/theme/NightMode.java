@@ -1,5 +1,7 @@
 package com.termux.shared.theme;
 
+import android.os.Build;
+
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.appcompat.app.AppCompatDelegate;
@@ -21,7 +23,7 @@ public enum NightMode {
      */
     SYSTEM("system", AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM);
 
-    /** The current app wide night mode used by various libraries. Defaults to {@link #SYSTEM}. */
+    /** The current app wide night mode used by various libraries. Defaults to {@link #getDefaultAppNightMode()}. */
     private static NightMode appNightMode;
 
     private static final String LOG_TAG = "NightMode";
@@ -61,10 +63,20 @@ public enum NightMode {
         return nightMode != null ? nightMode : def;
     }
 
+    /**
+     * Default app wide night mode. Android before 8 (API < 26) has no system dark theme, so
+     * "follow system" would always give a light theme there; default to dark on those versions
+     * while keeping "follow system" as the default on Android 8+.
+     */
+    @NonNull
+    public static NightMode getDefaultAppNightMode() {
+        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O ? TRUE : SYSTEM;
+    }
+
     /** Set {@link #appNightMode}. */
     public static void setAppNightMode(@Nullable String name) {
         if (name == null || name.isEmpty()) {
-            appNightMode = SYSTEM;
+            appNightMode = getDefaultAppNightMode();
         } else {
             NightMode nightMode = NightMode.modeOf(name);
             if (nightMode == null) {
@@ -82,7 +94,7 @@ public enum NightMode {
     public static NightMode getAppNightMode() {
         if (appNightMode == null)
         {
-            appNightMode =  SYSTEM;
+            appNightMode = getDefaultAppNightMode();
         }
 
         return appNightMode;

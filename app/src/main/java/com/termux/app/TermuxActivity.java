@@ -103,6 +103,7 @@ import com.termux.shared.theme.ThemeUtils;
 import com.termux.shared.view.DisplayCutoutUtils;
 import com.termux.shared.view.ImeVisibilityDetector;
 import com.termux.shared.view.KeyboardUtils;
+import com.termux.shared.view.SystemBarUtils;
 import com.termux.terminal.TerminalColors;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
@@ -1052,6 +1053,28 @@ public class TermuxActivity extends AppCompatActivity implements TextInputPanelC
         // framework long-press context menu popup) in the active Termux:Style scheme from the
         // first frame — no post-layout repaint.
         super.attachBaseContext(com.termux.shared.interact.SchemeDialogTheme.wrapActivityTheme(base));
+    }
+
+    @Override
+    protected void onApplyThemeResource(android.content.res.Resources.Theme theme, int resid, boolean first) {
+        super.onApplyThemeResource(theme, resid, first);
+        // The manifest activity theme defines attributes also supplied by the scheme overlay
+        // (android:textColorPrimary, colorAccent, ...). Applying it with force=true overwrites
+        // the scheme overlay copied from the wrapped base context, so reapply the overlay last
+        // and let the active Termux:Style scheme win for views and dialogs created from this
+        // activity theme. The wallpaper variant must keep its transparent window background so
+        // the real wallpaper shows through; its overlay is the scheme overlay plus that item.
+        int overlay = resid == R.style.Theme_TermuxActivity_DayNight_NoActionBar_Wallpaper
+                ? R.style.ThemeOverlay_TermuxActivity_Wallpaper
+                : com.termux.shared.R.style.ThemeOverlay_BaseActivity_Scheme;
+        theme.applyStyle(overlay, true);
+        // Pre-Android 8 shows the selection "More" context menu as a framework AlertDialog and
+        // its selection ActionMode without light-theme styling. Framework theme resolution does
+        // not follow the runtime SchemeResources colours reliably, so force that legacy menu
+        // and ActionMode to fixed standard colours after the scheme overlay.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            theme.applyStyle(com.termux.shared.R.style.ThemeOverlay_BaseActivity_LegacyMenu, true);
+        }
     }
 
     @Override
@@ -5897,11 +5920,18 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             if ((currentFlags & managedMask) != (wantedFlags & managedMask)) {
                 window.setFlags(wantedFlags, managedMask);
             }
-            if (window.getStatusBarColor() != Color.TRANSPARENT) {
-                window.setStatusBarColor(Color.TRANSPARENT);
+            // API 23+ keeps the original status-bar behaviour: transparent over the terminal
+            // background with the icon shade following the scheme. On API 21-22 the status bar
+            // cannot draw dark icons, so over a light background it uses a translucent scrim that
+            // still lets the terminal background show through. The navigation bar gets the same
+            // treatment until API 26, when dark navigation icons become available.
+            final int statusBarColor = SystemBarUtils.overlayStatusBarColor(isLight);
+            final int navigationBarColor = SystemBarUtils.overlayNavigationBarColor(isLight);
+            if (window.getStatusBarColor() != statusBarColor) {
+                window.setStatusBarColor(statusBarColor);
             }
-            if (window.getNavigationBarColor() != Color.TRANSPARENT) {
-                window.setNavigationBarColor(Color.TRANSPARENT);
+            if (window.getNavigationBarColor() != navigationBarColor) {
+                window.setNavigationBarColor(navigationBarColor);
             }
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P
@@ -5923,20 +5953,8 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         int flags = currentVisibility | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
             | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION;
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            if (isLight) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            } else {
-                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-            }
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            if (isLight) {
-                flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            } else {
-                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
-            }
-        }
+        flags = SystemBarUtils.withLightStatusBar(flags, isLight);
+        flags = SystemBarUtils.withLightNavigationBar(flags, isLight);
         if (flags != currentVisibility) {
             decorView.setSystemUiVisibility(flags);
         }
@@ -6300,7 +6318,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
     @Override
     public void onCreateContextMenu(ContextMenu menu, View v, ContextMenuInfo menuInfo) {
         mPopupCtrl.onCreateContextMenu(menu, v, menuInfo);
-        tintContextMenu();
+        // API < 26 presents this menu as a framework AlertDialog; leave it on the fixed
+        // standard colours applied by ThemeOverlay.BaseActivity.LegacyMenu instead of trying
+        // to repaint it with the active scheme.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            tintContextMenu();
+        }
     }
 
     /** Hook system menu to show context menu instead. */

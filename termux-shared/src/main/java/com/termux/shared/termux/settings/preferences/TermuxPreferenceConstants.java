@@ -423,7 +423,7 @@ public final class TermuxPreferenceConstants {
         public static final boolean DEFAULT_VALUE_HIDE_SOFT_KEYBOARD_ON_STARTUP = false;
 
         public static final String KEY_RUN_TERMUX_AM_SOCKET_SERVER = "run-termux-am-socket-server";
-        public static final boolean DEFAULT_VALUE_RUN_TERMUX_AM_SOCKET_SERVER = true;
+        public static final boolean DEFAULT_VALUE_RUN_TERMUX_AM_SOCKET_SERVER = false;
 
         public static final String KEY_TERMINAL_ONCLICK_URL_OPEN = "terminal-onclick-url-open";
         public static final boolean DEFAULT_VALUE_TERMINAL_ONCLICK_URL_OPEN = false;

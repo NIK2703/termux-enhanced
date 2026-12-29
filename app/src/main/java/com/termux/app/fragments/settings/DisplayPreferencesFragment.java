@@ -102,8 +102,9 @@ public class DisplayPreferencesFragment extends TermuxPreferenceFragmentBase {
         if (themePref == null) {
             return;
         }
-        String currentValue = prefs != null ? prefs.getNightMode() : "system";
-        themePref.setValue(!android.text.TextUtils.isEmpty(currentValue) ? currentValue : "system");
+        String defaultValue = com.termux.shared.termux.settings.properties.TermuxPropertyConstants.DEFAULT_IVALUE_NIGHT_MODE;
+        String currentValue = prefs != null ? prefs.getNightMode() : defaultValue;
+        themePref.setValue(!android.text.TextUtils.isEmpty(currentValue) ? currentValue : defaultValue);
 
         themePref.setOnPreferenceChangeListener((preference, newValue) -> {
             String val = (String) newValue;

@@ -342,7 +342,8 @@ public final class TermuxPropertyConstants {
     public static final String IVALUE_NIGHT_MODE_TRUE = NightMode.TRUE.getName();
     public static final String IVALUE_NIGHT_MODE_FALSE = NightMode.FALSE.getName();
     public static final String IVALUE_NIGHT_MODE_SYSTEM = NightMode.SYSTEM.getName();
-    public static final String DEFAULT_IVALUE_NIGHT_MODE = IVALUE_NIGHT_MODE_SYSTEM;
+    /** Dark by default on Android < 8 (no system dark theme), "system" on Android 8+. */
+    public static final String DEFAULT_IVALUE_NIGHT_MODE = NightMode.getDefaultAppNightMode().getName();
 
     /** Defines the key for the per-theme terminal color scheme for the light app theme. */
     public static final String KEY_COLOR_SCHEME_LIGHT = "color-scheme-light";

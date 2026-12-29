@@ -18,6 +18,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.ColorDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Menu;
@@ -43,6 +44,7 @@ import com.termux.shared.interact.ShareUtils;
 import com.termux.shared.models.ReportAction;
 import com.termux.shared.models.ReportInfo;
 import com.termux.shared.termux.extrakeys.ColorSchemeUtils;
+import com.termux.shared.view.SystemBarUtils;
 import com.termux.shared.theme.NightMode;
 import com.termux.shared.theme.ThemeUtils;
 
@@ -174,10 +176,11 @@ public class ReportActivity extends AppCompatActivity {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
         window.setBackgroundDrawable(new ColorDrawable(surface));
-        window.setStatusBarColor(surface);
+        final boolean lightSurface = ColorSchemeUtils.isColorLight(surface);
+        window.setStatusBarColor(SystemBarUtils.surfaceStatusBarColor(surface, lightSurface));
         // Icons must contrast with the (now themed) status bar background.
         new WindowInsetsControllerCompat(window, window.getDecorView())
-                .setAppearanceLightStatusBars(ColorSchemeUtils.isColorLight(surface));
+                .setAppearanceLightStatusBars(lightSurface);
     }
 
     /** Tint {@code drawable} with {@code color}, if present. */

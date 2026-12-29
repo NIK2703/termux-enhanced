@@ -86,4 +86,29 @@
         <item name="android:windowTranslucentNavigation">false</item>
     </style>
 
+    <!-- Dark variant of the pre-Android 8 context-menu dialog theme: standard dark framework
+         parent, while the colours come from the night-qualified legacy_menu_* resources. -->
+    <style name="BaseActivity.LegacyMenu.DialogAlert" parent="@android:style/Theme.Material.Dialog.Alert">
+        <item name="android:colorBackground">@color/legacy_menu_background</item>
+        <item name="android:colorBackgroundFloating" tools:targetApi="23">@color/legacy_menu_background</item>
+        <item name="android:textColorPrimary">@color/legacy_menu_text</item>
+        <item name="android:textColorSecondary">@color/legacy_menu_text</item>
+        <item name="android:textColor">@color/legacy_menu_text</item>
+        <item name="android:textColorAlertDialogListItem">@color/legacy_menu_text</item>
+        <item name="textColorAlertDialogListItem">@color/legacy_menu_text</item>
+        <item name="android:textAppearanceListItemSmall">@style/BaseActivity.LegacyMenu.ListItemText</item>
+        <item name="android:colorAccent">@color/legacy_menu_text</item>
+        <item name="colorAccent">@color/legacy_menu_text</item>
+        <item name="android:colorControlNormal">@color/legacy_menu_text</item>
+        <item name="colorControlNormal">@color/legacy_menu_text</item>
+        <item name="android:colorControlActivated">@color/legacy_menu_text</item>
+        <item name="colorControlActivated">@color/legacy_menu_text</item>
+        <item name="android:colorControlHighlight">@color/legacy_menu_selector</item>
+        <item name="colorControlHighlight">@color/legacy_menu_selector</item>
+        <item name="android:listDivider">@color/legacy_menu_divider</item>
+        <item name="android:listSelector">@color/legacy_menu_selector</item>
+        <item name="android:windowTranslucentStatus">false</item>
+        <item name="android:windowTranslucentNavigation">false</item>
+    </style>
+
 </resources>
