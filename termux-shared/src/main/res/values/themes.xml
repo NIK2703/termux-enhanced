@@ -82,6 +82,7 @@
         <!-- Primary brand color: intentionally NOT set to red. The Termux:Style colour scheme
              is applied at runtime (MessageDialogUtils), so dialogs must not
              carry a hardcoded red accent. -->
+        <item name="colorPrimary">@color/black</item>
         <item name="colorOnPrimary">@color/white</item>
 
         <!-- Secondary brand color. -->
@@ -92,6 +93,19 @@
         <!-- Surface color. -->
         <item name="colorSurface">@color/design_default_color_surface</item>
         <item name="colorOnSurface">@color/design_default_color_on_surface</item>
+
+        <!-- Controls and dialog chrome. These are pinned per day/night mode so the
+             scheme-wrapped activity theme's scheme_dialog_* placeholders (which resolve to the
+             default white foreground when the framework reads the theme) cannot make buttons,
+             input text and control outlines white-on-white in light mode. -->
+        <item name="android:textColorPrimary">@color/black</item>
+        <item name="android:textColorSecondary">@color/black</item>
+        <item name="android:textColor">@color/black</item>
+        <item name="colorControlNormal">@color/black</item>
+        <item name="android:colorControlNormal">@color/black</item>
+        <item name="colorControlActivated">@color/black</item>
+        <item name="android:colorControlActivated">@color/black</item>
+        <item name="elevationOverlayEnabled">false</item>
 
         <!-- Dialog title panel style. -->
         <item name="materialAlertDialogTitlePanelStyle">@style/BaseDialog.Title.Panel</item>
@@ -309,6 +323,8 @@
     </style>
 
     <style name="BaseActivity.LegacyDialog.Light" parent="@style/ThemeOverlay.BaseDialog.Light">
+        <item name="alertDialogTheme">@style/BaseActivity.LegacyDialog.Light</item>
+        <item name="materialAlertDialogTheme">@style/BaseActivity.LegacyDialog.Light</item>
         <item name="colorSurface">@color/legacy_menu_light_background</item>
         <item name="colorOnSurface">@color/legacy_menu_light_text</item>
         <item name="colorPrimary">@color/legacy_menu_light_text</item>
@@ -333,6 +349,8 @@
     </style>
 
     <style name="BaseActivity.LegacyDialog.Dark" parent="@style/BaseActivity.LegacyDialog.Light">
+        <item name="alertDialogTheme">@style/BaseActivity.LegacyDialog.Dark</item>
+        <item name="materialAlertDialogTheme">@style/BaseActivity.LegacyDialog.Dark</item>
         <item name="colorSurface">@color/legacy_menu_dark_background</item>
         <item name="colorOnSurface">@color/legacy_menu_dark_text</item>
         <item name="colorPrimary">@color/legacy_menu_dark_text</item>

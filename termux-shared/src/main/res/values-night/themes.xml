@@ -50,6 +50,7 @@
     <style name="ThemeOverlay.BaseDialog.DayNight" parent="ThemeOverlay.MaterialComponents.MaterialAlertDialog">
         <!-- Primary brand color: intentionally NOT set to red. The Termux:Style colour scheme
              is applied at runtime, so dialogs must not carry a hardcoded red accent. -->
+        <item name="colorPrimary">@color/white</item>
         <item name="colorOnPrimary">@color/black</item>
 
         <!-- Secondary brand color. -->
@@ -60,6 +61,17 @@
         <!-- Surface color. -->
         <item name="colorSurface">@color/design_dark_default_color_surface</item>
         <item name="colorOnSurface">@color/design_dark_default_color_on_surface</item>
+
+        <!-- Controls and dialog chrome: pinned per night mode for the same reason as the
+             Light variant in values/themes.xml. -->
+        <item name="android:textColorPrimary">@color/white</item>
+        <item name="android:textColorSecondary">@color/white</item>
+        <item name="android:textColor">@color/white</item>
+        <item name="colorControlNormal">@color/white</item>
+        <item name="android:colorControlNormal">@color/white</item>
+        <item name="colorControlActivated">@color/white</item>
+        <item name="android:colorControlActivated">@color/white</item>
+        <item name="elevationOverlayEnabled">false</item>
 
         <!-- Dialog title panel style. -->
         <item name="materialAlertDialogTitlePanelStyle">@style/BaseDialog.Title.Panel</item>

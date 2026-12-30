@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.res.Resources;
 import android.net.Uri;
+import android.os.Build;
 import android.view.ContextThemeWrapper;
 import android.view.View;
 import android.widget.ListAdapter;
@@ -29,6 +30,7 @@ import com.termux.shared.termux.monet.SchemeVariant;
 import com.termux.shared.termux.settings.preferences.TermuxAppSharedPreferences;
 import com.termux.shared.termux.settings.properties.TermuxAppSharedProperties;
 import com.termux.shared.termux.settings.properties.TermuxPropertyConstants;
+import com.termux.shared.theme.NightMode;
 
 import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
@@ -1034,6 +1036,17 @@ public final class ColorSchemeUtils {
     }
 
     static Context createDialogContext(Context context) {
+        // On Android < 8 the values-night resources are not applied to the activity theme, so the
+        // DayNight overlay below would always resolve its light variant even when the app is in
+        // dark mode. Content inflated with that context (font/color-scheme rows, editor labels,
+        // controls) would then get black text on the dark legacy dialog. Apply the same
+        // app-selected light/dark legacy dialog theme that TermuxActivity puts on its theme.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            int legacyDialog = NightMode.getAppNightMode() == NightMode.TRUE
+                ? R.style.BaseActivity_LegacyDialog_Dark
+                : R.style.BaseActivity_LegacyDialog_Light;
+            return new ContextThemeWrapper(context, legacyDialog);
+        }
         return new ContextThemeWrapper(context, com.termux.shared.R.style.ThemeOverlay_BaseDialog_DayNight);
     }
 
