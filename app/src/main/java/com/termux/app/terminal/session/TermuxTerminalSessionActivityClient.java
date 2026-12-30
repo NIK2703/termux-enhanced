@@ -960,7 +960,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         @Nullable final String fontKey;
         @Nullable final Typeface newTypeface;
         @Nullable final String cwd;
-        final boolean updateExtraKeysSessionName;
+        final boolean applyExtraKeysAtIdle;
         @Nullable final TermuxTerminalExtraKeys extraKeys;
         @Nullable final TermuxTerminalExtraKeys.PreparedSessionProfile extraKeysProfile;
 
@@ -969,7 +969,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                               boolean forceSchemeReapply,
                               @Nullable String schemeKey, @Nullable String fontKey,
                               @Nullable Typeface newTypeface, @Nullable String cwd,
-                              boolean updateExtraKeysSessionName,
+                              boolean applyExtraKeysAtIdle,
                               @Nullable TermuxTerminalExtraKeys extraKeys,
                               @Nullable TermuxTerminalExtraKeys.PreparedSessionProfile extraKeysProfile) {
             super(session, sessionName, isNight, deferFocusApply, deferInputHandoff,
@@ -978,7 +978,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             this.fontKey = fontKey;
             this.newTypeface = newTypeface;
             this.cwd = cwd;
-            this.updateExtraKeysSessionName = updateExtraKeysSessionName;
+            this.applyExtraKeysAtIdle = applyExtraKeysAtIdle;
             this.extraKeys = extraKeys;
             this.extraKeysProfile = extraKeysProfile;
         }
@@ -1024,8 +1024,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     /**
      * Worker-side preparation for a page switch: fresh scheme key (with Monet warmed up), font
-     * key/typeface parse, cwd readlink and extra-keys profile parse. Touches no views and does not
-     * mutate the applied-scheme/activity state; the result is applied by
+     * key/typeface parse, cwd readlink and — only for landings whose early hand-off is deferred
+     * (resume/overview) — the extra-keys profile parse. Touches no views and does not mutate the
+     * applied-scheme/activity state; the result is applied by
      * {@link #applyPreparedPageSelection(PreparedPageSelection)} on the main thread at IDLE.
      */
     @NonNull
@@ -1042,11 +1043,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // Process may have exited; the main-thread history consumer tolerates null.
         }
 
-        final boolean sameExtraKeysName = !in.reloadExtraKeysMap
-                && TextUtils.equals(in.sessionName, in.lastExtraKeysSessionName);
-        final boolean updateExtraKeysSessionName = !sameExtraKeysName;
+        // Ordinary landings switch the extra-keys profile immediately in
+        // applyPageSelectionInputsEarly(), alongside the keyboard follow-target hand-off. Only a
+        // deferred landing (resume restore, overview close) waits for the IDLE apply.
+        final boolean extraKeysNameChanged = in.reloadExtraKeysMap
+                || !TextUtils.equals(in.sessionName, in.lastExtraKeysSessionName);
+        final boolean applyExtraKeysAtIdle = in.defersEarlyInputHandoff()
+                && extraKeysNameChanged;
         TermuxTerminalExtraKeys.PreparedSessionProfile extraKeysProfile = null;
-        if (updateExtraKeysSessionName && in.extraKeys != null) {
+        if (applyExtraKeysAtIdle && in.extraKeys != null) {
             extraKeysProfile = in.extraKeys.prepareSessionProfile(
                     in.properties, in.sessionName, in.reloadExtraKeysMap);
         }
@@ -1054,16 +1059,20 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         return new PreparedPageSelection(
                 in.session, in.sessionName, in.isNight, in.deferFocusApply,
                 in.deferInputHandoff, in.forceSchemeReapply, schemeKey, font.key,
-                font.typeface, cwd, updateExtraKeysSessionName, in.extraKeys,
+                font.typeface, cwd, applyExtraKeysAtIdle, in.extraKeys,
                 extraKeysProfile);
     }
 
     /**
      * Main-thread first phase of a page switch: apply the lightweight per-session text-input
      * state (panel visibility/text/caret and, when not deferred to resume, the focus plan and
-     * IME policy) as soon as the landing target is known, while the pager may still be settling.
-     * Heavy worker-prepared data stays IDLE-gated in
+     * IME policy) and the session's extra-keys profile as soon as the landing target is known,
+     * while the pager may still be settling. Heavy worker-prepared data stays IDLE-gated in
      * {@link #applyPreparedPageSelection(PreparedPageSelection)}.
+     *
+     * <p>The extra-keys profile deliberately follows the same timing as the keyboard state in
+     * follow-tab-switch mode: the transition to the selected tab starts, and the panel switches
+     * to the target profile immediately instead of waiting for the pager to reach IDLE.</p>
      *
      * <p>The resume restore path ({@code deferFocusApply}) owns focus/IME itself, so its panel
      * apply and transaction cancellation stay in the prepared landing at IDLE. A landing taken
@@ -1076,6 +1085,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             return;
         }
         mActivity.applyTextInputVisibilityForSession(session);
+        // Start the extra-keys profile switch with the transition itself. The worker path stays
+        // as the IDLE fallback for deferred landings.
+        applySessionExtraKeys(inputs.sessionName, inputs.reloadExtraKeysMap);
     }
 
     /**
@@ -1155,7 +1167,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         mActivity.recordCurrentDirectory(p.cwd);
         mActivity.onHistoryDirectoryChanged(p.cwd);
 
-        if (p.updateExtraKeysSessionName) {
+        if (p.applyExtraKeysAtIdle) {
             mLastExtraKeysSessionName = p.sessionName;
             if (p.extraKeysProfile != null && p.extraKeys != null) {
                 p.extraKeys.applyPreparedSessionProfile(p.extraKeysProfile);
@@ -1370,7 +1382,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     private void applySessionExtraKeys(@NonNull TerminalSession session, boolean reloadMap) {
         // mSessionName is null for unnamed sessions, so prefer it, then the emulator
         // title (what the tab shows). Both null -> no profile match -> default layout.
-        String sessionName = resolveSessionName(session);
+        applySessionExtraKeys(resolveSessionName(session), reloadMap);
+    }
+
+    private void applySessionExtraKeys(@Nullable String sessionName, boolean reloadMap) {
         if (!reloadMap && TextUtils.equals(sessionName, mLastExtraKeysSessionName)) {
             return;
         }
