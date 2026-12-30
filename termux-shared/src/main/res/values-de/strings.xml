@@ -71,7 +71,7 @@
     <string name="title_select_font">Schriftart auswählen</string>
     <string name="font_picker_add">Schriftart hinzufügen…</string>
     <string name="font_picker_delete_title">Importierte Schriftart löschen?</string>
-    <string name="color_scheme_add">Farbschema hinzufügen</string>
+    <string name="color_scheme_add">Farbschema hinzufügen…</string>
     <string name="color_scheme_editor_edit_title">Farbschema bearbeiten</string>
     <string name="color_scheme_editor_name_hint">Name des Farbschemas</string>
     <string name="color_scheme_editor_name_required">Namen des Farbschemas eingeben</string>

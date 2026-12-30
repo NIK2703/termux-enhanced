@@ -76,7 +76,7 @@
     <string name="title_select_font">フォントを選択</string>
     <string name="font_picker_add">フォントを追加…</string>
     <string name="font_picker_delete_title">インポートしたフォントを削除しますか？</string>
-    <string name="color_scheme_add">カラースキームを追加</string>
+    <string name="color_scheme_add">カラースキームを追加…</string>
     <string name="color_scheme_editor_edit_title">カラースキームを編集</string>
     <string name="color_scheme_editor_name_hint">カラースキーム名</string>
     <string name="color_scheme_editor_name_required">カラースキーム名を入力してください</string>

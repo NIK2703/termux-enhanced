@@ -149,7 +149,7 @@
     <string name="font_picker_delete_title">Delete imported font?</string>
 
     <!-- Color scheme picker / editor -->
-    <string name="color_scheme_add">Add color scheme</string>
+    <string name="color_scheme_add">Add color scheme…</string>
     <string name="color_scheme_editor_edit_title">Edit color scheme</string>
     <string name="color_scheme_editor_name_hint">Scheme name</string>
     <string name="color_scheme_editor_name_required">Enter a scheme name</string>

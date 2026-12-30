@@ -102,7 +102,7 @@
     <string name="title_select_font">Bir yazı tipi seçin</string>
     <string name="font_picker_add">Yazı tipi ekle…</string>
     <string name="font_picker_delete_title">İçe aktarılan yazı tipi silinsin mi?</string>
-    <string name="color_scheme_add">Renk şeması ekle</string>
+    <string name="color_scheme_add">Renk şeması ekle…</string>
     <string name="color_scheme_editor_edit_title">Renk şemasını düzenle</string>
     <string name="color_scheme_editor_name_hint">Renk şeması adı</string>
     <string name="color_scheme_editor_name_required">Bir renk şeması adı girin</string>

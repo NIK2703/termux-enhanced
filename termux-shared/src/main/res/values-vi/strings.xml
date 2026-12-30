@@ -126,7 +126,7 @@
     <string name="font_picker_delete_title">Xóa phông chữ đã nhập?</string>
 
     <!-- Color scheme picker / editor -->
-    <string name="color_scheme_add">Thêm bảng màu</string>
+    <string name="color_scheme_add">Thêm bảng màu…</string>
     <string name="color_scheme_editor_edit_title">Chỉnh sửa bảng màu</string>
     <string name="color_scheme_editor_name_hint">Tên bảng màu</string>
     <string name="color_scheme_editor_name_required">Nhập tên bảng màu</string>

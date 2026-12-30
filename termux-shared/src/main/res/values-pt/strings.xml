@@ -71,7 +71,7 @@
     <string name="title_select_font">Selecionar uma fonte</string>
     <string name="font_picker_add">Adicionar fonte…</string>
     <string name="font_picker_delete_title">Excluir a fonte importada?</string>
-    <string name="color_scheme_add">Adicionar esquema de cores</string>
+    <string name="color_scheme_add">Adicionar esquema de cores…</string>
     <string name="color_scheme_editor_edit_title">Editar esquema de cores</string>
     <string name="color_scheme_editor_name_hint">Nome do esquema de cores</string>
     <string name="color_scheme_editor_name_required">Digite um nome para o esquema de cores</string>

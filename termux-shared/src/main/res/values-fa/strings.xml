@@ -106,7 +106,7 @@
     <string name="font_picker_delete_title">قلم وارد‌شده حذف شود؟</string>
 
     <!-- Color scheme picker / editor -->
-    <string name="color_scheme_add">افزودن طرح رنگ</string>
+    <string name="color_scheme_add">افزودن طرح رنگ…</string>
     <string name="color_scheme_editor_edit_title">ویرایش طرح رنگ</string>
     <string name="color_scheme_editor_name_hint">نام طرح</string>
     <string name="color_scheme_editor_name_required">نام طرح را وارد کنید</string>

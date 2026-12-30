@@ -82,7 +82,7 @@
     <string name="title_select_font">एक फ़ॉन्ट चुनें</string>
     <string name="font_picker_add">फ़ॉन्ट जोड़ें…</string>
     <string name="font_picker_delete_title">आयातित फ़ॉन्ट हटाएँ?</string>
-    <string name="color_scheme_add">रंग योजना जोड़ें</string>
+    <string name="color_scheme_add">रंग योजना जोड़ें…</string>
     <string name="color_scheme_editor_edit_title">रंग योजना संपादित करें</string>
     <string name="color_scheme_editor_name_hint">रंग योजना का नाम</string>
     <string name="color_scheme_editor_name_required">रंग योजना का नाम दर्ज करें</string>

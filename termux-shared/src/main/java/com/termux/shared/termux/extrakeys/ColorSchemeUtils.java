@@ -908,9 +908,7 @@ public final class ColorSchemeUtils {
             return SCHEME_DEFAULT;
         }
         if (SCHEME_ADD.equals(fileName)) {
-            return context != null
-                ? context.getString(R.string.color_scheme_add)
-                : "Add color scheme";
+            return context != null ? context.getString(R.string.color_scheme_add) : fileName;
         }
         if (isMonetScheme(fileName)) {
             return monetDisplayName(monetVariantOf(fileName));

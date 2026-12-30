@@ -130,7 +130,7 @@
     <string name="font_picker_delete_title">Удалить импортированный шрифт?</string>
 
     <!-- Color scheme picker / editor -->
-    <string name="color_scheme_add">Добавить цветовую схему</string>
+    <string name="color_scheme_add">Добавить цветовую схему…</string>
     <string name="color_scheme_editor_edit_title">Изменить цветовую схему</string>
     <string name="color_scheme_editor_name_hint">Имя цветовой схемы</string>
     <string name="color_scheme_editor_name_required">Введите имя цветовой схемы</string>

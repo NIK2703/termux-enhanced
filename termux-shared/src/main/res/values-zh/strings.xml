@@ -126,7 +126,7 @@
     <string name="title_select_font">选择字体</string>
     <string name="font_picker_add">添加字体…</string>
     <string name="font_picker_delete_title">删除已导入的字体？</string>
-    <string name="color_scheme_add">添加配色方案</string>
+    <string name="color_scheme_add">添加配色方案…</string>
     <string name="color_scheme_editor_edit_title">编辑配色方案</string>
     <string name="color_scheme_editor_name_hint">方案名称</string>
     <string name="color_scheme_editor_name_required">请输入方案名称</string>

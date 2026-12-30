@@ -74,7 +74,7 @@
     <string name="title_select_font">Sélectionner une police</string>
     <string name="font_picker_add">Ajouter une police…</string>
     <string name="font_picker_delete_title">Supprimer la police importée ?</string>
-    <string name="color_scheme_add">Ajouter un jeu de couleurs</string>
+    <string name="color_scheme_add">Ajouter un jeu de couleurs…</string>
     <string name="color_scheme_editor_edit_title">Modifier le jeu de couleurs</string>
     <string name="color_scheme_editor_name_hint">Nom du jeu de couleurs</string>
     <string name="color_scheme_editor_name_required">Saisissez un nom de jeu de couleurs</string>

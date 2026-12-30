@@ -12,9 +12,6 @@ import androidx.annotation.NonNull;
 import com.termux.R;
 import com.termux.app.TermuxActivity;
 import com.termux.shared.activity.media.AppCompatActivityUtils;
-import com.termux.shared.android.PackageUtils;
-import com.termux.shared.termux.TermuxConstants;
-import com.termux.shared.termux.monet.MonetSchemeStore;
 import com.termux.shared.termux.theme.TermuxThemeUtils;
 import com.termux.shared.theme.NightMode;
 import com.termux.view.TerminalView;
@@ -84,13 +81,10 @@ public class TermuxActivityViewHelper {
         menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.KILL_PROCESS, Menu.NONE,
             resources.getString(R.string.action_kill_process, sessionPid))
             .setEnabled(sessionRunning);
-        boolean stylingInstalled = PackageUtils.getContextForPackage(context,
-            TermuxConstants.TERMUX_STYLING_PACKAGE_NAME) != null;
-        // The "Style" item opens our own color-scheme picker, which on Android 12+ also offers the
-        // wallpaper-derived Monet schemes — so it is useful even without Termux:Style.
-        if (stylingInstalled || MonetSchemeStore.isSupported()) {
-            menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.STYLING, Menu.NONE, R.string.action_style_terminal);
-        }
+        // The "Style" item opens our own color-scheme picker (Default, custom schemes, and on
+        // Android 12+ the wallpaper-derived Monet schemes), so it works without Termux:Style and
+        // on every Android version.
+        menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.STYLING, Menu.NONE, R.string.action_style_terminal);
         // Fonts can also be imported without Termux:Style, so the picker is always available.
         menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.FONT, Menu.NONE, R.string.action_font_terminal);
         menu.add(Menu.NONE, TermuxAppConstants.ContextMenu.TOGGLE_KEEP_SCREEN_ON, Menu.NONE, R.string.action_toggle_keep_screen_on)

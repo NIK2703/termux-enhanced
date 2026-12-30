@@ -70,7 +70,7 @@
     <string name="title_select_font">Pilih fonta</string>
     <string name="font_picker_add">Tambah font…</string>
     <string name="font_picker_delete_title">Hapus font yang diimpor?</string>
-    <string name="color_scheme_add">Tambah skema warna</string>
+    <string name="color_scheme_add">Tambah skema warna…</string>
     <string name="color_scheme_editor_edit_title">Edit skema warna</string>
     <string name="color_scheme_editor_name_hint">Nama skema</string>
     <string name="color_scheme_editor_name_required">Masukkan nama skema</string>

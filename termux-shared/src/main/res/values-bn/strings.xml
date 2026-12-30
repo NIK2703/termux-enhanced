@@ -76,7 +76,7 @@
     <string name="title_select_font">একটি ফন্ট নির্বাচন করুন</string>
     <string name="font_picker_add">ফন্ট যোগ করুন…</string>
     <string name="font_picker_delete_title">ইমপোর্ট করা ফন্ট মুছবেন?</string>
-    <string name="color_scheme_add">রঙের স্কিম যোগ করুন</string>
+    <string name="color_scheme_add">রঙের স্কিম যোগ করুন…</string>
     <string name="color_scheme_editor_edit_title">রঙের স্কিম সম্পাদনা করুন</string>
     <string name="color_scheme_editor_name_hint">স্কিমের নাম</string>
     <string name="color_scheme_editor_name_required">একটি স্কিমের নাম লিখুন</string>

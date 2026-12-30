@@ -106,7 +106,7 @@
     <string name="font_picker_delete_title">Usunąć zaimportowaną czcionkę?</string>
 
     <!-- Color scheme picker / editor -->
-    <string name="color_scheme_add">Dodaj schemat kolorów</string>
+    <string name="color_scheme_add">Dodaj schemat kolorów…</string>
     <string name="color_scheme_editor_edit_title">Edytuj schemat kolorów</string>
     <string name="color_scheme_editor_name_hint">Nazwa schematu</string>
     <string name="color_scheme_editor_name_required">Wprowadź nazwę schematu</string>
