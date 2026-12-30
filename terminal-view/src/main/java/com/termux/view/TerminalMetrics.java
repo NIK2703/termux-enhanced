@@ -52,7 +52,7 @@ final class TerminalMetrics {
      */
     @Nullable
     static TerminalMetrics fromDp(int textSizeDp, float density, Typeface typeface) {
-        return fromPx(TerminalRenderer.pxFromDp(textSizeDp, density),
+        return fromPx(TerminalRenderMetrics.pxFromDp(textSizeDp, density),
                 textSizeDp, density, typeface);
     }
 
@@ -65,7 +65,7 @@ final class TerminalMetrics {
     @Nullable
     private static TerminalMetrics fromPx(int textSizePx, int textSizeDp, float density,
                                           Typeface typeface) {
-        final TerminalRenderer.Metrics measured = TerminalRenderer.metrics(textSizePx, typeface);
+        final TerminalRenderMetrics.Metrics measured = TerminalRenderMetrics.metrics(textSizePx, typeface);
         if (measured == null) {
             return null;
         }

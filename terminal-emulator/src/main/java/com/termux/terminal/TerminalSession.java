@@ -17,13 +17,17 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Field;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * A terminal session, consisting of a process coupled to a terminal interface.
@@ -73,31 +77,63 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
     private volatile GhosttyTerminalContent mGhosttyTerminalContent;
     private volatile GhosttySessionWorker mGhosttySessionWorker;
+    private volatile TerminalLayout mTerminalLayout;
+    private final Object mTerminalLayoutLock = new Object();
+    /** Preview-owned direct scene buffers and generations, guarded by this monitor. */
+    @Nullable
+    private ByteBuffer[] mPreviewSceneBuffers;
+    @Nullable
+    private TerminalLayout mPreviewLayout;
+    private long mPreviewLayoutGeneration;
+    private int mPreviewFontPixelSize;
+    private long mPreviewFontRevision;
+    private long mPreviewConfigGeneration = 1L;
+    private int mPreviewBackgroundAlpha = 255;
+    private int mPreviewColumns;
+    private int mPreviewRows;
+    private boolean mPreviewSceneAttached;
+    private volatile TerminalRendererConfig mRendererConfig;
+    private final Object mRendererConfigLock = new Object();
+    private volatile boolean mRendererVisible = true;
+    private volatile TerminalFontSet mTerminalFontSet;
+    private final Object mTerminalFontSetLock = new Object();
     private volatile BackendResources mBackendResources;
     /**
      * Serializes one-shot backend initialization without holding {@code this}. The UI thread
      * calls synchronized session methods such as {@link #isRunning()} and write paths while the
      * forking initializer runs off the main thread, so reusing the instance monitor here would
-     * reintroduce UI stalls.
+     * reintroduce UI stalls. A {@link ReentrantLock} also lets {@link #updateSize} detect an
+     * in-progress background initializer without blocking the UI thread on the fork.
      */
-    private final Object mBackendInitLock = new Object();
+    private final ReentrantLock mBackendInitLock = new ReentrantLock();
+    /** True once the backend, worker and process (if any) are fully initialized. */
+    private volatile boolean mBackendReady;
+    /**
+     * Latest size requested while another thread was initializing the backend. The initializer
+     * applies it on the main thread once the backend is ready, so layout during a deferred cold
+     * start never blocks on the subprocess fork and never claims a size the pty did not receive.
+     */
+    private final Object mPendingSizeLock = new Object();
+    private boolean mHasPendingSize;
+    private int mPendingSizeColumns;
+    private int mPendingSizeRows;
+    private int mPendingSizeCellWidthPixels;
+    private int mPendingSizeCellHeightPixels;
     private volatile TerminalEmulator mEmulator;
     /** Scratch frame reused by the synchronous Ghostty resize path; UI-thread only. */
     @Nullable
-    private ScreenSnapshot mSynchronousResizeSnapshot;
     /**
-     * Set when a synchronous resize could not install a complete frame for the requested grid.
+     * Set when a synchronous resize could not prepare a scene for the requested grid.
      * The session fields already hold the requested size, so {@link #hasSize} alone would make
-     * the next synchronous update a no-op and strand the emulator on its old grid.
+     * the next synchronous update a no-op and strand the view on its old grid.
      */
     private boolean mSynchronousResizeIncomplete;
-    /**
-     * Scratch link snapshot for the same resize path. The grid and its links are adopted in one
-     * layout pass, so a tap right after a keyboard/layout resize cannot combine the new grid
-     * with the previous frame's links.
-     */
-    @Nullable
-    private ViewportLinkSnapshot mSynchronousResizeViewportLinks;
+    /** Monotonic publication sequence assigned to synchronous resize states. */
+    private long mSynchronousResizeSequence;
+    private final ByteBuffer mSynchronousResizeLiveStateBuffer =
+        ByteBuffer.allocateDirect(TerminalLiveState.BUFFER_BYTES).order(ByteOrder.nativeOrder());
+    private final ByteBuffer mSynchronousResizeViewportLinkBuffer =
+        ByteBuffer.allocateDirect(ViewportLinkSnapshot.DEFAULT_CAPACITY_BYTES).order(ByteOrder.nativeOrder());
     private long mSshShellHandle = 0L;
 
     private volatile TerminalSessionIO mIoHandler;
@@ -122,7 +158,83 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         void onFrameAvailable();
     }
 
+    /** Main-thread scene publication callback carrying changed pixel bounds. */
+    public interface SceneFrameCallback {
+        void onSceneFrameAvailable(int left, int top, int right, int bottom);
+    }
+
     private final List<FrameCallback> mFrameCallbacks = new CopyOnWriteArrayList<>();
+    private final List<SceneFrameCallback> mSceneFrameCallbacks = new CopyOnWriteArrayList<>();
+    private final AtomicBoolean mSceneCallbackPending = new AtomicBoolean(false);
+    private final Object mSceneDamageLock = new Object();
+    private boolean mSceneDamageValid;
+    private int mSceneDamageLeft;
+    private int mSceneDamageTop;
+    private int mSceneDamageRight;
+    private int mSceneDamageBottom;
+    private final Runnable mSceneCallbackRunnable = new Runnable() {
+        @Override
+        public void run() {
+            mSceneCallbackPending.set(false);
+            final int left;
+            final int top;
+            final int right;
+            final int bottom;
+            synchronized (mSceneDamageLock) {
+                if (!mSceneDamageValid) {
+                    return;
+                }
+                left = mSceneDamageLeft;
+                top = mSceneDamageTop;
+                right = mSceneDamageRight;
+                bottom = mSceneDamageBottom;
+                mSceneDamageValid = false;
+            }
+            if (mClosed || !mRendererVisible) {
+                return;
+            }
+            for (SceneFrameCallback callback : mSceneFrameCallbacks) {
+                callback.onSceneFrameAvailable(left, top, right, bottom);
+            }
+        }
+    };
+    private final GhosttyNative.ScenePublishedListener mScenePublishedListener =
+        new GhosttyNative.ScenePublishedListener() {
+            @Override
+            public void onScenePublished(int left, int top, int right, int bottom) {
+                if (mClosed || !mRendererVisible || right <= left || bottom <= top) {
+                    return;
+                }
+                synchronized (mSceneDamageLock) {
+                    if (!mSceneDamageValid) {
+                        mSceneDamageLeft = left;
+                        mSceneDamageTop = top;
+                        mSceneDamageRight = right;
+                        mSceneDamageBottom = bottom;
+                        mSceneDamageValid = true;
+                    } else {
+                        mSceneDamageLeft = Math.min(mSceneDamageLeft, left);
+                        mSceneDamageTop = Math.min(mSceneDamageTop, top);
+                        mSceneDamageRight = Math.max(mSceneDamageRight, right);
+                        mSceneDamageBottom = Math.max(mSceneDamageBottom, bottom);
+                    }
+                }
+                if (mSceneCallbackPending.compareAndSet(false, true)) {
+                    mMainThreadHandler.post(mSceneCallbackRunnable);
+                }
+            }
+
+            @Override
+            public void onSceneDropped() {
+                if (mClosed || !mRendererVisible) {
+                    return;
+                }
+                GhosttySessionWorker worker = mGhosttySessionWorker;
+                if (worker != null) {
+                    worker.requestSceneRetry();
+                }
+            }
+        };
 
     public void addFrameCallback(@NonNull FrameCallback callback) {
         if (callback == null) {
@@ -136,6 +248,246 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             return;
         }
         mFrameCallbacks.remove(callback);
+    }
+
+    /** Subscribe to native CanvasScene publications delivered on the main thread. */
+    public void addSceneFrameCallback(@NonNull SceneFrameCallback callback) {
+        if (callback == null) {
+            return;
+        }
+        mSceneFrameCallbacks.remove(callback);
+        mSceneFrameCallbacks.add(callback);
+    }
+
+    public void removeSceneFrameCallback(@Nullable SceneFrameCallback callback) {
+        if (callback == null) {
+            return;
+        }
+        mSceneFrameCallbacks.remove(callback);
+    }
+
+    /**
+     * S4: one cheap UI-thread slot acquisition. Copies the current direct scene buffers into
+     * {@code outBuffers} and writes the buffer token into {@code outToken[0]}. Returns the slot
+     * index or -1 when no scene is available.
+     */
+    public int acquireScene(ByteBuffer[] outBuffers, long[] outToken) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? -1 : content.acquireSceneFrame(outBuffers, outToken);
+    }
+
+    /** S4: token-guarded slot release on view detach/buffer replacement. */
+    public void releaseScene(int slot, long token) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        if (content != null) {
+            content.releaseScene(slot, token);
+        }
+    }
+
+    /** S4 cold path: packed dimensions of an immutable atlas page or Kitty image generation. */
+    public long sceneBitmapInfo(int kind, long id, int generation) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? 0L : content.sceneBitmapInfo(kind, id, generation);
+    }
+
+    /** S4 cold path: copy immutable atlas/image pixels into a direct scratch buffer. */
+    public long sceneCopyBitmap(int kind, long id, int generation, ByteBuffer dst) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? 0L : content.sceneCopyBitmap(kind, id, generation, dst);
+    }
+
+    /** Preview: install Java-owned direct preview scene buffers. */
+    public int attachPreviewScene(ByteBuffer[] buffers) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? -1 : content.attachPreviewScene(buffers);
+    }
+
+    /**
+     * Ensure the preview context has buffers, fonts, layout and config matching
+     * this render request. Returns false when the session or fonts are not ready.
+     */
+    public synchronized boolean preparePreviewScene(@NonNull TerminalLayout candidate,
+                                                    @NonNull TerminalFontSet fontSet,
+                                                    int backgroundAlpha) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        if (content == null) {
+            return false;
+        }
+        if (candidate.columns <= 0 || candidate.rows <= 0 || candidate.textSizePx <= 0) {
+            return false;
+        }
+        if (!mPreviewSceneAttached || mPreviewSceneBuffers == null
+                || candidate.columns > mPreviewColumns || candidate.rows > mPreviewRows) {
+            final ByteBuffer[] buffers = createPreviewSceneBuffers(candidate.columns, candidate.rows);
+            if (content.attachPreviewScene(buffers) != 0) {
+                return false;
+            }
+            mPreviewSceneBuffers = buffers;
+            mPreviewColumns = candidate.columns;
+            mPreviewRows = candidate.rows;
+            mPreviewSceneAttached = true;
+            mPreviewLayout = null;
+        }
+        if (mPreviewLayout == null || !mPreviewLayout.sameLayout(candidate)) {
+            final long generation = ++mPreviewLayoutGeneration;
+            final TerminalLayout published = candidate.withGeneration(generation);
+            if (content.setPreviewLayout(published) != 0) {
+                return false;
+            }
+            mPreviewLayout = published;
+        }
+        if (mPreviewFontPixelSize != candidate.textSizePx
+                || mPreviewFontRevision != fontSet.revision) {
+            if (content.setPreviewFonts(fontSet, candidate.textSizePx) != 0) {
+                return false;
+            }
+            mPreviewFontPixelSize = candidate.textSizePx;
+            mPreviewFontRevision = fontSet.revision;
+        }
+        if (mPreviewBackgroundAlpha != backgroundAlpha) {
+            final long generation = ++mPreviewConfigGeneration;
+            if (content.setPreviewConfig(generation, backgroundAlpha) != 0) {
+                return false;
+            }
+            mPreviewBackgroundAlpha = backgroundAlpha;
+        }
+        return true;
+    }
+
+    /** Layout generation currently installed in the preview context. */
+    public synchronized long getPreviewLayoutGeneration() {
+        return mPreviewLayoutGeneration;
+    }
+
+    /** Config generation currently installed in the preview context. */
+    public synchronized long getPreviewConfigGeneration() {
+        return mPreviewConfigGeneration;
+    }
+
+    /** Font revision currently installed in the preview context. */
+    public synchronized long getPreviewFontRevision() {
+        return mPreviewFontRevision;
+    }
+
+    @Nullable
+    public synchronized ByteBuffer[] getPreviewSceneBuffers() {
+        return mPreviewSceneBuffers;
+    }
+
+    private static ByteBuffer[] createPreviewSceneBuffers(int columns, int rows) {
+        final long cells = Math.min((long) columns * rows, 1_000_000L);
+        final long fillCapacity = Math.max(256L, cells * 8L + 256L);
+        final long glyphCapacity = Math.max(512L, cells * 8L + 512L);
+        final long imageCapacity = Math.max(256L, cells + 256L);
+        final long tileCapacity = Math.max(64L, rows + 64L);
+        final long totalBytes = 104L
+            + fillCapacity * 24L
+            + glyphCapacity * 44L
+            + imageCapacity * 48L
+            + 64L * 16L
+            + tileCapacity * 32L;
+        final int slotBytes = (int) Math.min(32L * 1024L * 1024L,
+            Math.max(512L * 1024L, totalBytes));
+        final ByteBuffer[] buffers = new ByteBuffer[3];
+        for (int i = 0; i < buffers.length; i++) {
+            buffers[i] = ByteBuffer.allocateDirect(slotBytes).order(ByteOrder.nativeOrder());
+        }
+        return buffers;
+    }
+
+    /** Preview: publish layout, fonts and config to the session's preview context. */
+    public int setPreviewLayout(@NonNull TerminalLayout layout) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? -1 : content.setPreviewLayout(layout);
+    }
+
+    public int setPreviewFonts(@NonNull TerminalFontSet fontSet, int pixelSize) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? -1 : content.setPreviewFonts(fontSet, pixelSize);
+    }
+
+    public int setPreviewConfig(long generation, int backgroundAlpha) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? -1 : content.setPreviewConfig(generation, backgroundAlpha);
+    }
+
+    /**
+     * Run a native preview render and its Canvas replay while holding the
+     * preview buffer lock, so two raster lanes never overwrite a slot mid-replay.
+     */
+    public void withPreviewLock(@NonNull Runnable action) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        if (content == null) {
+            return;
+        }
+        content.mPreviewLock.lock();
+        try {
+            action.run();
+        } finally {
+            content.mPreviewLock.unlock();
+        }
+    }
+
+    /** Preview: build and acquire one full scene at {@code topRow}; copies buffers and token. */
+    public int previewRender(int topRow, ByteBuffer[] outBuffers, long[] outToken) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? -1 : content.renderPreview(topRow, outBuffers, outToken);
+    }
+
+    /** Preview cold path: packed dimensions of an atlas page / image / tile, or 0. */
+    public long previewBitmapInfo(int kind, long id, int generation) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? 0L : content.previewBitmapInfo(kind, id, generation);
+    }
+
+    /** Preview cold path: copy immutable atlas/image/tile pixels into a direct scratch buffer. */
+    public long previewCopyBitmap(int kind, long id, int generation, ByteBuffer dst) {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? 0L : content.previewCopyBitmap(kind, id, generation, dst);
+    }
+
+    @Nullable
+    public String getPreviewDebugInfo() {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? null : content.getPreviewDebugInfo();
+    }
+
+    /** S2: native renderer/layout/font diagnostics for this session. */
+    @Nullable
+    public String getRendererDebugInfo() {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? null : content.getRendererDebugInfo();
+    }
+
+    /** S3: frame-port/dirty/payload diagnostics for this session. */
+    @Nullable
+    public String getFrameDebugInfo() {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? null : content.getFrameDebugInfo();
+    }
+
+    /** S4/P6: scene presenter, atlas and drop counters for this session. */
+    @Nullable
+    public String getSceneDebugInfo() {
+        GhosttyTerminalContent content = mGhosttyTerminalContent;
+        return content == null ? null : content.getSceneDebugInfo();
+    }
+
+    /**
+     * P6: one cold-path diagnostic block combining renderer availability, layout/fonts,
+     * frame-port and CanvasScene presenter counters. Never call from onDraw.
+     */
+    @NonNull
+    public String getRenderingDebugInfo() {
+        StringBuilder info = new StringBuilder(512);
+        info.append(GhosttyNative.getRendererInfo());
+        String renderer = getRendererDebugInfo();
+        if (renderer != null) info.append('\n').append(renderer);
+        String frame = getFrameDebugInfo();
+        if (frame != null) info.append('\n').append(frame);
+        String scene = getSceneDebugInfo();
+        if (scene != null) info.append('\n').append(scene);
+        return info.toString();
     }
 
     /** The pid of the shell process. 0 if not started and -1 if finished running. */
@@ -216,11 +568,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
     /** Newest OSC 7501 update the user has opened the agent sheet for. */
     volatile long mProgramStatusSeenThrough;
     /**
-     * UI-owned copy of the last published viewport links. Updated on the main thread while the
-     * worker publication gate still holds the transport buffer, then read by the view on the same
-     * thread. The segment array is immutable and cheap to share.
+     * UI-owned copy of the last published viewport links. Immutable segment array, replaced
+     * wholesale on the main thread after each publication.
      */
-    private final ViewportLinkSnapshot mGhosttyViewportLinks = new ViewportLinkSnapshot(1);
+    private final ViewportLinkSnapshot mGhosttyViewportLinks = new ViewportLinkSnapshot();
     /**
      * UI-owned copy of the last published prompt starts for the scrollbar marks.
      * The snapshot and its row array are immutable, so the view can retain it for
@@ -432,51 +783,136 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
     private boolean updateSizeInternal(int columns, int rows, int cellWidthPixels,
                                        int cellHeightPixels, boolean synchronousGhosttyResize) {
-        synchronized (mBackendInitLock) {
-            if (mClosed) {
-                return false;
-            }
-            if (!hasActiveTerminalBackend() || mEmulator == null) {
-                GhosttyLog.info("Initializing terminal backend columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
-                initializeTerminalBackendLocked(columns, rows, cellWidthPixels, cellHeightPixels);
-                return false;
-            }
-
-            android.util.Log.w("TerminalSession", "TerminalSession.updateSize: pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
-            // Session fields can run ahead of the emulator after an incomplete synchronous
-            // publication. Retry then instead of treating the requested size as already applied;
-            // otherwise the stale emulator grid survives until some unrelated resize.
-            if (hasSize(columns, rows, cellWidthPixels, cellHeightPixels)
-                && !mSynchronousResizeIncomplete) {
-                return false;
-            }
-            if (mIsCustomIO) {
-                applyTerminalSize(columns, rows, cellWidthPixels, cellHeightPixels);
-                boolean queued = false;
-                if (mGhosttySessionWorker != null) {
-                    queued = enqueueGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels,
-                            synchronousGhosttyResize);
-                }
-                if (mIoHandler != null) {
-                    mIoHandler.onResize(columns, rows, cellWidthPixels, cellHeightPixels);
-                }
-                return queued;
-            }
-
-            applyTerminalSize(columns, rows, cellWidthPixels, cellHeightPixels);
-
-            synchronized (this) {
-                if (!mProcessResourcesClosed && mTerminalFileDescriptor >= 0) {
-                    JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
-                }
-            }
-            if (mGhosttySessionWorker != null) {
-                GhosttyLog.debug("Enqueuing Ghostty resize pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
-                return enqueueGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels,
-                        synchronousGhosttyResize);
-            }
+        if (mClosed) {
             return false;
         }
+        if (!mBackendReady) {
+            if (!mBackendInitLock.tryLock()) {
+                // Another thread is performing the one-shot initialization (cold start runs the
+                // fork off the UI thread). Record the latest UI-requested grid instead of
+                // blocking the UI; initializeTerminalBackendLocked() applies it on the main
+                // thread once the backend and pty exist. A concurrent temporary background
+                // request (the 80x24 init grid) must not replace the visible viewport size.
+                // The readiness check and pending record share mPendingSizeLock with the
+                // initializer's ready hand-off, or a request racing the unlock would be lost.
+                boolean applyNow = false;
+                synchronized (mPendingSizeLock) {
+                    if (mBackendReady) {
+                        applyNow = true;
+                    } else if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+                        mHasPendingSize = true;
+                        mPendingSizeColumns = columns;
+                        mPendingSizeRows = rows;
+                        mPendingSizeCellWidthPixels = cellWidthPixels;
+                        mPendingSizeCellHeightPixels = cellHeightPixels;
+                    }
+                }
+                if (!applyNow) {
+                    return false;
+                }
+            } else {
+                try {
+                    if (mClosed) {
+                        return false;
+                    }
+                    if (!mBackendReady) {
+                        GhosttyLog.info("Initializing terminal backend columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
+                        initializeTerminalBackendLocked(columns, rows, cellWidthPixels, cellHeightPixels);
+                        return false;
+                    }
+                } finally {
+                    mBackendInitLock.unlock();
+                }
+            }
+        }
+        mBackendInitLock.lock();
+        try {
+            if (mClosed || !mBackendReady) {
+                return false;
+            }
+            return resizeActiveTerminalBackend(columns, rows, cellWidthPixels, cellHeightPixels,
+                    synchronousGhosttyResize);
+        } finally {
+            mBackendInitLock.unlock();
+        }
+    }
+
+    private void clearPendingSizeRequest() {
+        synchronized (mPendingSizeLock) {
+            mHasPendingSize = false;
+        }
+    }
+
+    private void applyPendingSizeOnMainThread() {
+        int columns;
+        int rows;
+        int cellWidthPixels;
+        int cellHeightPixels;
+        synchronized (mPendingSizeLock) {
+            if (!mHasPendingSize) {
+                return;
+            }
+            columns = mPendingSizeColumns;
+            rows = mPendingSizeRows;
+            cellWidthPixels = mPendingSizeCellWidthPixels;
+            cellHeightPixels = mPendingSizeCellHeightPixels;
+            mHasPendingSize = false;
+        }
+        updateSize(columns, rows, cellWidthPixels, cellHeightPixels);
+    }
+
+    private void markBackendReadyAndFlushPendingSize() {
+        boolean hasPending;
+        synchronized (mPendingSizeLock) {
+            mBackendReady = true;
+            hasPending = mHasPendingSize;
+        }
+        if (hasPending) {
+            // Synchronous Ghostty resize and the emulator frame cache are main-thread owned.
+            // The initializer may be the background TermSessionInit thread, so hand the
+            // deferred grid back to the main looper; a newer active request clears the pending
+            // flag and this runnable becomes a no-op.
+            mMainThreadHandler.post(this::applyPendingSizeOnMainThread);
+        }
+    }
+
+    private boolean resizeActiveTerminalBackend(int columns, int rows, int cellWidthPixels,
+                                                int cellHeightPixels, boolean synchronousGhosttyResize) {
+        clearPendingSizeRequest();
+        android.util.Log.w("TerminalSession", "TerminalSession.updateSize: pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
+        // Session fields can run ahead of the emulator after an incomplete synchronous
+        // publication. Retry then instead of treating the requested size as already applied;
+        // otherwise the stale emulator grid survives until some unrelated resize.
+        if (hasSize(columns, rows, cellWidthPixels, cellHeightPixels)
+            && !mSynchronousResizeIncomplete) {
+            return false;
+        }
+        if (mIsCustomIO) {
+            applyTerminalSize(columns, rows, cellWidthPixels, cellHeightPixels);
+            boolean queued = false;
+            if (mGhosttySessionWorker != null) {
+                queued = enqueueGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels,
+                        synchronousGhosttyResize);
+            }
+            if (mIoHandler != null) {
+                mIoHandler.onResize(columns, rows, cellWidthPixels, cellHeightPixels);
+            }
+            return queued;
+        }
+
+        applyTerminalSize(columns, rows, cellWidthPixels, cellHeightPixels);
+
+        synchronized (this) {
+            if (!mProcessResourcesClosed && mTerminalFileDescriptor >= 0) {
+                JNI.setPtyWindowSize(mTerminalFileDescriptor, rows, columns, cellWidthPixels, cellHeightPixels);
+            }
+        }
+        if (mGhosttySessionWorker != null) {
+            GhosttyLog.debug("Enqueuing Ghostty resize pid=" + mShellPid + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
+            return enqueueGhosttyResize(columns, rows, cellWidthPixels, cellHeightPixels,
+                    synchronousGhosttyResize);
+        }
+        return false;
     }
 
     /** Feed a resize to the Ghostty worker and apply it synchronously when requested. */
@@ -498,12 +934,11 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      * {@code mEmulator.mColumns/mRows} to build the glyph geometry. Leaving the backend resize on
      * the worker means those fields still describe the previous grid, so the view paints the old
      * frame with the new cell pitch for as long as the worker takes to publish — the visible
-     * wrong-size frame. Resizing the synchronized native content and adopting one complete frame
-     * here keeps content and geometry in the same layout pass.</p>
+     * wrong-size frame. Resizing the synchronized native content and publishing the matching
+     * lightweight state here keeps content and geometry in the same layout pass.</p>
      *
-     * <p>Only the UI thread may touch the emulator frame cache. The worker is still told about the
-     * resize and then asked for a full rebuild, so its publication sequence and partial-delta
-     * history stay aligned with the frame adopted here.</p>
+     * <p>Only the UI thread touches the published lightweight state. The worker is still told
+     * about the resize and asked for a full rebuild afterwards.</p>
      */
     private void applySynchronousGhosttyResize(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
         GhosttyTerminalContent content = mGhosttyTerminalContent;
@@ -518,68 +953,57 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         try {
             Object revisionLock = worker.getContentRevisionLock();
             synchronized (revisionLock) {
-                // Mark the mutation before resizing so a snapshot build that already read the
-                // old grid cannot publish it after the frame below replaces the UI cache.
+                // Mark the mutation before resizing so a worker publication that already read the
+                // old grid cannot overwrite the state adopted below.
                 worker.advanceContentRevisionLocked();
-                // Resize and fill must be atomic against worker snapshot fills. A worker fill
-                // consumes the native render-state dirty flags; if it slips between resize()
-                // and our fillSnapshot(), our fill sees an already-clean render state and
-                // returns a partial snapshot with the new header shape but no rows, leaving
-                // the reused mSynchronousResizeSnapshot's old-grid row snapshots in place.
+                // Resize and scene preparation must be atomic against worker publications.
                 synchronized (content) {
                     if (content.resize(columns, rows, cellWidthPixels, cellHeightPixels) != 0) {
                         mSynchronousResizeIncomplete = true;
                         return;
                     }
-                    // Reflow can move every prompt; do not paint the old snapshot against the
-                    // new grid while waiting for the worker's refill.
+                    // Reflow can move every prompt; do not keep old prompt marks across the resize.
                     mGhosttyPromptMarks = PromptMarksSnapshot.empty();
-                    if (mSynchronousResizeSnapshot == null) {
-                        mSynchronousResizeSnapshot = new ScreenSnapshot();
-                    }
-                    // The reused synchronous snapshot must be filled from scratch after a resize.
-                    // If the native render state is only partially dirty, the fill keeps rows from
-                    // the previous grid while writing the new columns into the header.
-                    content.requestFullSnapshotRefresh();
-                    int filledBytes = content.fillSnapshot(mSynchronousResizeSnapshot);
-                    if (!isCompleteResizeSnapshot(mSynchronousResizeSnapshot)) {
-                        // A partial/reused fill can leave rows from the previous grid in place.
-                        // Retry once from a fresh buffer and a forced full refresh before giving
-                        // up; adopting it would reject the cache and strand the old grid.
-                        mSynchronousResizeSnapshot = new ScreenSnapshot();
-                        content.requestFullSnapshotRefresh();
-                        filledBytes = content.fillSnapshot(mSynchronousResizeSnapshot);
-                        if (filledBytes <= 0
-                            || !isCompleteResizeSnapshot(mSynchronousResizeSnapshot)) {
-                            content.requestFullSnapshotRefresh();
-                            mSynchronousResizeIncomplete = true;
-                            return;
-                        }
-                    }
-                    final long frameSequence = worker.getPublishedFrameSequenceLocked();
-                    mSynchronousResizeSnapshot.setFrameSequence(frameSequence);
-                    if (!emulator.applySynchronousResizeFrame(mSynchronousResizeSnapshot,
-                            frameSequence)) {
-                        content.requestFullSnapshotRefresh();
-                        worker.requestFullSnapshotRefresh();
+                    content.requestFullFrameRefresh();
+                    int prepared = content.prepareSceneFrame();
+                    if (prepared < 0) {
+                        content.requestFullFrameRefresh();
                         mSynchronousResizeIncomplete = true;
                         return;
                     }
-                    publishSynchronousResizeViewportLinks(content, frameSequence);
-                    // The emulator's cursor and transcript getters read these session fields. Refresh
-                    // the ones a reflow can change from the same native state as the frame above,
-                    // instead of waiting for the worker's next publication, which would draw the new
-                    // grid with an old cursor position or clamp the scroll against old dimensions.
-                    // Mode and kitty flags are left to the worker so its synchronized-output
-                    // transition tracking still sees the previous mode bits.
+                    content.requestSceneFrame();
+
+                    int liveBytes = content.fillLiveState(mSynchronousResizeLiveStateBuffer);
+                    TerminalLiveState liveState = TerminalLiveState.parse(
+                        mSynchronousResizeLiveStateBuffer, liveBytes);
+                    if (liveState == null) {
+                        content.requestFullFrameRefresh();
+                        mSynchronousResizeIncomplete = true;
+                        return;
+                    }
+                    int linkBytes = content.fillViewportLinks(mSynchronousResizeViewportLinkBuffer);
+                    ViewportLinkSnapshot links = ViewportLinkSnapshot.parse(
+                        mSynchronousResizeViewportLinkBuffer, linkBytes);
+                    if (links == null) {
+                        links = new ViewportLinkSnapshot();
+                    }
+                    mSynchronousResizeSequence = Math.max(
+                        Math.max(worker.getPublishedFrameSequenceLocked(), mSynchronousResizeSequence) + 1L,
+                        liveState.frameSequence + 1L);
+                    final long frameSequence = mSynchronousResizeSequence;
+                    liveState.frameSequence = frameSequence;
+                    links.setFrameSequence(frameSequence);
+                    emulator.publishLiveState(liveState);
+                    mGhosttyViewportLinks.copyContentFrom(links);
+                    // The emulator's cursor and transcript getters read these session fields.
+                    // Refresh them from the same native state so layout uses the new grid.
+                    // Mode and kitty flags stay with the worker for its synchronized-output tracking.
                     syncGhosttyContentState(content);
-                    // The frame above is complete, but the worker's next publication must also be one:
-                    // a partial delta built against its older published grid cannot safely patch it.
-                    content.requestFullSnapshotRefresh();
+                    content.requestFullFrameRefresh();
                     mSynchronousResizeIncomplete = false;
                 }
             }
-            worker.requestFullSnapshotRefresh();
+            worker.requestFullFrameRefresh();
         } catch (RuntimeException error) {
             mSynchronousResizeIncomplete = true;
             GhosttyLog.error("Synchronous Ghostty resize failed session=" + mHandle, error);
@@ -602,42 +1026,6 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         mGhosttyPromptStartRow = content.getPromptStartRow();
         mGhosttyLastCommandExitCode = content.getLastCommandExitCode();
         mGhosttyLastCommandGeneration = content.getLastCommandGeneration();
-    }
-
-    private static boolean isCompleteResizeSnapshot(@NonNull ScreenSnapshot snapshot) {
-        return snapshot.isFullRebuild()
-            && snapshot.getColumns() > 0
-            && snapshot.getRows() > 0
-            && snapshot.hasConsistentRowColumns();
-    }
-
-    /**
-     * Adopt the link snapshot that belongs to the frame installed by
-     * {@link #applySynchronousGhosttyResize}. Without this the new grid would be painted with
-     * the previous viewport's links until the worker's next publication, and a tap in that
-     * window would use a shifted row (wrong URL, wrong scrollback/live decision).
-     *
-     * <p>Only a snapshot that matches the adopted frame is published. A mismatch leaves the old
-     * links in place, where {@link ViewportLinkSnapshot#isCompatibleWith} rejects them instead of
-     * hit-testing them against the wrong grid.</p>
-     */
-    private void publishSynchronousResizeViewportLinks(@NonNull GhosttyTerminalContent content,
-                                                       long frameSequence) {
-        if (mSynchronousResizeSnapshot == null) {
-            return;
-        }
-        if (mSynchronousResizeViewportLinks == null) {
-            mSynchronousResizeViewportLinks = new ViewportLinkSnapshot();
-        }
-        final int filledBytes = content.fillViewportLinks(mSynchronousResizeViewportLinks);
-        if (filledBytes <= 0) {
-            return;
-        }
-        mSynchronousResizeViewportLinks.setFrameSequence(frameSequence);
-        if (!mSynchronousResizeViewportLinks.isCompatibleWith(mSynchronousResizeSnapshot)) {
-            return;
-        }
-        mGhosttyViewportLinks.copyContentFrom(mSynchronousResizeViewportLinks);
     }
 
     /** Compatibility alias for the legacy Java emulator entry point. */
@@ -740,8 +1128,11 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      * @param rows    The number of rows in the terminal window.
      */
     public void initializeTerminalBackend(int columns, int rows, int cellWidthPixels, int cellHeightPixels) {
-        synchronized (mBackendInitLock) {
+        mBackendInitLock.lock();
+        try {
             initializeTerminalBackendLocked(columns, rows, cellWidthPixels, cellHeightPixels);
+        } finally {
+            mBackendInitLock.unlock();
         }
     }
 
@@ -753,8 +1144,10 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         // initializer. Without this guard the second caller overwrites mGhosttySessionWorker
         // between creation and start(), so the first caller starts a worker that is already
         // running and Thread.start() throws IllegalThreadStateException.
-        if (hasActiveTerminalBackend() && mEmulator != null) {
-            updateSize(columns, rows, cellWidthPixels, cellHeightPixels);
+        if (mBackendReady) {
+            if (hasActiveTerminalBackend() && mEmulator != null) {
+                resizeActiveTerminalBackend(columns, rows, cellWidthPixels, cellHeightPixels, true);
+            }
             return;
         }
         if (!GhosttyNative.isLibraryLoaded()) {
@@ -774,6 +1167,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             mGhosttyTerminalContent = new GhosttyTerminalContent(columns, rows, resolveTranscriptRows(), cellWidthPixels, cellHeightPixels);
             applyCursorDefaultsToContent(mGhosttyTerminalContent, mClient);
             syncGhosttyContentState(mGhosttyTerminalContent);
+            mGhosttyTerminalContent.addScenePublishedListener(mScenePublishedListener);
             mGhosttyModeBits = mGhosttyTerminalContent.getModeBits();
             mGhosttyKittyKeyboardFlags = mGhosttyTerminalContent.getKittyKeyboardFlags();
             mGhosttyKittyKeyboardExplicit = mGhosttyTerminalContent.isKittyKeyboardExplicit();
@@ -811,6 +1205,8 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             }
             mGhosttySessionWorker = null;
             mBackendResources = null;
+            mEmulator = null;
+            mBackendReady = false;
             mShellPid = -1;
             mShellExitStatus = 1;
             GhosttyLog.error("Ghostty backend creation failed for session " + mHandle, error);
@@ -822,6 +1218,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             if (mIoHandler != null) {
                 mIoHandler.onResize(columns, rows, cellWidthPixels, cellHeightPixels);
             }
+            markBackendReadyAndFlushPendingSize();
             return;
         }
 
@@ -874,6 +1271,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             int processExitCode = JNI.waitFor(mShellPid);
             mMainThreadHandler.sendMessage(mMainThreadHandler.obtainMessage(MSG_PROCESS_EXITED, processExitCode));
         }, "TermSessionWaiter[pid=" + mShellPid + "]").start();
+        markBackendReadyAndFlushPendingSize();
     }
 
     public boolean hasActiveTerminalBackend() {
@@ -1006,6 +1404,101 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
     public int getColumns() {
         return mColumns;
+    }
+
+    /**
+     * Latest layout published by the view. Java owns cols/rows and the visual transform;
+     * the native backend only consumes this snapshot.
+     */
+    @Nullable
+    public TerminalLayout getTerminalLayout() {
+        return mTerminalLayout;
+    }
+
+    public void setTerminalLayout(@NonNull TerminalLayout layout) {
+        final TerminalLayout published;
+        synchronized (mTerminalLayoutLock) {
+            final TerminalLayout previous = mTerminalLayout;
+            if (previous != null && previous.sameLayout(layout)) {
+                return;
+            }
+            final long generation = previous == null ? 1L : previous.generation + 1L;
+            published = layout.withGeneration(generation);
+            mTerminalLayout = published;
+        }
+        final GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.setRendererLayout(published);
+        }
+    }
+
+    /**
+     * Latest view-level renderer configuration published by the bound view. Logical terminal
+     * colours stay in frames; this snapshot carries only parameters such as background alpha.
+     */
+    @Nullable
+    public TerminalRendererConfig getRendererConfig() {
+        return mRendererConfig;
+    }
+
+    public void setRendererConfig(@NonNull TerminalRendererConfig config) {
+        final TerminalRendererConfig published;
+        synchronized (mRendererConfigLock) {
+            final TerminalRendererConfig previous = mRendererConfig;
+            if (previous != null && previous.sameConfig(config)) {
+                return;
+            }
+            final long generation = previous == null ? 1L : previous.configGeneration + 1L;
+            published = config.withGeneration(generation);
+            mRendererConfig = published;
+        }
+        final GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.setRendererConfig(published);
+        }
+    }
+
+    /** Whether the attached view currently wants frames and animation ticks. */
+    public boolean isRendererVisible() {
+        return mRendererVisible;
+    }
+
+    /** Pause/resume frame publication and Kitty animation ticks while the view is hidden. */
+    public void setRendererVisible(boolean visible) {
+        if (mRendererVisible == visible) {
+            return;
+        }
+        mRendererVisible = visible;
+        final GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.setRendererVisible(visible);
+        }
+    }
+
+    /**
+     * Latest ordered font-face set published by the app/view. Native opens these paths through
+     * FreeType instead of discovering or embedding fonts itself.
+     */
+    @Nullable
+    public TerminalFontSet getTerminalFontSet() {
+        return mTerminalFontSet;
+    }
+
+    public void setTerminalFontSet(@NonNull TerminalFontSet fontSet) {
+        final TerminalFontSet published;
+        synchronized (mTerminalFontSetLock) {
+            final TerminalFontSet previous = mTerminalFontSet;
+            if (previous != null && previous.sameFonts(fontSet)) {
+                return;
+            }
+            final long revision = previous == null ? 1L : previous.revision + 1L;
+            published = fontSet.withRevision(revision);
+            mTerminalFontSet = published;
+        }
+        final GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (worker != null) {
+            worker.setRendererFonts(published);
+        }
     }
 
     /** Whether the session has already been asked for exactly this pty grid. */
@@ -1422,7 +1915,7 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
 
     public void requestGhosttyFullSnapshotRefresh() {
         if (mGhosttySessionWorker != null) {
-            mGhosttySessionWorker.requestFullSnapshotRefresh();
+            mGhosttySessionWorker.requestFullFrameRefresh();
         }
     }
 
@@ -1613,17 +2106,15 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         if (mClosed) {
             return;
         }
-        FrameDelta delta = getGhosttyPublishedFrameDelta();
+        GhosttySessionWorker worker = mGhosttySessionWorker;
         TerminalEmulator emulator = mEmulator;
-        if (emulator != null) {
-            emulator.applyFrameDelta(delta);
-        }
-        // Copy links only after the emulator accepted the same publication. A rejected partial
-        // frame requests a full refresh; showing its links against the old grid would misplace
-        // them until that refresh arrives.
-        if (delta != null && emulator != null && emulator.getPublishedTopRow() == delta.getTopRow()) {
-            mGhosttyViewportLinks.copyContentFrom(delta.getViewportLinkSnapshot());
-            mGhosttyPromptMarks = delta.getPromptMarksSnapshot();
+        if (worker != null && emulator != null) {
+            TerminalLiveState state = worker.getPublishedLiveState();
+            if (state.frameSequence != 0L) {
+                emulator.publishLiveState(state);
+                mGhosttyViewportLinks.copyContentFrom(worker.getPublishedViewportLinks());
+                mGhosttyPromptMarks = worker.getPublishedPromptMarks();
+            }
         }
         TerminalSessionClient client = mClient;
         if (client != null) {
@@ -1733,6 +2224,8 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
                 return;
             }
             mClosed = true;
+            mBackendReady = false;
+            clearPendingSizeRequest();
             mShellPid = -1;
             worker = mGhosttySessionWorker;
             content = mGhosttyTerminalContent;
@@ -1742,6 +2235,15 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             mBackendResources = null;
         }
 
+        mSceneFrameCallbacks.clear();
+        mSceneCallbackPending.set(false);
+        if (content != null) {
+            try {
+                content.removeScenePublishedListener(mScenePublishedListener);
+            } catch (RuntimeException ignored) {
+                // Closing still detaches the native scene below.
+            }
+        }
         closeProcessResources();
 
         try {
@@ -1779,24 +2281,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
      */
     private void releaseClosedSessionResources() {
         TerminalEmulator emulator;
-        ScreenSnapshot synchronousResizeSnapshot;
-        ViewportLinkSnapshot synchronousResizeViewportLinks;
         synchronized (this) {
             emulator = mEmulator;
             mEmulator = null;
-            synchronousResizeSnapshot = mSynchronousResizeSnapshot;
-            mSynchronousResizeSnapshot = null;
-            synchronousResizeViewportLinks = mSynchronousResizeViewportLinks;
-            mSynchronousResizeViewportLinks = null;
             mClient = null;
         }
 
-        if (synchronousResizeSnapshot != null) {
-            synchronousResizeSnapshot.release();
-        }
-        if (synchronousResizeViewportLinks != null) {
-            synchronousResizeViewportLinks.release();
-        }
         if (emulator != null) {
             emulator.dispose();
         }
@@ -1924,9 +2414,12 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
         return mGhosttyTerminalContent == null ? 0 : mLastKnownGhosttyTranscriptRows;
     }
 
+    /** Last published lightweight state, or null before the first worker publication. */
     @Nullable
-    public FrameDelta getGhosttyPublishedFrameDelta() {
-        return mGhosttySessionWorker == null ? null : mGhosttySessionWorker.getPublishedFrameDelta();
+    public TerminalLiveState getPublishedLiveState() {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        TerminalLiveState state = worker == null ? null : worker.getPublishedLiveState();
+        return state != null && state.frameSequence != 0L ? state : null;
     }
 
     /**
@@ -1948,12 +2441,15 @@ public final class TerminalSession extends TerminalOutput implements AutoCloseab
             : mGhosttyPromptMarks;
     }
 
-    /**
-     * Asks the worker to re-deliver the current publication on the main thread.
-     *
-     * <p>The published transport snapshot is only safe to read while a publication is in flight,
-     * so a host refreshing outside that window must wait for a replay instead of reading it.
-     */
+    /** Coalesced bounded scene retry requested by the view when no valid scene is available. */
+    public void requestSceneRetry() {
+        GhosttySessionWorker worker = mGhosttySessionWorker;
+        if (!mClosed && worker != null) {
+            worker.requestSceneRetry();
+        }
+    }
+
+    /** Asks the worker to re-deliver the current lightweight publication on the main thread. */
     public void requestGhosttyFrameReplay() {
         if (mClosed || mGhosttySessionWorker == null) {
             return;

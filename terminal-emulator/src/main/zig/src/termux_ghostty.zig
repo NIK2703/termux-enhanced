@@ -1,7 +1,7 @@
 const std = @import("std");
 const builtin = @import("builtin");
 const testing = std.testing;
-const ghostty = @import("ghostty-vt");
+const ghostty = @import("ghostty");
 const ghostty_log = @import("android_log.zig");
 
 // Android Scudo rejects the 8-byte pointers returned by c_allocator's posix_memalign path.
@@ -132,20 +132,6 @@ const termux_default_background: u32 = 257;
 const termux_default_cursor: u32 = 258;
 const termux_palette_len: usize = 259;
 
-const snapshot_magic: u32 = 0x54475836;
-const snapshot_flag_full_rebuild: u32 = 1 << 0;
-const snapshot_row_flag_line_wrap: u32 = 1 << 0;
-const snapshot_row_flag_cell_layout: u32 = 1 << 1;
-const snapshot_metadata_palette: u32 = 1 << 0;
-const snapshot_metadata_render: u32 = 1 << 1;
-const snapshot_metadata_mode_bits: u32 = 1 << 2;
-const snapshot_metadata_images: u32 = 1 << 3;
-const snapshot_metadata_selection: u32 = 1 << 4;
-const snapshot_selection_header_bytes: usize = @sizeOf(u64) + @sizeOf(u32) + @sizeOf(u32) + (4 * @sizeOf(i32)) + @sizeOf(u32);
-const snapshot_selection_flags_present: u32 = 1 << 0;
-const snapshot_selection_flags_rectangle: u32 = 1 << 1;
-const snapshot_selection_flags_reversed: u32 = 1 << 2;
-const snapshot_selection_flags_has_endpoints: u32 = 1 << 3;
 const selection_default_word_boundaries = [_]u21{ 0, ' ', '\t', '\'', '"', '\u{2502}', '`', '|', ':', ';', ',', '(', ')', '[', ']', '{', '}', '<', '>', '$' };
 const selection_format_flag_trim: u32 = 1 << 0;
 const selection_format_flag_unwrap: u32 = 1 << 1;
@@ -167,20 +153,13 @@ const SelectionSignature = struct {
             a.end_row == b.end_row;
     }
 };
-const snapshot_header_bytes: usize = @sizeOf(u32) + @sizeOf(i32) + (5 * @sizeOf(u32));
-const snapshot_render_metadata_bytes: usize = (3 * @sizeOf(i32)) + (2 * @sizeOf(u32));
-const snapshot_mode_bits_bytes: usize = @sizeOf(u32);
-const snapshot_row_header_bytes: usize = 2 * @sizeOf(u32) + @sizeOf(u64);
-const snapshot_images_header_bytes: usize = 4 * @sizeOf(u32) + 2 * @sizeOf(u64);
-const snapshot_image_placement_bytes: usize = @sizeOf(SnapshotImagePlacement);
-const snapshot_image_payload_bytes: usize = 8 * @sizeOf(u32);
 const kitty_image_storage_limit: usize = 64 * 1024 * 1024;
 
 const ImageLayerBelowBackground: u8 = 0;
 const ImageLayerBelowText: u8 = 1;
 const ImageLayerAboveText: u8 = 2;
 
-const SnapshotImagePlacement = extern struct {
+const FrameImagePlacement = extern struct {
     image_id: u32,
     placement_id: u32,
     image_generation: u64,
@@ -203,14 +182,15 @@ const SnapshotImagePlacement = extern struct {
     z: i32,
 };
 
-const SnapshotImagePayload = struct {
+/// One decoded Kitty image generation owned by the published-frame path.
+/// The cache holds one reference; every frame slot that uses the payload
+/// retains its own reference, so an evicted generation stays alive until the
+/// last consumer releases it.
+const FramePayloadEntry = struct {
     image_id: u32,
-    image_generation: u64,
-    transport_format: u32,
-    width: u32,
-    height: u32,
-    offset_in_section: u32,
-    length: u32,
+    generation: u64,
+    payload: *ghostty.frame.ImagePayload,
+    delivered: bool = false,
 };
 
 const spng_ctx = opaque {};
@@ -263,57 +243,96 @@ fn decodePngAlloc(alloc: std.mem.Allocator, data: []const u8) ghostty.sys.Decode
         .data = pixels,
     };
 }
+
+extern "c" fn uncompress2(
+    dest: [*]u8,
+    dest_len: *c_ulong,
+    source: [*]const u8,
+    source_len: *c_ulong,
+) c_int;
+
+const z_ok: c_int = 0;
+const z_buf_error: c_int = -5;
+
+/// Decode zlib-deflated Kitty raw image data using the zlib library already
+/// linked for libspng/SSH. The fork has no Wuffs dependency, so the terminal
+/// core calls back here through `ghostty.sys.decode_zlib`.
+fn decodeZlibAlloc(
+    alloc: std.mem.Allocator,
+    data: []const u8,
+    max_size: usize,
+    size_hint: ?usize,
+) ghostty.sys.DecodeError![]u8 {
+    if (data.len == 0 or max_size == 0) return error.InvalidData;
+
+    var capacity: usize = if (size_hint) |hint|
+        @max(hint, 64)
+    else blk: {
+        const scaled = std.math.mul(usize, data.len, 4) catch max_size;
+        break :blk @max(@min(scaled, max_size), 64);
+    };
+    if (capacity > max_size) capacity = max_size;
+
+    while (capacity >= 64 or capacity == max_size) {
+        const buf = try alloc.alloc(u8, capacity);
+        var dest_len: c_ulong = @intCast(capacity);
+        var source_len: c_ulong = @intCast(data.len);
+        const rc = uncompress2(buf.ptr, &dest_len, data.ptr, &source_len);
+        if (rc == z_ok) {
+            const out_len: usize = @intCast(dest_len);
+            if (out_len == capacity) return buf;
+            if (alloc.realloc(buf, out_len)) |shrunk| {
+                return shrunk;
+            } else |_| {
+                const exact = alloc.alloc(u8, out_len) catch {
+                    alloc.free(buf);
+                    return error.OutOfMemory;
+                };
+                @memcpy(exact, buf[0..out_len]);
+                alloc.free(buf);
+                return exact;
+            }
+        }
+        alloc.free(buf);
+        if (rc != z_buf_error or capacity >= max_size) return error.InvalidData;
+        const doubled = std.math.mul(usize, capacity, 2) catch max_size;
+        capacity = @min(doubled, max_size);
+    }
+    return error.InvalidData;
+}
 const FNV_OFFSET_BASIS: u64 = 0xcbf29ce484222325;
 const FNV_PRIME: u64 = 0x100000001b3;
 
 inline fn mixHash(hash: u64, value: u64) u64 {
     return (hash ^ value) *% FNV_PRIME;
 }
-const viewport_link_magic: u32 = 0x54474c31;
+const viewport_link_magic: u32 = 0x54474c32;
 const viewport_link_header_bytes: usize = @sizeOf(u32) + @sizeOf(i32) + (4 * @sizeOf(u32));
-const viewport_link_record_bytes: usize = 5 * @sizeOf(u32);
+const viewport_link_record_bytes: usize = 7 * @sizeOf(u32);
+const viewport_link_flag_skip_underline: u32 = 1 << 0;
+
+/// Fixed-size lightweight live state published to Java without snapshot serialization.
+/// Field order matches `TerminalLiveState` on the Java side (native-endian).
+const live_state_magic: u32 = 0x544c5331;
+const live_state_version: u32 = 1;
+const live_state_bytes: usize = (6 * @sizeOf(u32))
+    + @sizeOf(u64)
+    + (6 * @sizeOf(u32))
+    + @sizeOf(u64)
+    + (termux_palette_len * @sizeOf(u32));
+const live_state_selection_flag_present: u32 = 1 << 0;
+const live_state_selection_flag_rectangle: u32 = 1 << 1;
+const live_state_selection_flag_reversed: u32 = 1 << 2;
+const live_state_selection_flag_has_endpoints: u32 = 1 << 3;
 const log_append_summary = false;
-const log_fill_snapshot_summary = false;
-const log_fill_snapshot_rows = false;
-const perf_log_interval_frames: u64 = 120;
-const slow_scroll_sync_ns: u64 = 1_000_000;
-const slow_render_state_update_ns: u64 = 4_000_000;
-const slow_snapshot_serialize_ns: u64 = 4_000_000;
-
-const RenderStateTiming = struct {
-    scroll_sync_ns: u64,
-    render_state_update_ns: u64,
-};
-
-const SerializedRenderMetadata = struct {
-    cursor_col: i32,
-    cursor_row: i32,
-    cursor_style: i32,
-    cursor_visible: bool,
-    reverse_video: bool,
-};
-
-const SnapshotMetadata = struct {
-    flags: u32 = 0,
-    render: SerializedRenderMetadata = .{
-        .cursor_col = 0,
-        .cursor_row = 0,
-        .cursor_style = 0,
-        .cursor_visible = false,
-        .reverse_video = false,
-    },
-    mode_bits: u32 = 0,
-    palette: [termux_palette_len]u32 = @splat(0),
-    selection_revision: u64 = 0,
-    selection_state: u32 = 0,
-};
-
 const ViewportLinkRecord = struct {
     row: u32,
     start_column: u32,
     end_column_exclusive: u32,
     string_offset: u32,
     string_length: u32,
+    flags: u32 = 0,
+    underline_color: u32 = 0,
 };
 
 const ViewportLinkStringEntry = struct {
@@ -326,51 +345,445 @@ const ViewportCellLink = struct {
     uri: []const u8,
 };
 
-const FramePerfCounters = struct {
-    frames: u64 = 0,
-    full_rebuilds: u64 = 0,
-    partial_updates: u64 = 0,
-    dirty_rows_total: u64 = 0,
-    max_dirty_rows: u32 = 0,
-    scroll_sync_ns_total: u64 = 0,
-    render_state_update_ns_total: u64 = 0,
-    snapshot_serialize_ns_total: u64 = 0,
-    kitty_rebuilds: u64 = 0,
-    kitty_placement_ns_total: u64 = 0,
-    kitty_payload_write_ns_total: u64 = 0,
-    last_kitty_placements: u32 = 0,
-    last_kitty_payloads: u32 = 0,
-    last_kitty_payload_bytes: u32 = 0,
-    last_kitty_placements_generation: u64 = 0,
-    last_kitty_section: bool = false,
+/// Session-internal mutex. Zig 0.17's std.Io.Mutex requires an Io handle for
+/// every lock/unlock; the session threads do not carry one, so wrap the pthread
+/// mutex already linked for the SSH implementation. The mutex protects the
+/// single Terminal/RenderState/ImageStorage owner against accidental
+/// synchronous calls from another JNI/ABI thread. It never leaves the session
+/// module and the future scene consumer must not take it.
+const Mutex = struct {
+    inner: std.c.pthread_mutex_t = .{},
 
-    fn record(
-        self: *FramePerfCounters,
-        dirty: ghostty.RenderState.Dirty,
-        dirty_rows: u32,
-        timing: RenderStateTiming,
-        snapshot_serialize_ns: u64,
-    ) void {
-        self.frames += 1;
-        switch (dirty) {
-            .full => self.full_rebuilds += 1,
-            .partial => self.partial_updates += 1,
-            .false => {},
+    fn lock(self: *Mutex) void {
+        _ = std.c.pthread_mutex_lock(&self.inner);
+    }
+
+    fn unlock(self: *Mutex) void {
+        _ = std.c.pthread_mutex_unlock(&self.inner);
+    }
+};
+
+const OwnedFontDesc = struct {
+    path: []u8,
+    face_index: i32 = 0,
+    style: ghostty.renderer_bridge.font_backend.Style = .regular,
+    fallback: bool = false,
+    order: i32 = 0,
+    weight: u16 = 400,
+    italic: bool = false,
+    source: ghostty.renderer_bridge.font_backend.Source = .system,
+
+    fn fromDesc(self: OwnedFontDesc) ghostty.renderer_bridge.FontDesc {
+        return .{
+            .path = self.path,
+            .face_index = self.face_index,
+            .style = self.style,
+            .fallback = self.fallback,
+            .order = self.order,
+            .weight = self.weight,
+            .italic = self.italic,
+            .source = self.source,
+        };
+    }
+};
+
+/// Independent off-screen preview render context. It owns its own RenderState,
+/// font set, glyph atlas, row tiles, Kitty payload cache and scene pool, so a
+/// preview never mutates the live viewport, live dirty flags or live presenter.
+/// Every entry point runs under the owning Session's mutex.
+const PreviewContext = struct {
+    alloc: std.mem.Allocator,
+    render_state: ghostty.RenderState = .empty,
+    scene: ghostty.canvas_layer.SceneState,
+    pool: ghostty.canvas_layer.ScenePool = .init(),
+    slot: ghostty.frame.FrameSlot = .{},
+    payloads: std.ArrayListUnmanaged(*ghostty.frame.ImagePayload) = .empty,
+    placements: std.ArrayListUnmanaged(FrameImagePlacement) = .empty,
+    layout: ?ghostty.renderer_bridge.layout.Layout = null,
+    layout_generation: u64 = 0,
+    font_revision: u64 = 0,
+    font_pixel_size: u32 = 0,
+    config_generation: u64 = 0,
+    background_alpha: u8 = 255,
+    inventory_generation: u64 = 0,
+    last_storage_generation: u64 = 0,
+    seq: u64 = 0,
+    state_revision: u64 = 0,
+
+    fn init(alloc: std.mem.Allocator) !*PreviewContext {
+        const self = try alloc.create(PreviewContext);
+        errdefer alloc.destroy(self);
+        self.* = .{
+            .alloc = alloc,
+            .scene = ghostty.canvas_layer.SceneState.init(alloc),
+        };
+        return self;
+    }
+
+    fn deinit(self: *PreviewContext) void {
+        self.clearPayloads();
+        self.payloads.deinit(self.alloc);
+        self.placements.deinit(self.alloc);
+        self.slot.deinit(self.alloc);
+        self.pool.reset();
+        self.scene.deinit();
+        self.render_state.deinit(self.alloc);
+        self.alloc.destroy(self);
+    }
+
+    fn clearPayloads(self: *PreviewContext) void {
+        for (self.payloads.items) |payload| ghostty.frame.release(payload);
+        self.payloads.clearRetainingCapacity();
+    }
+
+    fn findPayload(self: *const PreviewContext, image_id: u32, generation: u64) ?usize {
+        const gen32: u32 = @truncate(generation);
+        for (self.payloads.items, 0..) |entry, i| {
+            if (entry.image_id == image_id and @as(u32, @truncate(entry.generation)) == gen32) return i;
         }
-        self.dirty_rows_total += dirty_rows;
-        self.max_dirty_rows = @max(self.max_dirty_rows, dirty_rows);
-        self.scroll_sync_ns_total += timing.scroll_sync_ns;
-        self.render_state_update_ns_total += timing.render_state_update_ns;
-        self.snapshot_serialize_ns_total += snapshot_serialize_ns;
+        return null;
+    }
+
+    fn rememberPayloads(self: *PreviewContext, frame: *const ghostty.frame.PublishedFrame) !void {
+        for (frame.payloads) |payload| {
+            if (self.findPayload(payload.image_id, payload.generation) == null) {
+                ghostty.frame.retain(payload);
+                self.payloads.append(self.alloc, payload) catch |err| {
+                    ghostty.frame.release(payload);
+                    return err;
+                };
+            }
+        }
+        while (self.payloads.items.len > 32) {
+            const removed = self.payloads.orderedRemove(0);
+            ghostty.frame.release(removed);
+        }
+    }
+
+    fn preparePayloads(self: *PreviewContext, session: *Session, slot: *ghostty.frame.FrameSlot) !void {
+        const active_storage = &session.terminal.screens.active.kitty_images;
+        var index: usize = 0;
+        while (index < self.payloads.items.len) {
+            const entry = self.payloads.items[index];
+            var visible = false;
+            for (self.placements.items) |placement| {
+                if (placement.image_id == entry.image_id and
+                    @as(u32, @truncate(placement.image_generation)) ==
+                        @as(u32, @truncate(entry.generation)))
+                {
+                    visible = true;
+                    break;
+                }
+            }
+            if (!visible) {
+                ghostty.frame.release(entry);
+                _ = self.payloads.swapRemove(index);
+                continue;
+            }
+            index += 1;
+        }
+        for (self.placements.items) |placement| {
+            if (self.findPayload(placement.image_id, placement.image_generation) != null) continue;
+            const image = active_storage.images.getPtr(placement.image_id) orelse continue;
+            if (image.generation != placement.image_generation) continue;
+            const payload = (try session.createFramePayload(
+                image,
+                placement.image_id,
+                placement.image_generation,
+            )) orelse continue;
+            self.payloads.append(self.alloc, payload) catch |err| {
+                ghostty.frame.release(payload);
+                return err;
+            };
+        }
+        // Keep the preview payload cache bounded the same way as the live
+        // presenter: the oldest retained images are evicted once the cap is hit.
+        while (self.payloads.items.len > 32) {
+            const removed = self.payloads.orderedRemove(0);
+            ghostty.frame.release(removed);
+        }
+        for (self.placements.items) |placement| {
+            const entry_index = self.findPayload(placement.image_id, placement.image_generation) orelse continue;
+            const payload = self.payloads.items[entry_index];
+            var has = false;
+            for (slot.payloads.items) |candidate| {
+                if (@intFromPtr(candidate) == @intFromPtr(payload)) {
+                    has = true;
+                    break;
+                }
+            }
+            if (!has) {
+                ghostty.frame.retain(payload);
+                slot.payloads.append(self.alloc, payload) catch |err| {
+                    ghostty.frame.release(payload);
+                    return err;
+                };
+            }
+        }
+    }
+
+    fn bitmapInfo(self: *const PreviewContext, kind: i32, id: u64, generation: u32) u64 {
+        if (kind == ghostty.renderer_bridge.bitmap_kind_atlas) {
+            if (id > std.math.maxInt(u32)) return 0;
+            if (self.scene.atlas.pagePixels(@intCast(id)) != null) {
+                return (@as(u64, ghostty.canvas_layer.atlas_page_width) << 32) |
+                    ghostty.canvas_layer.atlas_page_height;
+            }
+            return 0;
+        }
+        if (kind == ghostty.renderer_bridge.bitmap_kind_tile) {
+            if (id > std.math.maxInt(u32)) return 0;
+            if (self.scene.tileBitmap(@intCast(id), generation)) |tile| {
+                return (@as(u64, tile.width) << 32) | tile.height;
+            }
+            return 0;
+        }
+        if (kind == ghostty.renderer_bridge.bitmap_kind_image) {
+            const image_id = if (id <= std.math.maxInt(u32)) @as(u32, @intCast(id)) else return 0;
+            if (self.findPayload(image_id, generation)) |index| {
+                const payload = self.payloads.items[index];
+                return (@as(u64, payload.width) << 32) | payload.height;
+            }
+        }
+        return 0;
+    }
+
+    fn copyBitmap(
+        self: *const PreviewContext,
+        kind: i32,
+        id: u64,
+        generation: u32,
+        dst: []u8,
+        out_width: *u32,
+        out_height: *u32,
+    ) i32 {
+        if (kind == ghostty.renderer_bridge.bitmap_kind_atlas) {
+            if (id > std.math.maxInt(u32)) return ghostty.renderer_bridge.bitmap_copy_missing;
+            if (self.scene.atlas.pagePixels(@intCast(id))) |page| {
+                if (dst.len < page.len) return ghostty.renderer_bridge.bitmap_copy_missing;
+                @memcpy(dst[0..page.len], page.ptr[0..page.len]);
+                out_width.* = ghostty.canvas_layer.atlas_page_width;
+                out_height.* = ghostty.canvas_layer.atlas_page_height;
+                return ghostty.renderer_bridge.bitmap_copy_ok;
+            }
+            return ghostty.renderer_bridge.bitmap_copy_missing;
+        }
+        if (kind == ghostty.renderer_bridge.bitmap_kind_tile) {
+            if (id > std.math.maxInt(u32)) return ghostty.renderer_bridge.bitmap_copy_missing;
+            if (self.scene.tileBitmap(@intCast(id), generation)) |tile| {
+                if (dst.len < tile.len) return ghostty.renderer_bridge.bitmap_copy_missing;
+                @memcpy(dst[0..tile.len], tile.ptr[0..tile.len]);
+                out_width.* = tile.width;
+                out_height.* = tile.height;
+                return ghostty.renderer_bridge.bitmap_copy_ok;
+            }
+            return ghostty.renderer_bridge.bitmap_copy_missing;
+        }
+        if (kind == ghostty.renderer_bridge.bitmap_kind_image) {
+            const image_id = if (id <= std.math.maxInt(u32)) @as(u32, @intCast(id)) else return ghostty.renderer_bridge.bitmap_copy_missing;
+            if (self.findPayload(image_id, generation)) |index| {
+                const payload = self.payloads.items[index];
+                if (dst.len < payload.bytes.len) return ghostty.renderer_bridge.bitmap_copy_missing;
+                @memcpy(dst[0..payload.bytes.len], payload.bytes);
+                out_width.* = payload.width;
+                out_height.* = payload.height;
+                return ghostty.renderer_bridge.bitmap_copy_ok;
+            }
+        }
+        return ghostty.renderer_bridge.bitmap_copy_missing;
+    }
+
+    fn setLayout(self: *PreviewContext, layout: ghostty.renderer_bridge.layout.Layout) i32 {
+        layout.validate() catch return -1;
+        self.layout = layout;
+        self.layout_generation = layout.generation;
+        self.scene.setLayout(layout);
+        self.state_revision +%= 1;
+        return 0;
+    }
+
+    fn setFonts(
+        self: *PreviewContext,
+        descs: []const ghostty.renderer_bridge.FontDesc,
+        pixel_size: u32,
+        revision: u64,
+    ) i32 {
+        if (pixel_size == 0 or descs.len == 0) return -1;
+        self.scene.setFonts(descs, pixel_size, revision) catch return -2;
+        self.font_revision = revision;
+        self.font_pixel_size = pixel_size;
+        self.state_revision +%= 1;
+        return 0;
+    }
+
+    fn setConfig(self: *PreviewContext, generation: u64, background_alpha: u8) i32 {
+        self.config_generation = generation;
+        self.background_alpha = background_alpha;
+        self.scene.setConfig(generation, background_alpha);
+        self.state_revision +%= 1;
+        return 0;
+    }
+
+    fn render(self: *PreviewContext, session: *Session, top_row: i32) i32 {
+        const layout = self.layout orelse return -1;
+        if (self.scene.fonts == null) return -1;
+        const screen = session.terminal.screens.active;
+        const cols = std.math.cast(u32, screen.pages.cols) orelse return -2;
+        const rows = std.math.cast(u32, screen.pages.rows) orelse return -2;
+        if (cols == 0 or rows == 0) return -2;
+
+        const clamped_top_row = session.clampExternalTopRow(top_row);
+        const absolute_row = session.absoluteScreenRowForExternal(clamped_top_row);
+        const pin = screen.pages.pin(.{ .screen = .{
+            .x = 0,
+            .y = absolute_row,
+        } }) orelse return -3;
+
+        self.render_state.beginPreviewUpdate(self.alloc, &session.terminal, pin) catch return -4;
+        self.render_state.endUpdate();
+        // Preview thumbnails never paint the live text selection: clear the
+        // selection carried by this preview-owned RenderState without touching
+        // the terminal's live selection.
+        for (self.render_state.row_data.slice().items(.selection)) |*row_selection| {
+            row_selection.* = null;
+        }
+
+        const slot = &self.slot;
+        slot.beginWriting();
+        var slot_owned = true;
+        defer if (slot_owned) slot.resetToFree();
+
+        try_render: {
+            session.rebuildKittyPlacementsFromRenderState(
+                &self.render_state,
+                &self.placements,
+            ) catch break :try_render;
+            for (self.placements.items) |p| {
+                slot.placements.append(self.alloc, .{
+                    .image_id = p.image_id,
+                    .placement_id = p.placement_id,
+                    .image_generation = p.image_generation,
+                    .x = p.x,
+                    .y = p.y,
+                    .cols = p.cols,
+                    .rows = p.rows,
+                    .offset_x = p.offset_x,
+                    .offset_y = p.offset_y,
+                    .dest_width = p.dest_width,
+                    .dest_height = p.dest_height,
+                    .source_x = p.source_x,
+                    .source_y = p.source_y,
+                    .source_width = p.source_width,
+                    .source_height = p.source_height,
+                    .image_width = p.image_width,
+                    .image_height = p.image_height,
+                    .pixel_format = 0,
+                    .layer = p.layer,
+                    .z = p.z,
+                    ._reserved = 0,
+                }) catch break :try_render;
+            }
+            self.preparePayloads(session, slot) catch break :try_render;
+
+            const storage_gen = session.terminal.screens.active.kitty_images.generation;
+            if (storage_gen != self.last_storage_generation) {
+                self.last_storage_generation = storage_gen;
+                self.inventory_generation +%= 1;
+            }
+
+            self.state_revision +%= 1;
+            var metadata: ghostty.frame.FrameMetadata = .{};
+            const cursor_vp = self.render_state.cursor.viewport;
+            metadata.render = .{
+                .cursor_col = if (cursor_vp) |v| @intCast(v.x) else -1,
+                .cursor_row = if (cursor_vp) |v| @intCast(v.y) else -1,
+                .cursor_style = session.cursorStyle(),
+                .cursor_visible = session.cursorVisible(),
+                .reverse_video = session.reverseVideo(),
+                .cursor_blink_enabled = session.cursor_blinking_enabled,
+                .cursor_blink_visible = session.cursor_blink_state,
+                .focused = true,
+            };
+            metadata.mode_bits = session.modeBits();
+            fillPalette(&metadata.palette, session);
+            metadata.selection_revision = 0;
+            metadata.selection_state = 0;
+            metadata.selection_top_row = clamped_top_row;
+            metadata.images_generation = self.render_state.imagePlacementsGeneration();
+            metadata.inventory_generation = self.inventory_generation;
+            metadata.has_images = self.placements.items.len > 0;
+            metadata.has_image_inventory = true;
+            metadata.state_revision = self.state_revision;
+
+            slot.frame = .{
+                .slot_index = 0,
+                .frame_seq = self.seq +% 1,
+                .base_seq = 0,
+                .kind = .full,
+                .full = true,
+                .geometry = .{
+                    .columns = cols,
+                    .rows = rows,
+                    .view_width_px = layout.view_width_px,
+                    .view_height_px = layout.view_height_px,
+                    .layout_generation = self.layout_generation,
+                    .font_revision = self.font_revision,
+                    .config_generation = self.config_generation,
+                },
+                .metadata = metadata,
+                .viewport_top_row = clamped_top_row,
+            };
+
+            for (0..self.render_state.rows) |row_index| {
+                const storage = slot.nextRowStorage(self.alloc) catch break :try_render;
+                session.materializeRowStorageFromRenderState(
+                    &self.render_state,
+                    storage,
+                    row_index,
+                ) catch break :try_render;
+            }
+            slot.finishWriting(self.alloc) catch break :try_render;
+
+            const out_idx = self.pool.beginWrite() orelse return -5;
+            const out_buf = self.pool.bufferAt(out_idx) orelse {
+                self.pool.cancelWrite(out_idx);
+                return -5;
+            };
+            const result = self.scene.buildScene(&slot.frame, out_buf);
+            switch (result) {
+                .published => {},
+                .dropped => {
+                    self.pool.cancelWrite(out_idx);
+                    return -6;
+                },
+                .no_config => {
+                    self.pool.cancelWrite(out_idx);
+                    return -1;
+                },
+                .overflow => {
+                    self.pool.cancelWrite(out_idx);
+                    return -7;
+                },
+            }
+            self.seq = self.scene.scene_seq;
+            self.pool.publish(out_idx, self.scene.scene_seq, self.scene.last_scene_bytes);
+            slot_owned = false;
+            slot.resetToFree();
+            return self.pool.acquire();
+        }
+        return -8;
     }
 };
 
 pub const Session = struct {
     alloc: std.mem.Allocator,
+    mutex: Mutex = .{},
     terminal: ghostty.Terminal,
     handler: Handler,
     stream: ghostty.Stream(*Handler),
     render_state: ghostty.RenderState = .empty,
+    renderer: ghostty.renderer_bridge.State = undefined,
+    font_descs: std.ArrayListUnmanaged(OwnedFontDesc) = .empty,
     pending_output: std.ArrayListUnmanaged(u8) = .empty,
     pending_title: std.ArrayListUnmanaged(u8) = .empty,
     pending_clipboard: std.ArrayListUnmanaged(u8) = .empty,
@@ -433,24 +846,12 @@ pub const Session = struct {
     /// Ghostty restarts sync_reset_ms on each request, so the host needs to
     /// see repeated `h` and not only the false -> true edge.
     synchronized_output_set_pending: bool = false,
-    serialized_metadata_valid: bool = false,
-    last_serialized_render_metadata: SerializedRenderMetadata = .{
-        .cursor_col = 0,
-        .cursor_row = 0,
-        .cursor_style = 0,
-        .cursor_visible = false,
-        .reverse_video = false,
-    },
-    last_serialized_mode_bits: u32 = 0,
-    last_serialized_palette: [termux_palette_len]u32 = @splat(0),
-    frame_perf: FramePerfCounters = .{},
     mouse_pressed_buttons: u16 = 0,
     mouse_last_cell: ghostty.Coordinate = .{ .x = 0, .y = 0 },
     mouse_last_cell_valid: bool = false,
     kitty_placements_valid: bool = false,
-    kitty_serialized_placements_generation: u64 = 0,
     kitty_pending_placements_generation: u64 = 0,
-    kitty_section_pending: bool = false,
+    kitty_payload_pending: bool = false,
     kitty_sent_screen_alt: bool = false,
     kitty_sent_screen_initialized: bool = false,
     /// Monotonic counter for the live image-id inventory sent with an images section.
@@ -458,25 +859,81 @@ pub const Session = struct {
     kitty_inventory_storage_generation: u64 = 0,
     kitty_inventory_alt: bool = false,
     kitty_inventory_valid: bool = false,
-    kitty_inventory_changed: bool = false,
-    sent_images: std.AutoHashMapUnmanaged(u32, u64) = .empty,
     /// Sorted ids currently present in the active screen's image storage.
     kitty_live_images: std.ArrayListUnmanaged(u32) = .empty,
     scratch_kitty_live_images: std.ArrayListUnmanaged(u32) = .empty,
-    scratch_kitty_placements: std.ArrayListUnmanaged(SnapshotImagePlacement) = .empty,
-    scratch_kitty_payloads: std.ArrayListUnmanaged(SnapshotImagePayload) = .empty,
+    scratch_kitty_placements: std.ArrayListUnmanaged(FrameImagePlacement) = .empty,
     /// True after the running program sends CSI > u, CSI < u or CSI = u. The
     /// default flags pushed at startup intentionally do not set this: they
     /// only answer CSI ? u, while full Kitty key encoding is opt-in.
     kitty_keyboard_explicit: bool = false,
     selection_gesture: ghostty.SelectionGesture = .init,
     selection_revision: u64 = 0,
-    last_serialized_selection_revision: u64 = 0,
-    last_serialized_selection_state: u32 = 0,
-    last_serialized_selection_top_row: i32 = 0,
+
+    // S3: worker -> consumer frame publication. The port never exposes
+    // pointers into Terminal/RenderState/ImageStorage; payload pixels are
+    // immutable refcounted copies.
+    frame_port: ghostty.frame.FramePort = undefined,
+    /// S4 scene presenter. Created on explicit scene-buffer attach and always
+    /// destroyed before `frame_port.deinit()`.
+    presenter: ?*ghostty.renderer_bridge.Presenter = null,
+    scene_enabled: bool = false,
+    scene_notify_ctx: ?*anyopaque = null,
+    scene_notify_fn: ?*const fn (?*anyopaque, ghostty.frame.SceneDamage) void = null,
+    scene_drop_notify_ctx: ?*anyopaque = null,
+    scene_drop_notify_fn: ?*const fn (?*anyopaque) void = null,
+    frame_seq: u64 = 0,
+    frame_meta_valid: bool = false,
+    last_frame_geometry: ghostty.frame.FrameGeometry = .{},
+    last_frame_render: ghostty.frame.RenderMetadata = .{},
+    last_frame_mode_bits: u32 = 0,
+    last_frame_palette: [termux_palette_len]u32 = @splat(0),
+    last_frame_placements_generation: u64 = 0,
+    last_frame_storage_generation: u64 = 0,
+    last_frame_alt: bool = false,
+    last_frame_inventory_generation: u64 = 0,
+    last_frame_payload_epoch: u64 = 0,
+    last_frame_selection_revision: u64 = 0,
+    last_frame_selection_state: u32 = 0,
+    last_frame_selection_top_row: i32 = 0,
+    frame_payload_epoch: u64 = 0,
+    frame_payloads: std.ArrayListUnmanaged(FramePayloadEntry) = .empty,
+    /// Independent preview/overview renderer. Created on first preview use and
+    /// destroyed before the session's terminal/storage are released.
+    preview: ?*PreviewContext = null,
+    frame_state_revision: u64 = 0,
+    cursor_blinking_enabled: bool = false,
+    cursor_blink_state: bool = true,
+
+    pub fn lock(self: *const Session) void {
+        @constCast(&self.mutex).lock();
+    }
+
+    pub fn unlock(self: *const Session) void {
+        @constCast(&self.mutex).unlock();
+    }
 
     fn deinit(self: *Session) void {
         self.selection_gesture.deinit(&self.terminal);
+        if (self.presenter) |presenter| {
+            self.scene_enabled = false;
+            presenter.destroy();
+            self.presenter = null;
+        }
+        if (self.preview) |preview| {
+            self.preview = null;
+            preview.deinit();
+        }
+        self.frame_port.setDraining();
+        _ = self.frame_port.discardPending();
+        self.frame_port.deinit();
+        self.releaseFramePayloadCache();
+        self.frame_payloads.deinit(self.alloc);
+        for (self.font_descs.items) |desc| {
+            self.alloc.free(desc.path);
+        }
+        self.font_descs.deinit(self.alloc);
+        self.renderer.deinit();
         self.render_state.deinit(self.alloc);
         self.stream.deinit();
         self.terminal.deinit(self.alloc);
@@ -497,10 +954,8 @@ pub const Session = struct {
         self.scratch_viewport_link_records.deinit(self.alloc);
         self.scratch_viewport_link_strings.deinit(self.alloc);
         self.scratch_kitty_placements.deinit(self.alloc);
-        self.scratch_kitty_payloads.deinit(self.alloc);
         self.kitty_live_images.deinit(self.alloc);
         self.scratch_kitty_live_images.deinit(self.alloc);
-        self.sent_images.deinit(self.alloc);
         self.clearProgramRecords(null);
         self.program_records.deinit(self.alloc);
     }
@@ -520,12 +975,12 @@ pub const Session = struct {
         self.mouse_last_cell = .{ .x = 0, .y = 0 };
         self.mouse_last_cell_valid = false;
         self.kitty_placements_valid = false;
-        self.kitty_section_pending = false;
+        self.kitty_pending_placements_generation = 0;
+        self.kitty_payload_pending = false;
         self.kitty_sent_screen_initialized = false;
         self.kitty_inventory_valid = false;
-        if (self.sent_images.capacity() > 0) {
-            self.sent_images.clearRetainingCapacity();
-        }
+        self.releaseFramePayloadCache();
+        self.frame_payload_epoch +%= 1;
     }
 
     fn captureStateSnapshot(self: *Session) ![]u8 {
@@ -596,11 +1051,10 @@ pub const Session = struct {
         self.viewport_top_row = 0;
         self.resetCommandState();
         self.render_state_needs_update = true;
-        self.serialized_metadata_valid = false;
         self.resetTransientState();
         self.prompt_rows_seen = true;
         self.markPromptRowsChanged();
-        self.requestFullSnapshotRefresh();
+        self.requestFullFrameRefresh();
     }
 
     fn modeBits(self: *const Session) u32 {
@@ -807,7 +1261,7 @@ pub const Session = struct {
     }
 
     fn noteSelectionChanged(self: *Session) void {
-        // Selection-only updates are rendered from the snapshot selection block,
+        // Selection-only updates are rendered from the native selection state,
         // so do not force Ghostty's renderer into a full cell redraw.
         self.terminal.screens.active.dirty.selection = false;
         self.selection_revision +%= 1;
@@ -1155,389 +1609,105 @@ pub const Session = struct {
         return self.viewport_top_row;
     }
 
-    fn requestFullSnapshotRefresh(self: *Session) void {
+    fn resetFramePayloadDelivery(self: *Session) void {
+        self.frame_payload_epoch +%= 1;
+        for (self.frame_payloads.items) |*entry| entry.delivered = false;
+    }
+
+    fn requestFullFrameRefresh(self: *Session) void {
         self.render_state.dirty = .full;
-        self.serialized_metadata_valid = false;
+        self.render_state_needs_update = true;
         self.kitty_placements_valid = false;
-        self.kitty_section_pending = false;
+        self.kitty_payload_pending = false;
         self.kitty_inventory_valid = false;
-        if (self.sent_images.capacity() > 0) {
-            self.sent_images.clearRetainingCapacity();
-        }
+        self.frame_port.requestFull();
+        _ = self.frame_port.discardPending();
+        self.frame_payload_epoch +%= 1;
+        for (self.frame_payloads.items) |*entry| entry.delivered = false;
     }
 
-    fn updateRenderStateIfNeeded(self: *Session) !RenderStateTiming {
-        if (!self.render_state_needs_update) {
-            return .{
-                .scroll_sync_ns = 0,
-                .render_state_update_ns = 0,
-            };
-        }
-
-        const scroll_start_ns = nanoTimestamp();
-        self.syncViewportToExternalTopRow(self.viewport_top_row);
-        const scroll_sync_ns = elapsedNanos(scroll_start_ns);
-
-        const render_update_start_ns = nanoTimestamp();
-        try self.render_state.update(self.alloc, &self.terminal);
-        self.render_state_needs_update = false;
-        return .{
-            .scroll_sync_ns = scroll_sync_ns,
-            .render_state_update_ns = elapsedNanos(render_update_start_ns),
-        };
+    /// Layout/font/config changed: any pending or held frame was built against the old
+    /// geometry/config and must not be handed to the scene presenter, which would drop it and
+    /// leave the worker without a retry wake. Keep image payload delivery intact.
+    fn invalidateRendererFrames(self: *Session) void {
+        self.render_state.dirty = .full;
+        self.render_state_needs_update = true;
+        self.kitty_placements_valid = false;
+        self.kitty_inventory_valid = false;
+        self.frame_port.requestFull();
+        _ = self.frame_port.discardPending();
     }
 
-    fn dirtyRowCount(self: *const Session) u32 {
-        return switch (self.render_state.dirty) {
-            .false => 0,
-            .full => std.math.cast(u32, self.render_state.rows) orelse std.math.maxInt(u32),
-            .partial => blk: {
-                const row_data = self.render_state.row_data.slice();
-                var count: u32 = 0;
-                for (row_data.items(.dirty)) |dirty| {
-                    if (dirty) count += 1;
-                }
-                break :blk count;
-            },
-        };
+    fn releaseFramePayloadCache(self: *Session) void {
+        for (self.frame_payloads.items) |entry| ghostty.frame.release(entry.payload);
+        self.frame_payloads.clearRetainingCapacity();
     }
 
-    fn partialDirtyRowCount(self: *const Session) u32 {
-        return switch (self.render_state.dirty) {
-            .partial => self.dirtyRowCount(),
-            else => 0,
-        };
-    }
-
-    fn shouldSerializeRow(self: *const Session, row_index: usize) bool {
-        return switch (self.render_state.dirty) {
-            .full => true,
-            .partial => self.render_state.row_data.slice().items(.dirty)[row_index],
-            .false => false,
-        };
-    }
-
-    fn clearRenderStateDirty(self: *Session) void {
-        self.render_state.dirty = .false;
-        const row_data = self.render_state.row_data.slice();
-        for (row_data.items(.dirty)) |*dirty| {
-            dirty.* = false;
-        }
-    }
-
-    fn logSnapshotPerfIfNeeded(
-        self: *Session,
-        top_row: i32,
-        required_bytes: usize,
-        dirty_rows: u32,
-        timing: RenderStateTiming,
-        snapshot_serialize_ns: u64,
-    ) void {
-        self.frame_perf.record(self.render_state.dirty, dirty_rows, timing, snapshot_serialize_ns);
-
-        const slow = timing.scroll_sync_ns >= slow_scroll_sync_ns or timing.render_state_update_ns >= slow_render_state_update_ns or snapshot_serialize_ns >= slow_snapshot_serialize_ns;
-        const periodic = ghostty_log.enabled() and (self.frame_perf.frames % perf_log_interval_frames) == 0;
-        if (!slow and !periodic) {
-            return;
-        }
-
-        const dirty_state = switch (self.render_state.dirty) {
-            .false => "false",
-            .partial => "partial",
-            .full => "full",
-        };
-        const frame_count = self.frame_perf.frames;
-        const avg_dirty_rows = if (frame_count == 0) 0 else self.frame_perf.dirty_rows_total / frame_count;
-        const avg_scroll_us = if (frame_count == 0) 0 else (self.frame_perf.scroll_sync_ns_total / frame_count) / 1_000;
-        const avg_render_update_us = if (frame_count == 0) 0 else (self.frame_perf.render_state_update_ns_total / frame_count) / 1_000;
-        const avg_serialize_us = if (frame_count == 0) 0 else (self.frame_perf.snapshot_serialize_ns_total / frame_count) / 1_000;
-
-        if (slow) {
-            ghostty_log.warn("core perf fillSnapshot session=0x{x} topRow={} dirty={s} dirtyRows={} requiredBytes={} scrollUs={} renderUpdateUs={} serializeUs={} avgDirtyRows={} full={} partial={} imgPlacements={} imgPayloads={} imgPayloadBytes={} imgGen={} imgSection={} imgRebuilds={} imgPlacementUs={} imgWriteUs={}", .{
-                @intFromPtr(self),
-                top_row,
-                dirty_state,
-                dirty_rows,
-                required_bytes,
-                timing.scroll_sync_ns / 1_000,
-                timing.render_state_update_ns / 1_000,
-                snapshot_serialize_ns / 1_000,
-                avg_dirty_rows,
-                self.frame_perf.full_rebuilds,
-                self.frame_perf.partial_updates,
-                self.frame_perf.last_kitty_placements,
-                self.frame_perf.last_kitty_payloads,
-                self.frame_perf.last_kitty_payload_bytes,
-                self.frame_perf.last_kitty_placements_generation,
-                self.frame_perf.last_kitty_section,
-                self.frame_perf.kitty_rebuilds,
-                self.frame_perf.kitty_placement_ns_total / 1_000,
-                self.frame_perf.kitty_payload_write_ns_total / 1_000,
-            });
-            return;
-        }
-
-        ghostty_log.debug("core perf fillSnapshot session=0x{x} frames={} avgDirtyRows={} maxDirtyRows={} full={} partial={} avgScrollUs={} avgRenderUpdateUs={} avgSerializeUs={} lastTopRow={} lastDirty={s} lastDirtyRows={} requiredBytes={} imgPlacements={} imgPayloads={} imgPayloadBytes={} imgGen={} imgSection={} imgRebuilds={}", .{
-            @intFromPtr(self),
-            frame_count,
-            avg_dirty_rows,
-            self.frame_perf.max_dirty_rows,
-            self.frame_perf.full_rebuilds,
-            self.frame_perf.partial_updates,
-            avg_scroll_us,
-            avg_render_update_us,
-            avg_serialize_us,
-            top_row,
-            dirty_state,
-            dirty_rows,
-            required_bytes,
-            self.frame_perf.last_kitty_placements,
-            self.frame_perf.last_kitty_payloads,
-            self.frame_perf.last_kitty_payload_bytes,
-            self.frame_perf.last_kitty_placements_generation,
-            self.frame_perf.last_kitty_section,
-            self.frame_perf.kitty_rebuilds,
-        });
-    }
-
-    fn currentRenderMetadata(self: *const Session) SerializedRenderMetadata {
-        return .{
-            .cursor_col = self.cursorCol(),
-            .cursor_row = self.cursorRow(),
-            .cursor_style = self.cursorStyle(),
-            .cursor_visible = self.cursorVisible(),
-            .reverse_video = self.reverseVideo(),
-        };
-    }
-
-    fn buildSnapshotMetadata(self: *const Session, full_rebuild: bool) SnapshotMetadata {
-        var metadata: SnapshotMetadata = .{};
-        metadata.render = self.currentRenderMetadata();
-        metadata.mode_bits = self.modeBits();
-
-        if (full_rebuild or !self.serialized_metadata_valid or !std.meta.eql(metadata.render, self.last_serialized_render_metadata)) {
-            metadata.flags |= snapshot_metadata_render;
-        }
-        if (full_rebuild or !self.serialized_metadata_valid or metadata.mode_bits != self.last_serialized_mode_bits) {
-            metadata.flags |= snapshot_metadata_mode_bits;
-        }
-
-        fillSnapshotPalette(&metadata.palette, self);
-        if (full_rebuild or !self.serialized_metadata_valid or !std.mem.eql(u32, metadata.palette[0..], self.last_serialized_palette[0..])) {
-            metadata.flags |= snapshot_metadata_palette;
-        }
-        metadata.selection_revision = self.selection_revision;
-        metadata.selection_state = self.selectionGestureState();
-        if (full_rebuild or !self.serialized_metadata_valid or
-            metadata.selection_revision != self.last_serialized_selection_revision or
-            metadata.selection_state != self.last_serialized_selection_state or
-            self.viewport_top_row != self.last_serialized_selection_top_row)
-        {
-            metadata.flags |= snapshot_metadata_selection;
-        }
-
-        return metadata;
-    }
-
-    fn commitSerializedMetadata(self: *Session, metadata: *const SnapshotMetadata) !void {
-        if ((metadata.flags & snapshot_metadata_render) != 0) {
-            self.last_serialized_render_metadata = metadata.render;
-        }
-        if ((metadata.flags & snapshot_metadata_mode_bits) != 0) {
-            self.last_serialized_mode_bits = metadata.mode_bits;
-        }
-        if ((metadata.flags & snapshot_metadata_palette) != 0) {
-            self.last_serialized_palette = metadata.palette;
-        }
-        if ((metadata.flags & snapshot_metadata_selection) != 0) {
-            self.last_serialized_selection_revision = metadata.selection_revision;
-            self.last_serialized_selection_state = metadata.selection_state;
-            self.last_serialized_selection_top_row = self.viewport_top_row;
-        }
-        if ((metadata.flags & snapshot_metadata_images) != 0) {
-            // Update sent_images only for payload records that were actually written.
-            // Visible images without a payload (still pending in native) remain unsent so
-            // the next snapshot includes the section once their pixels are available.
-            for (self.scratch_kitty_payloads.items) |payload| {
-                self.sent_images.putAssumeCapacity(payload.image_id, payload.image_generation);
-            }
-            // Drop map entries for images that are no longer in the visible placement list.
-            var it = self.sent_images.iterator();
-            while (it.next()) |entry| {
-                const image_id = entry.key_ptr.*;
-                var visible = false;
-                for (self.scratch_kitty_placements.items) |placement| {
-                    if (placement.image_id == image_id) {
-                        visible = true;
-                        break;
-                    }
-                }
-                if (!visible) {
-                    _ = self.sent_images.remove(image_id);
-                }
-            }
-            self.kitty_placements_valid = true;
-            self.kitty_serialized_placements_generation = self.kitty_pending_placements_generation;
-            self.kitty_section_pending = false;
-            self.kitty_inventory_changed = false;
-        }
-        self.serialized_metadata_valid = true;
-    }
-
-    fn snapshotRequiredBytes(self: *Session, metadata: *const SnapshotMetadata) !usize {
-        const rows: usize = self.render_state.rows;
-
-        var total: usize = snapshot_header_bytes;
-        if ((metadata.flags & snapshot_metadata_palette) != 0) {
-            total += termux_palette_len * @sizeOf(u32);
-        }
-        if ((metadata.flags & snapshot_metadata_render) != 0) {
-            total += snapshot_render_metadata_bytes;
-        }
-        if ((metadata.flags & snapshot_metadata_mode_bits) != 0) {
-            total += snapshot_mode_bits_bytes;
-        }
-        total += @as(usize, self.partialDirtyRowCount()) * @sizeOf(u32);
-        for (0..rows) |row_index| {
-            if (!self.shouldSerializeRow(row_index)) {
-                continue;
-            }
-
-            total = (total + 7) & ~@as(usize, 7);
-            total += try self.snapshotRowRequiredBytes(row_index);
-        }
-        if ((metadata.flags & snapshot_metadata_selection) != 0) {
-            total = (total + 7) & ~@as(usize, 7);
-            total += snapshot_selection_header_bytes + rows * (2 * @sizeOf(i32));
-        }
-        if ((metadata.flags & snapshot_metadata_images) != 0) {
-            total = (total + 7) & ~@as(usize, 7);
-            total += self.kittyImagesRequiredBytes();
-        }
-
-        return total;
-    }
-
-    fn snapshotRowRequiredBytes(self: *const Session, row_index: usize) !usize {
-        const cols: usize = self.render_state.cols;
-        const row_data = self.render_state.row_data.slice();
-        const row_cells = row_data.items(.cells);
-        const cells = row_cells[row_index].slice();
-        const raw_cells = cells.items(.raw);
-        const grapheme_cells = cells.items(.grapheme);
-
-        var chars: usize = 0;
-        var has_cell_layout = false;
-        for (0..cols) |column| {
-            const raw_cell = raw_cells[column];
-            const width = snapshotCellWidth(raw_cell);
-            if (width == 0) {
-                // Wide spacer tail/head: serialized with width 0 and length 0.
-                has_cell_layout = true;
-                continue;
-            }
-            if (!raw_cell.hasText() or raw_cell.codepoint() == ghostty.kitty.graphics.unicode.placeholder) {
-                // A cell that occupies display columns but carries no text (background-only
-                // cell, empty codepoint or Kitty unicode placeholder) is serialized as spaces.
-                // The packed row text must keep one grapheme cluster per displayed column;
-                // emitting no char here shifts every later cell left in the renderer.
-                chars += width;
-                if (width != 1) has_cell_layout = true;
-                continue;
-            }
-
-            var length: usize = utf16LengthForCodepoint(raw_cell.codepoint());
-            if (raw_cell.hasGrapheme()) {
-                for (grapheme_cells[column]) |cp| {
-                    length += utf16LengthForCodepoint(cp);
-                }
-            }
-            chars += length;
-            if (width != 1 or length != 1) has_cell_layout = true;
-        }
-
-        // Row header (charsUsed u32, flags u32, contentHash u64). Simple rows omit the
-        // cell-layout arrays entirely; complex rows carry lengths (u16*cols) and widths
-        // (u8*cols) before the 8-byte-aligned styles array.
-        const layout_bytes: usize = if (has_cell_layout) (cols * 2) + (cols * 1) else 0;
-        const base_size = snapshot_row_header_bytes + layout_bytes;
-        const styles_padding = (8 - (base_size % 8)) % 8;
-        return base_size + styles_padding + (cols * 8) + (cols * 4) + (chars * 2);
-    }
-
-    fn kittyPixelFormat(image: anytype) u32 {
-        return switch (image.format) {
-            .rgb => 1,
-            .rgba => 0,
-            else => 0,
-        };
-    }
-
-    fn kittyImageLayerValue(layer: ghostty.RenderState.ImageLayer) u8 {
-        return switch (layer) {
-            .below_background => ImageLayerBelowBackground,
-            .below_text => ImageLayerBelowText,
-            .above_text => ImageLayerAboveText,
-        };
-    }
-
-    fn rebuildKittyPlacements(self: *Session) !void {
-        self.scratch_kitty_placements.clearRetainingCapacity();
+    fn resetKittyAnimationClock(self: *Session) void {
         const storage = &self.terminal.screens.active.kitty_images;
-        if (self.terminal.cols == 0 or self.terminal.rows == 0) {
-            return;
+        var it = storage.images.iterator();
+        while (it.next()) |entry| {
+            const image = entry.value_ptr;
+            if (image.animation) |anim| anim.frame_shown_at_ms = null;
         }
-
-        var it = self.render_state.imagePlacementIterator();
-        while (it.next()) |p| {
-            if (p.image_id == 0) continue;
-            if (p.width == 0 or p.height == 0) continue;
-            const image = storage.images.getPtr(p.image_id) orelse continue;
-            if (image.width == 0 or image.height == 0) continue;
-            const pixel_format = kittyPixelFormat(image);
-            try self.scratch_kitty_placements.append(self.alloc, .{
-                .image_id = p.image_id,
-                .placement_id = p.protocol.kitty.placement_id,
-                .image_generation = p.image_generation,
-                .x = p.x,
-                .y = p.y,
-                .cols = p.cols,
-                .rows = p.rows,
-                .offset_x = p.offset_x,
-                .offset_y = p.offset_y,
-                .dest_width = p.width,
-                .dest_height = p.height,
-                .source_x = p.source_x,
-                .source_y = p.source_y,
-                .source_width = p.source_width,
-                .source_height = p.source_height,
-                .image_width = image.width,
-                .image_height = image.height,
-                .pixel_format = pixel_format,
-                .layer = kittyImageLayerValue(p.layer),
-                .z = p.z,
-            });
-        }
-
-        // Keep the iterator order for equal (layer, z). Java relies on this order and does not sort.
-        std.mem.sort(SnapshotImagePlacement, self.scratch_kitty_placements.items, {}, struct {
-            fn lessThan(_: void, a: SnapshotImagePlacement, b: SnapshotImagePlacement) bool {
-                if (a.layer != b.layer) return a.layer < b.layer;
-                return a.z < b.z;
-            }
-        }.lessThan);
     }
 
-    fn hasSentImage(self: *const Session, placement: *const SnapshotImagePlacement) bool {
-        const sent_generation = self.sent_images.get(placement.image_id) orelse return false;
-        return sent_generation == placement.image_generation;
+    fn findFramePayloadEntry(self: *const Session, image_id: u32, generation: u64) ?usize {
+        for (self.frame_payloads.items, 0..) |entry, index| {
+            if (entry.image_id == image_id and entry.generation == generation) return index;
+        }
+        return null;
     }
 
-    fn prepareKittyImages(self: *Session, full_rebuild: bool, full_render_rebuild: bool) !void {
-        self.scratch_kitty_payloads.clearRetainingCapacity();
+    fn slotHasPayload(slot: *const ghostty.frame.FrameSlot, payload: *const ghostty.frame.ImagePayload) bool {
+        for (slot.payloads.items) |candidate| {
+            if (@intFromPtr(candidate) == @intFromPtr(payload)) return true;
+        }
+        return false;
+    }
 
-        // Kitty image ids and generations belong to the active screen storage. Switching screens
-        // must drop the sent map so identical ids on the other screen cannot look already sent.
+    fn createFramePayload(
+        self: *Session,
+        image: anytype,
+        image_id: u32,
+        generation: u64,
+    ) !?*ghostty.frame.ImagePayload {
+        const render_data = image.renderData();
+        const pixels = render_data.bytes() orelse return null;
+        const width = image.width;
+        const height = image.height;
+        if (width == 0 or height == 0) return null;
+        const bytes_per_pixel: usize = switch (image.format) {
+            .rgba => 4,
+            .rgb => 3,
+            .gray => 1,
+            .gray_alpha => 2,
+            // PNG is decoded to RGBA before it reaches ImageStorage.
+            .png => return null,
+        };
+        const expected = @as(usize, width) * @as(usize, height) * bytes_per_pixel;
+        if (pixels.len < expected) return null;
+        const rgba = try ghostty.kitty.graphics.pixel.rgbaFromFormat(
+            self.alloc,
+            image.format,
+            pixels[0..expected],
+        );
+        errdefer self.alloc.free(rgba);
+        return try ghostty.frame.ImagePayload.createOwned(
+            self.alloc,
+            image_id,
+            generation,
+            width,
+            height,
+            rgba,
+        );
+    }
+
+    /// Keep the per-frame Kitty placement list and live-id inventory in sync
+    /// with the active screen. Pixels are normalized to straight RGBA8 and
+    /// copied into refcounted ImagePayload values only when a visible
+    /// generation has not been delivered yet.
+    fn syncFrameKittyState(self: *Session) !void {
         const alternate = self.alternateBufferActive();
         if (!self.kitty_sent_screen_initialized) {
             self.kitty_sent_screen_initialized = true;
@@ -1546,14 +1716,11 @@ pub const Session = struct {
             self.kitty_sent_screen_alt = alternate;
             self.kitty_placements_valid = false;
             self.kitty_inventory_valid = false;
-            if (self.sent_images.capacity() > 0) {
-                self.sent_images.clearRetainingCapacity();
-            }
+            self.releaseFramePayloadCache();
+            self.frame_payload_epoch +%= 1;
+            self.frame_port.requestFull();
         }
 
-        // Image ids are screen-local storage keys. An authoritative live-id list lets Java drop
-        // decoded bitmaps/payloads of deleted images while keeping scrollback images (still in
-        // storage) warm. Scrolling/resizing only moves pins and does not change `generation`.
         const active_storage = &self.terminal.screens.active.kitty_images;
         if (!self.kitty_inventory_valid
             or self.kitty_inventory_alt != alternate
@@ -1575,369 +1742,494 @@ pub const Session = struct {
             if (!std.mem.eql(u32, self.kitty_live_images.items, self.scratch_kitty_live_images.items)) {
                 std.mem.swap(std.ArrayListUnmanaged(u32), &self.kitty_live_images, &self.scratch_kitty_live_images);
                 self.kitty_inventory_generation +%= 1;
-                self.kitty_inventory_changed = true;
             }
         }
 
         const placements_generation = self.render_state.imagePlacementsGeneration();
-        const must_rebuild = full_rebuild or full_render_rebuild or
-            !self.kitty_placements_valid or
-            placements_generation != self.kitty_serialized_placements_generation;
+        const must_rebuild = !self.kitty_placements_valid or
+            placements_generation != self.kitty_pending_placements_generation;
         if (must_rebuild) {
-            const placement_start_ns = nanoTimestamp();
             try self.rebuildKittyPlacements();
-            self.frame_perf.kitty_rebuilds += 1;
-            self.frame_perf.kitty_placement_ns_total += elapsedNanos(placement_start_ns);
+            self.kitty_placements_valid = true;
         }
         self.kitty_pending_placements_generation = placements_generation;
+    }
 
-        if (self.scratch_kitty_placements.items.len > 0) {
-            const payload_storage = &self.terminal.screens.active.kitty_images;
+    fn currentFrameGeometry(self: *const Session) ghostty.frame.FrameGeometry {
+        const columns: u32 = if (self.render_state.cols != 0)
+            (std.math.cast(u32, self.render_state.cols) orelse 0)
+        else
+            (std.math.cast(u32, self.terminal.cols) orelse 0);
+        const rows: u32 = if (self.render_state.rows != 0)
+            (std.math.cast(u32, self.render_state.rows) orelse 0)
+        else
+            (std.math.cast(u32, self.terminal.rows) orelse 0);
+
+        var view_width_px = self.terminal.width_px;
+        var view_height_px = self.terminal.height_px;
+        if (self.renderer.layout) |layout| {
+            view_width_px = layout.view_width_px;
+            view_height_px = layout.view_height_px;
+        }
+
+        return .{
+            .columns = columns,
+            .rows = rows,
+            .view_width_px = view_width_px,
+            .view_height_px = view_height_px,
+            .layout_generation = self.renderer.layout_generation,
+            .font_revision = self.renderer.font_revision,
+            .config_generation = self.renderer.config_generation,
+        };
+    }
+
+    fn currentFrameMetadata(self: *const Session) ghostty.frame.FrameMetadata {
+        var metadata: ghostty.frame.FrameMetadata = .{};
+        metadata.render = .{
+            .cursor_col = self.cursorCol(),
+            .cursor_row = self.cursorRow(),
+            .cursor_style = self.cursorStyle(),
+            .cursor_visible = self.cursorVisible(),
+            .reverse_video = self.reverseVideo(),
+            .cursor_blink_enabled = self.cursor_blinking_enabled,
+            .cursor_blink_visible = self.cursor_blink_state,
+            .focused = self.terminal.flags.focused,
+        };
+        metadata.mode_bits = self.modeBits();
+        fillPalette(&metadata.palette, self);
+        metadata.selection_revision = self.selection_revision;
+        metadata.selection_state = self.selectionGestureState();
+        metadata.selection_top_row = self.viewport_top_row;
+        metadata.images_generation = self.render_state.imagePlacementsGeneration();
+        metadata.inventory_generation = self.kitty_inventory_generation;
+        metadata.has_images = self.scratch_kitty_placements.items.len > 0;
+        metadata.has_image_inventory = self.kitty_inventory_valid;
+        return metadata;
+    }
+
+    fn materializeFramePayloads(self: *Session, slot: *ghostty.frame.FrameSlot) !void {
+        const active_storage = &self.terminal.screens.active.kitty_images;
+
+        // Drop cached generations that are no longer visible. Published slots
+        // keep their own references, so eviction cannot free pixels still in
+        // use by a consumer.
+        var index: usize = 0;
+        while (index < self.frame_payloads.items.len) {
+            const entry = self.frame_payloads.items[index];
+            var visible = false;
             for (self.scratch_kitty_placements.items) |placement| {
-                if (self.hasSentImage(&placement)) continue;
-                var duplicate = false;
-                for (self.scratch_kitty_payloads.items) |payload| {
-                    if (payload.image_id == placement.image_id) {
-                        duplicate = true;
-                        break;
-                    }
-                }
-                if (duplicate) continue;
-
-                const image = payload_storage.images.getPtr(placement.image_id) orelse continue;
-                const render_data = image.renderData();
-                const pixel_bytes = render_data.bytes() orelse continue;
-                if (pixel_bytes.len == 0) continue;
-                if (image.width == 0 or image.height == 0) continue;
-                const transport_format = kittyPixelFormat(image);
-                const bytes_per_pixel: usize = if (transport_format == 1) 3 else 4;
-                const expected_len = @as(usize, image.width) * @as(usize, image.height) * bytes_per_pixel;
-                if (pixel_bytes.len < expected_len) continue;
-                const length = std.math.cast(u32, expected_len) orelse continue;
-                try self.scratch_kitty_payloads.append(self.alloc, .{
-                    .image_id = placement.image_id,
-                    .image_generation = placement.image_generation,
-                    .transport_format = transport_format,
-                    .width = image.width,
-                    .height = image.height,
-                    .offset_in_section = 0,
-                    .length = length,
-                });
-            }
-        }
-
-        var payload_offset: usize = 0;
-        for (self.scratch_kitty_payloads.items) |*payload| {
-            payload.offset_in_section = std.math.cast(u32, payload_offset) orelse return error.InvalidSnapshotRow;
-            payload_offset += payload.length;
-        }
-        self.frame_perf.last_kitty_placements = std.math.cast(u32, self.scratch_kitty_placements.items.len) orelse std.math.maxInt(u32);
-        self.frame_perf.last_kitty_payloads = std.math.cast(u32, self.scratch_kitty_payloads.items.len) orelse std.math.maxInt(u32);
-        self.frame_perf.last_kitty_payload_bytes = std.math.cast(u32, payload_offset) orelse std.math.maxInt(u32);
-        self.frame_perf.last_kitty_placements_generation = placements_generation;
-        self.frame_perf.last_kitty_section = full_rebuild or full_render_rebuild or must_rebuild or
-            self.scratch_kitty_payloads.items.len > 0 or self.kitty_section_pending
-            or self.kitty_inventory_changed;
-
-        if (self.scratch_kitty_payloads.items.len > 0) {
-            const additional: u32 = std.math.cast(u32, self.scratch_kitty_payloads.items.len) orelse return error.InvalidSnapshotRow;
-            try self.sent_images.ensureUnusedCapacity(self.alloc, additional);
-        }
-    }
-
-    fn kittySectionIncluded(self: *const Session) bool {
-        return self.frame_perf.last_kitty_section;
-    }
-
-    fn kittyImagesRequiredBytes(self: *const Session) usize {
-        var total: usize = snapshot_images_header_bytes;
-        total += self.scratch_kitty_placements.items.len * snapshot_image_placement_bytes;
-        total = (total + 7) & ~@as(usize, 7);
-        total += self.scratch_kitty_payloads.items.len * snapshot_image_payload_bytes;
-        total = (total + 7) & ~@as(usize, 7);
-        total += self.kitty_live_images.items.len * @sizeOf(u32);
-        total = (total + 7) & ~@as(usize, 7);
-        for (self.scratch_kitty_payloads.items) |payload| {
-            total += payload.length;
-        }
-        return total;
-    }
-
-    fn writeSnapshotSelection(self: *Session, writer: *BufferWriter) !void {
-        const screen = self.terminal.screens.active;
-        const rows: usize = self.render_state.rows;
-        try writer.writeU64(self.selection_revision);
-
-        var flags: u32 = 0;
-        var anchor_col: i32 = -1;
-        var anchor_row: i32 = -1;
-        var focus_col: i32 = -1;
-        var focus_row: i32 = -1;
-        if (screen.selection) |sel| {
-            flags |= snapshot_selection_flags_present;
-            if (sel.rectangle) flags |= snapshot_selection_flags_rectangle;
-            switch (sel.order(screen)) {
-                .forward, .mirrored_forward => {},
-                .reverse, .mirrored_reverse => flags |= snapshot_selection_flags_reversed,
-            }
-            const start_point = screen.pages.pointFromPin(.screen, sel.start());
-            const end_point = screen.pages.pointFromPin(.screen, sel.end());
-            if (start_point != null and end_point != null) {
-                flags |= snapshot_selection_flags_has_endpoints;
-                const history = std.math.cast(i32, self.activeTranscriptRows()) orelse std.math.maxInt(i32);
-                const start_coord = start_point.?.screen;
-                const end_coord = end_point.?.screen;
-                anchor_col = @intCast(start_coord.x);
-                anchor_row = (std.math.cast(i32, start_coord.y) orelse std.math.maxInt(i32)) - history;
-                focus_col = @intCast(end_coord.x);
-                focus_row = (std.math.cast(i32, end_coord.y) orelse std.math.maxInt(i32)) - history;
-            }
-        }
-
-        try writer.writeU32(flags);
-        try writer.writeU32(self.selectionGestureState());
-        try writer.writeI32(anchor_col);
-        try writer.writeI32(anchor_row);
-        try writer.writeI32(focus_col);
-        try writer.writeI32(focus_row);
-        const row_count: u32 = std.math.cast(u32, rows) orelse return error.InvalidSnapshotRow;
-        try writer.writeU32(row_count);
-
-        const row_data = self.render_state.row_data.slice();
-        const row_selections = row_data.items(.selection);
-        const has_selection = screen.selection != null;
-        for (0..rows) |row_index| {
-            var start_col: i32 = -1;
-            var end_col: i32 = -1;
-            if (has_selection and row_index < row_selections.len) {
-                if (row_selections[row_index]) |range| {
-                    start_col = @intCast(range[0]);
-                    end_col = @intCast(range[1]);
+                if (placement.image_id == entry.image_id and
+                    placement.image_generation == entry.generation)
+                {
+                    visible = true;
+                    break;
                 }
             }
-            try writer.writeI32(start_col);
-            try writer.writeI32(end_col);
+            if (!visible) {
+                ghostty.frame.release(entry.payload);
+                _ = self.frame_payloads.swapRemove(index);
+                continue;
+            }
+            index += 1;
         }
-    }
-
-    fn writeKittyImages(self: *Session, writer: *BufferWriter) !void {
-        const placement_count: u32 = std.math.cast(u32, self.scratch_kitty_placements.items.len) orelse return error.InvalidSnapshotRow;
-        const payload_count: u32 = std.math.cast(u32, self.scratch_kitty_payloads.items.len) orelse return error.InvalidSnapshotRow;
-        const live_image_count: u32 = std.math.cast(u32, self.kitty_live_images.items.len) orelse return error.InvalidSnapshotRow;
-        try writer.writeU32(placement_count);
-        try writer.writeU32(payload_count);
-        try writer.writeU64(self.kitty_pending_placements_generation);
-        try writer.writeU64(self.kitty_inventory_generation);
-        try writer.writeU32(live_image_count);
-        try writer.writeU32(0);
 
         for (self.scratch_kitty_placements.items) |placement| {
-            try writer.writeU32(placement.image_id);
-            try writer.writeU32(placement.placement_id);
-            try writer.writeU64(placement.image_generation);
-            try writer.writeI32(placement.x);
-            try writer.writeI32(placement.y);
-            try writer.writeU32(placement.cols);
-            try writer.writeU32(placement.rows);
-            try writer.writeU32(placement.offset_x);
-            try writer.writeU32(placement.offset_y);
-            try writer.writeU32(placement.dest_width);
-            try writer.writeU32(placement.dest_height);
-            try writer.writeU32(placement.source_x);
-            try writer.writeU32(placement.source_y);
-            try writer.writeU32(placement.source_width);
-            try writer.writeU32(placement.source_height);
-            try writer.writeU32(placement.image_width);
-            try writer.writeU32(placement.image_height);
-            try writer.writeU32(placement.pixel_format);
-            try writer.writeU8(placement.layer);
-            try writer.writeU8(0);
-            try writer.writeU8(0);
-            try writer.writeU8(0);
-            try writer.writeI32(placement.z);
-            // Match @sizeOf(SnapshotImagePlacement): extern struct rounds up to 8 bytes.
-            try writer.writeU32(0);
-        }
-
-        while (writer.offset % 8 != 0) {
-            try writer.writeU8(0);
-        }
-        for (self.scratch_kitty_payloads.items) |payload| {
-            try writer.writeU32(payload.image_id);
-            try writer.writeU32(payload.transport_format);
-            try writer.writeU32(payload.width);
-            try writer.writeU32(payload.height);
-            try writer.writeU64(payload.image_generation);
-            try writer.writeU32(payload.offset_in_section);
-            try writer.writeU32(payload.length);
-        }
-        for (self.kitty_live_images.items) |image_id| {
-            try writer.writeU32(image_id);
-        }
-        while (writer.offset % 8 != 0) {
-            try writer.writeU8(0);
-        }
-
-        if (self.scratch_kitty_payloads.items.len > 0) {
-            const payload_start_ns = nanoTimestamp();
-            const storage = &self.terminal.screens.active.kitty_images;
-            for (self.scratch_kitty_payloads.items) |payload| {
-                const image = storage.images.getPtr(payload.image_id) orelse return error.InvalidSnapshotRow;
-                if (image.generation != payload.image_generation) return error.InvalidSnapshotRow;
-                const render_data = image.renderData();
-                const pixel_bytes = render_data.bytes() orelse return error.InvalidSnapshotRow;
-                if (pixel_bytes.len < payload.length) return error.InvalidSnapshotRow;
-                try writer.writeBytes(pixel_bytes[0..payload.length]);
+            var entry_index = self.findFramePayloadEntry(placement.image_id, placement.image_generation);
+            if (entry_index == null) {
+                const image = active_storage.images.getPtr(placement.image_id) orelse continue;
+                if (image.generation != placement.image_generation) continue;
+                const payload = (try self.createFramePayload(
+                    image,
+                    placement.image_id,
+                    placement.image_generation,
+                )) orelse continue;
+                self.frame_payloads.append(self.alloc, .{
+                    .image_id = placement.image_id,
+                    .generation = placement.image_generation,
+                    .payload = payload,
+                    .delivered = false,
+                }) catch |err| {
+                    ghostty.frame.release(payload);
+                    return err;
+                };
+                entry_index = self.frame_payloads.items.len - 1;
             }
-            self.frame_perf.kitty_payload_write_ns_total += elapsedNanos(payload_start_ns);
+
+            const entry = &self.frame_payloads.items[entry_index.?];
+            if (!entry.delivered and !slotHasPayload(slot, entry.payload)) {
+                ghostty.frame.retain(entry.payload);
+                slot.payloads.append(self.alloc, entry.payload) catch |err| {
+                    ghostty.frame.release(entry.payload);
+                    return err;
+                };
+            }
         }
     }
 
-    fn writeSnapshotRow(self: *Session, writer: *BufferWriter, row_index: usize) !void {
-        const cols: usize = self.render_state.cols;
-        self.scratch_utf16.clearRetainingCapacity();
-        try self.scratch_utf16.ensureTotalCapacity(self.alloc, cols);
-        try self.scratch_cell_lengths.resize(self.alloc, cols);
-        try self.scratch_cell_widths.resize(self.alloc, cols);
-        try self.scratch_cell_styles.resize(self.alloc, cols);
-        try self.scratch_cell_underline_colors.resize(self.alloc, cols);
+    fn materializeRowStorageFromRenderState(
+        self: *Session,
+        rs: *const ghostty.RenderState,
+        storage: *ghostty.frame.RowStorage,
+        row_index: usize,
+    ) !void {
+        storage.clearRetainingCapacity();
+        storage.row_index = std.math.cast(u32, row_index) orelse return error.InvalidFrameRow;
 
-        const row_data = self.render_state.row_data.slice();
+        const row_data = rs.row_data.slice();
         const row_rows = row_data.items(.raw);
         const row_pins = row_data.items(.pin);
         const row_cells = row_data.items(.cells);
+        const row_selections = row_data.items(.selection);
+        if (row_index >= row_rows.len or
+            row_index >= row_pins.len or
+            row_index >= row_cells.len or
+            row_index >= row_selections.len)
+        {
+            return error.InvalidFrameRow;
+        }
+
         const row_pin = row_pins[row_index];
         const cells = row_cells[row_index].slice();
         const raw_cells = cells.items(.raw);
         const grapheme_cells = cells.items(.grapheme);
-        if (raw_cells.len < cols or grapheme_cells.len < cols) {
-            ghostty_log.err("core fillSnapshot cell data mismatch session=0x{x} row={} renderCols={} raw={} grapheme={}", .{
+        if (raw_cells.len < rs.cols or grapheme_cells.len < rs.cols) {
+            ghostty_log.err("core frame row mismatch session=0x{x} row={} renderCols={} raw={} grapheme={}", .{
                 @intFromPtr(self),
                 row_index,
-                cols,
+                rs.cols,
                 raw_cells.len,
                 grapheme_cells.len,
             });
-            return error.InvalidSnapshotRow;
-        }
-        if (log_fill_snapshot_rows) {
-            ghostty_log.debug("core fillSnapshot row session=0x{x} row={} wrap={} managedTextCols={}", .{
-                @intFromPtr(self),
-                row_index,
-                row_rows[row_index].wrap,
-                raw_cells.len,
-            });
+            return error.InvalidFrameRow;
         }
 
-        var has_cell_layout = false;
-        for (0..cols) |column| {
+        storage.wrap = row_rows[row_index].wrap;
+        if (row_selections[row_index]) |selection| {
+            storage.has_selection = true;
+            storage.selection_start = @intCast(selection[0]);
+            storage.selection_end = @intCast(selection[1]);
+        }
+
+        for (0..rs.cols) |column| {
             const raw_cell = raw_cells[column];
             const effective_style: ghostty.Style = if (raw_cell.hasStyling()) row_pin.style(&raw_cell) else .{};
-            const width = snapshotCellWidth(raw_cell);
-            const cell_start = self.scratch_utf16.items.len;
-            self.scratch_cell_widths.items[column] = width;
-            self.scratch_cell_styles.items[column] = encodeTermuxStyle(raw_cell, effective_style);
-            self.scratch_cell_underline_colors.items[column] = encodeTermuxUnderlineColor(effective_style);
+            const width = cellDisplayWidth(raw_cell);
+            const start: i32 = std.math.cast(i32, storage.utf16.items.len) orelse return error.InvalidFrameRow;
+            try storage.cell_starts.append(self.alloc, start);
+            try storage.cell_widths.append(self.alloc, width);
 
             if (width == 0) {
-                self.scratch_cell_lengths.items[column] = 0;
-                has_cell_layout = true;
+                try storage.cell_lengths.append(self.alloc, 0);
+                try storage.cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
+                try storage.cell_underline_colors.append(self.alloc, encodeTermuxUnderlineColor(effective_style));
                 continue;
             }
             if (!raw_cell.hasText() or raw_cell.codepoint() == ghostty.kitty.graphics.unicode.placeholder) {
-                // Serialize one space per displayed column: a background-only or placeholder
-                // cell still owns its column, and the packed text is walked sequentially by
-                // the renderer. Omitting it here shifts every following glyph left.
+                // One space per displayed column: the packed text is walked
+                // sequentially by the renderer, so an omitted placeholder
+                // would shift every following glyph left.
                 for (0..width) |_| {
-                    try self.scratch_utf16.append(self.alloc, ' ');
+                    try storage.utf16.append(self.alloc, ' ');
                 }
-                self.scratch_cell_lengths.items[column] = @intCast(width);
-                if (width != 1) has_cell_layout = true;
+                try storage.cell_lengths.append(self.alloc, @intCast(width));
+                try storage.cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
+                try storage.cell_underline_colors.append(self.alloc, encodeTermuxUnderlineColor(effective_style));
                 continue;
             }
 
-            try appendCodepointUtf16(&self.scratch_utf16, self.alloc, raw_cell.codepoint());
+            try appendCodepointUtf16(&storage.utf16, self.alloc, raw_cell.codepoint());
             if (raw_cell.hasGrapheme()) {
                 for (grapheme_cells[column]) |cp| {
-                    try appendCodepointUtf16(&self.scratch_utf16, self.alloc, cp);
+                    try appendCodepointUtf16(&storage.utf16, self.alloc, cp);
                 }
             }
 
-            const length = self.scratch_utf16.items.len - cell_start;
-            const length_u16 = std.math.cast(u16, length) orelse return error.InvalidSnapshotRow;
-            self.scratch_cell_lengths.items[column] = length_u16;
-            if (width != 1 or length_u16 != 1) has_cell_layout = true;
+            const length = storage.utf16.items.len - @as(usize, @intCast(start));
+            try storage.cell_lengths.append(self.alloc, std.math.cast(u16, length) orelse return error.InvalidFrameRow);
+            try storage.cell_styles.append(self.alloc, encodeTermuxStyle(raw_cell, effective_style));
+            try storage.cell_underline_colors.append(self.alloc, encodeTermuxUnderlineColor(effective_style));
         }
 
-        if (self.scratch_cell_lengths.items.len != cols or self.scratch_cell_widths.items.len != cols or self.scratch_cell_styles.items.len != cols or self.scratch_cell_underline_colors.items.len != cols) {
-            ghostty_log.err(
-                "core fillSnapshot cell scratch mismatch session=0x{x} row={} cols={} lengths={} widths={} styles={} underlineColors={}",
-                .{
-                    @intFromPtr(self),
-                    row_index,
-                    cols,
-                    self.scratch_cell_lengths.items.len,
-                    self.scratch_cell_widths.items.len,
-                    self.scratch_cell_styles.items.len,
-                    self.scratch_cell_underline_colors.items.len,
-                },
-            );
-            return error.InvalidSnapshotRow;
+        if (storage.cell_starts.items.len != rs.cols or
+            storage.cell_lengths.items.len != rs.cols or
+            storage.cell_widths.items.len != rs.cols or
+            storage.cell_styles.items.len != rs.cols or
+            storage.cell_underline_colors.items.len != rs.cols)
+        {
+            return error.InvalidFrameRow;
         }
 
-        // Fixed hash field order: charsUsed, cols, wrap, hasCellLayout, UTF-16 text,
-        // styles, underline colours, then (for complex rows) cell lengths and widths.
-        // Cell text starts are derived from the sequential lengths and are not hashed.
+        var has_cell_layout = false;
+        for (0..rs.cols) |column| {
+            const width = storage.cell_widths.items[column];
+            const length = storage.cell_lengths.items[column];
+            if (width == 0) {
+                has_cell_layout = true;
+                continue;
+            }
+            if (width != 1 or length != 1) has_cell_layout = true;
+        }
+        if (!has_cell_layout and storage.utf16.items.len != rs.cols) {
+            return error.InvalidFrameRow;
+        }
+
+        // Hash the row layout used by the scene presenter: charsUsed, cols, wrap,
+        // hasCellLayout, text, styles, underline colours, and the layout arrays
+        // only for complex rows. Cell starts are derived and not hashed.
         var hash: u64 = FNV_OFFSET_BASIS;
-        hash = mixHash(hash, @as(u64, self.scratch_utf16.items.len));
-        hash = mixHash(hash, @as(u64, cols));
-        hash = mixHash(hash, @as(u64, @intFromBool(row_rows[row_index].wrap)));
+        hash = mixHash(hash, @as(u64, storage.utf16.items.len));
+        hash = mixHash(hash, @as(u64, rs.cols));
+        hash = mixHash(hash, @as(u64, @intFromBool(storage.wrap)));
         hash = mixHash(hash, @as(u64, @intFromBool(has_cell_layout)));
 
-        for (self.scratch_utf16.items) |char| {
+        for (storage.utf16.items) |char| {
             hash = mixHash(hash, @as(u64, char));
         }
-        for (self.scratch_cell_styles.items) |style| {
+        for (storage.cell_styles.items) |style| {
             hash = mixHash(hash, style);
         }
-        for (self.scratch_cell_underline_colors.items) |color| {
+        for (storage.cell_underline_colors.items) |color| {
             hash = mixHash(hash, color);
         }
         if (has_cell_layout) {
-            for (self.scratch_cell_lengths.items) |length| {
+            for (storage.cell_lengths.items) |length| {
                 hash = mixHash(hash, @as(u64, length));
             }
-            for (self.scratch_cell_widths.items) |width| {
+            for (storage.cell_widths.items) |width| {
                 hash = mixHash(hash, @as(u64, width));
             }
         }
+        storage.hash = hash;
+    }
 
-        const row_flags: u32 =
-            (if (row_rows[row_index].wrap) snapshot_row_flag_line_wrap else 0)
-            | (if (has_cell_layout) snapshot_row_flag_cell_layout else 0);
-        try writer.writeU32(std.math.cast(u32, self.scratch_utf16.items.len) orelse return error.InvalidSnapshotRow);
-        try writer.writeU32(row_flags);
-        try writer.writeU64(hash);
-        if (has_cell_layout) {
-            for (self.scratch_cell_lengths.items) |length| {
-                try writer.writeU16(length);
+    /// Sole consumer of the terminal/RenderState dirty flags and the only
+    /// caller of RenderState.beginUpdate()/endUpdate(). The worker owns the
+    /// session mutex; the scene presenter reads only immutable PublishedFrame
+    /// values produced after this preparation. fillViewportLinks reads the
+    /// prepared RenderState without updating it.
+    pub fn prepareFrame(self: *Session) !void {
+        // Gate before consuming any dirty flags: synchronized output, a
+        // paused/draining port, or an unacquired pending frame all leave the
+        // terminal state untouched so the next allowed frame carries it.
+        if (self.terminal.modes.get(.synchronized_output)) return;
+        if (self.frame_port.portState() != .open) return;
+        if (self.frame_port.hasPending()) return;
+
+        const slot = self.frame_port.beginWrite() orelse return;
+        var slot_owned = true;
+        defer if (slot_owned) slot.resetToFree();
+
+        if (self.frame_port.takeDropRequested()) {
+            self.frame_payload_epoch +%= 1;
+            for (self.frame_payloads.items) |*entry| entry.delivered = false;
+            self.frame_port.requestFull();
+        }
+
+        if (self.render_state_needs_update) {
+            self.syncViewportToExternalTopRow(self.viewport_top_row);
+            // Terminal access is limited to beginUpdate; endUpdate only
+            // touches RenderState-owned memory.
+            try self.render_state.beginUpdate(self.alloc, &self.terminal);
+            self.render_state.endUpdate();
+            self.render_state_needs_update = false;
+        }
+
+        try self.syncFrameKittyState();
+
+        const geometry = self.currentFrameGeometry();
+        const metadata = self.currentFrameMetadata();
+        const alternate = self.alternateBufferActive();
+        const selection_state = self.selectionGestureState();
+        const selection_changed = !self.frame_meta_valid or
+            self.selection_revision != self.last_frame_selection_revision or
+            selection_state != self.last_frame_selection_state or
+            self.viewport_top_row != self.last_frame_selection_top_row;
+        const metadata_changed = !self.frame_meta_valid or
+            !std.meta.eql(metadata.render, self.last_frame_render) or
+            metadata.mode_bits != self.last_frame_mode_bits or
+            !std.mem.eql(u32, metadata.palette[0..], self.last_frame_palette[0..]);
+        const geometry_changed = !self.frame_meta_valid or
+            !std.meta.eql(geometry, self.last_frame_geometry) or
+            alternate != self.last_frame_alt;
+        const images_changed = !self.frame_meta_valid or
+            metadata.images_generation != self.last_frame_placements_generation or
+            metadata.inventory_generation != self.last_frame_inventory_generation;
+        const delivery_changed = !self.frame_meta_valid or
+            self.frame_payload_epoch != self.last_frame_payload_epoch;
+        const row_changes = self.render_state.dirty != .false;
+        const full = self.frame_port.needsFull() or
+            geometry_changed or
+            self.render_state.dirty == .full;
+        const any_change = full or
+            row_changes or
+            metadata_changed or
+            images_changed or
+            delivery_changed or
+            selection_changed or
+            self.kitty_payload_pending;
+        if (!any_change) return;
+
+        var frame_metadata = metadata;
+        const state_changed = geometry_changed or metadata_changed or images_changed or delivery_changed or selection_changed;
+        frame_metadata.state_revision = if (!self.frame_meta_valid or state_changed)
+            self.frame_state_revision +% 1
+        else
+            self.frame_state_revision;
+
+        slot.frame.geometry = geometry;
+        slot.frame.metadata = frame_metadata;
+        slot.frame.viewport_top_row = self.viewport_top_row;
+
+        for (self.scratch_kitty_placements.items) |placement| {
+            try slot.placements.append(self.alloc, .{
+                .image_id = placement.image_id,
+                .placement_id = placement.placement_id,
+                .image_generation = placement.image_generation,
+                .x = placement.x,
+                .y = placement.y,
+                .cols = placement.cols,
+                .rows = placement.rows,
+                .offset_x = placement.offset_x,
+                .offset_y = placement.offset_y,
+                .dest_width = placement.dest_width,
+                .dest_height = placement.dest_height,
+                .source_x = placement.source_x,
+                .source_y = placement.source_y,
+                .source_width = placement.source_width,
+                .source_height = placement.source_height,
+                .image_width = placement.image_width,
+                .image_height = placement.image_height,
+                // Payloads are always normalized to straight RGBA8.
+                .pixel_format = 0,
+                .layer = placement.layer,
+                .z = placement.z,
+                ._reserved = 0,
+            });
+        }
+        try slot.live_images.appendSlice(self.alloc, self.kitty_live_images.items);
+        try self.materializeFramePayloads(slot);
+
+        if (full) {
+            for (0..self.render_state.rows) |row_index| {
+                const storage = try slot.nextRowStorage(self.alloc);
+                try self.materializeRowStorageFromRenderState(&self.render_state, storage, row_index);
             }
-            for (self.scratch_cell_widths.items) |width| {
-                try writer.writeU8(width);
+        } else if (self.render_state.dirty == .partial) {
+            const row_data = self.render_state.row_data.slice();
+            for (row_data.items(.dirty), 0..) |dirty, row_index| {
+                if (!dirty) continue;
+                const storage = try slot.nextRowStorage(self.alloc);
+                try self.materializeRowStorageFromRenderState(&self.render_state, storage, row_index);
             }
-            while (writer.offset % 8 != 0) {
-                try writer.writeU8(0);
+        }
+
+        const kind: ghostty.frame.FrameKind = if (full) .full else .partial;
+        const seq = self.frame_seq +% 1;
+        const base_seq: u64 = if (full) 0 else self.frame_port.lastConsumedSeq();
+        self.frame_port.publish(slot, seq, base_seq, kind) catch |err| return err;
+        if (self.frame_port.publishedSeq() != seq) {
+            // Teardown raced the publish; the port reset the slot itself.
+            return;
+        }
+        slot_owned = false;
+
+        self.frame_seq = seq;
+        self.last_frame_geometry = geometry;
+        self.last_frame_render = frame_metadata.render;
+        self.last_frame_mode_bits = frame_metadata.mode_bits;
+        self.last_frame_palette = frame_metadata.palette;
+        self.last_frame_placements_generation = frame_metadata.images_generation;
+        self.last_frame_storage_generation = self.terminal.screens.active.kitty_images.generation;
+        self.last_frame_alt = alternate;
+        self.last_frame_inventory_generation = frame_metadata.inventory_generation;
+        self.last_frame_payload_epoch = self.frame_payload_epoch;
+        self.last_frame_selection_revision = self.selection_revision;
+        self.last_frame_selection_state = selection_state;
+        self.last_frame_selection_top_row = self.viewport_top_row;
+        self.frame_state_revision = frame_metadata.state_revision;
+        self.frame_meta_valid = true;
+
+        for (slot.payloads.items) |payload| {
+            if (self.findFramePayloadEntry(payload.image_id, payload.generation)) |index| {
+                self.frame_payloads.items[index].delivered = true;
             }
         }
-        for (self.scratch_cell_styles.items) |style| {
-            try writer.writeU64(style);
+        if (full) self.frame_port.commitFullRequest();
+        self.clearRenderStateDirty();
+    }
+
+    fn clearRenderStateDirty(self: *Session) void {
+        self.render_state.dirty = .false;
+        const row_data = self.render_state.row_data.slice();
+        for (row_data.items(.dirty)) |*dirty| {
+            dirty.* = false;
         }
-        for (self.scratch_cell_underline_colors.items) |color| {
-            try writer.writeU32(color);
+    }
+
+    fn kittyImageLayerValue(layer: ghostty.RenderState.ImageLayer) u8 {
+        return switch (layer) {
+            .below_background => ImageLayerBelowBackground,
+            .below_text => ImageLayerBelowText,
+            .above_text => ImageLayerAboveText,
+        };
+    }
+
+    fn rebuildKittyPlacementsFromRenderState(
+        self: *Session,
+        rs: *const ghostty.RenderState,
+        out: *std.ArrayListUnmanaged(FrameImagePlacement),
+    ) !void {
+        out.clearRetainingCapacity();
+        const storage = &self.terminal.screens.active.kitty_images;
+        if (self.terminal.cols == 0 or self.terminal.rows == 0) {
+            return;
         }
-        for (self.scratch_utf16.items) |unit| {
-            try writer.writeU16(unit);
+
+        var it = rs.imagePlacementIterator();
+        while (it.next()) |p| {
+            if (p.image_id == 0) continue;
+            if (p.width == 0 or p.height == 0) continue;
+            const image = storage.images.getPtr(p.image_id) orelse continue;
+            if (image.width == 0 or image.height == 0) continue;
+            try out.append(self.alloc, .{
+                .image_id = p.image_id,
+                .placement_id = p.protocol.kitty.placement_id,
+                .image_generation = p.image_generation,
+                .x = p.x,
+                .y = p.y,
+                .cols = p.cols,
+                .rows = p.rows,
+                .offset_x = p.offset_x,
+                .offset_y = p.offset_y,
+                .dest_width = p.width,
+                .dest_height = p.height,
+                .source_x = p.source_x,
+                .source_y = p.source_y,
+                .source_width = p.source_width,
+                .source_height = p.source_height,
+                .image_width = image.width,
+                .image_height = image.height,
+                // Payloads are normalized to straight RGBA8.
+                .pixel_format = 0,
+                .layer = kittyImageLayerValue(p.layer),
+                .z = p.z,
+            });
         }
+
+        // Keep the iterator order for equal (layer, z). Java relies on this order and does not sort.
+        std.mem.sort(FrameImagePlacement, out.items, {}, struct {
+            fn lessThan(_: void, a: FrameImagePlacement, b: FrameImagePlacement) bool {
+                if (a.layer != b.layer) return a.layer < b.layer;
+                return a.z < b.z;
+            }
+        }.lessThan);
+    }
+
+    fn rebuildKittyPlacements(self: *Session) !void {
+        try self.rebuildKittyPlacementsFromRenderState(
+            &self.render_state,
+            &self.scratch_kitty_placements,
+        );
     }
 
     fn buildViewportLinkScratch(self: *Session) !usize {
@@ -1959,6 +2251,8 @@ pub const Session = struct {
 
         var string_table_bytes: usize = 0;
         const cols: usize = self.render_state.cols;
+        var palette: [termux_palette_len]u32 = undefined;
+        fillPalette(&palette, self);
         for (0..self.render_state.rows) |row_index| {
             const pin = row_pins[row_index];
             const page = pin.node.page();
@@ -1978,7 +2272,7 @@ pub const Session = struct {
             var column: usize = 0;
             while (column < cols) {
                 const raw_cell = cells[column];
-                const display_width = snapshotCellWidth(raw_cell);
+                const display_width = cellDisplayWidth(raw_cell);
                 if (display_width == 0) {
                     column += 1;
                     continue;
@@ -1987,7 +2281,8 @@ pub const Session = struct {
                 const link = viewportCellLinkForRowCell(page, pin.y, column, raw_cell);
                 if (active_link) |current| {
                     if (link == null or link.?.id != current.id) {
-                        try self.appendViewportLinkRecord(row_index, active_segment_start, column, current.uri, &string_table_bytes);
+                        try self.appendViewportLinkRecord(row_index, active_segment_start, column, current.uri,
+                            pin, cells[active_segment_start], &palette, &string_table_bytes);
                         active_link = null;
                     }
                 }
@@ -2000,7 +2295,8 @@ pub const Session = struct {
             }
 
             if (active_link) |current| {
-                try self.appendViewportLinkRecord(row_index, active_segment_start, cols, current.uri, &string_table_bytes);
+                try self.appendViewportLinkRecord(row_index, active_segment_start, cols, current.uri,
+                    pin, cells[active_segment_start], &palette, &string_table_bytes);
             }
         }
 
@@ -2013,6 +2309,9 @@ pub const Session = struct {
         start_column: usize,
         end_column_exclusive: usize,
         uri: []const u8,
+        pin: ghostty.Pin,
+        start_cell: ghostty.Cell,
+        palette: *const [termux_palette_len]u32,
         string_table_bytes: *usize,
     ) !void {
         if (end_column_exclusive <= start_column or uri.len == 0) {
@@ -2020,12 +2319,15 @@ pub const Session = struct {
         }
 
         const string_ref = try self.internViewportLinkUri(uri, string_table_bytes);
+        const underline = osc8UnderlineForCell(pin, start_cell, palette);
         try self.scratch_viewport_link_records.append(self.alloc, .{
             .row = std.math.cast(u32, row_index) orelse return error.InvalidViewportLinks,
             .start_column = std.math.cast(u32, start_column) orelse return error.InvalidViewportLinks,
             .end_column_exclusive = std.math.cast(u32, end_column_exclusive) orelse return error.InvalidViewportLinks,
             .string_offset = string_ref.offset,
             .string_length = string_ref.length,
+            .flags = underline.flags,
+            .underline_color = underline.color,
         });
     }
 
@@ -3172,8 +3474,46 @@ pub export fn termux_ghostty_session_create(
 
     const scrollback_bytes = estimatedScrollbackBytes(parsed_columns, parsed_transcript_rows);
     const colors = defaultTerminalColors();
-    session.* = undefined;
+    // Start from the struct's declared defaults instead of leaving every field
+    // without an explicit initializer below undefined. Fields such as
+    // prompt_rows_generation used to inherit allocator garbage and trip
+    // safety checks in debug builds (and leak arbitrary values in release).
+    session.* = .{
+        .alloc = native_allocator,
+        .terminal = undefined,
+        .handler = undefined,
+        .stream = undefined,
+    };
     session.alloc = native_allocator;
+    session.mutex = .{};
+    session.renderer = ghostty.renderer_bridge.State.init(session.alloc);
+    session.font_descs = .empty;
+    session.frame_port = ghostty.frame.FramePort.init(session.alloc);
+    session.presenter = null;
+    session.scene_enabled = false;
+    session.scene_notify_ctx = null;
+    session.scene_notify_fn = null;
+    session.scene_drop_notify_ctx = null;
+    session.scene_drop_notify_fn = null;
+    session.frame_payloads = .empty;
+    session.frame_meta_valid = false;
+    session.last_frame_geometry = .{};
+    session.last_frame_render = .{};
+    session.last_frame_mode_bits = 0;
+    session.last_frame_palette = @splat(0);
+    session.last_frame_placements_generation = 0;
+    session.last_frame_storage_generation = 0;
+    session.last_frame_alt = false;
+    session.last_frame_inventory_generation = 0;
+    session.last_frame_payload_epoch = 0;
+    session.last_frame_selection_revision = 0;
+    session.last_frame_selection_state = 0;
+    session.last_frame_selection_top_row = 0;
+    session.frame_payload_epoch = 0;
+    session.frame_state_revision = 0;
+    session.cursor_blinking_enabled = false;
+    session.cursor_blink_state = true;
+    session.frame_seq = 0;
     session.terminal = ghostty.Terminal.init(std.Io.Threaded.global_single_threaded.io(), session.alloc, .{
         .cols = parsed_columns,
         .rows = parsed_rows,
@@ -3233,19 +3573,15 @@ pub export fn termux_ghostty_session_create(
     session.scratch_viewport_link_records = .empty;
     session.scratch_viewport_link_strings = .empty;
     session.scratch_kitty_placements = .empty;
-    session.scratch_kitty_payloads = .empty;
-    session.sent_images = .empty;
     session.kitty_placements_valid = false;
-    session.kitty_serialized_placements_generation = 0;
     session.kitty_pending_placements_generation = 0;
-    session.kitty_section_pending = false;
+    session.kitty_payload_pending = false;
     session.kitty_sent_screen_alt = false;
     session.kitty_sent_screen_initialized = false;
     session.kitty_inventory_generation = 0;
     session.kitty_inventory_storage_generation = 0;
     session.kitty_inventory_alt = false;
     session.kitty_inventory_valid = false;
-    session.kitty_inventory_changed = false;
     session.kitty_live_images = .empty;
     session.scratch_kitty_live_images = .empty;
     session.colors_changed = false;
@@ -3267,30 +3603,19 @@ pub export fn termux_ghostty_session_create(
     session.resetCommandState();
     session.viewport_top_row = 0;
     session.render_state_needs_update = true;
-    session.serialized_metadata_valid = false;
-    session.last_serialized_render_metadata = .{
-        .cursor_col = 0,
-        .cursor_row = 0,
-        .cursor_style = 0,
-        .cursor_visible = false,
-        .reverse_video = false,
-    };
-    session.last_serialized_mode_bits = 0;
-    session.last_serialized_palette = @splat(0);
-    session.frame_perf = .{};
     session.mouse_pressed_buttons = 0;
     session.mouse_last_cell = .{ .x = 0, .y = 0 };
     session.mouse_last_cell_valid = false;
     session.kitty_keyboard_explicit = false;
     session.selection_gesture = .init;
     session.selection_revision = 0;
-    session.last_serialized_selection_revision = 0;
-    session.last_serialized_selection_state = 0;
-    session.last_serialized_selection_top_row = 0;
     session.terminal.width_px = @as(u32, parsed_columns) * parsed_cell_width_pixels;
     session.terminal.height_px = @as(u32, parsed_rows) * parsed_cell_height_pixels;
     if (ghostty.sys.decode_png == null) {
         ghostty.sys.decode_png = &decodePngAlloc;
+    }
+    if (ghostty.sys.decode_zlib == null) {
+        ghostty.sys.decode_zlib = &decodeZlibAlloc;
     }
     session.terminal.setKittyGraphicsSizeLimit(session.alloc, kitty_image_storage_limit);
     const tmp_dir = if (std.c.getenv("TMPDIR")) |ptr|
@@ -3309,13 +3634,480 @@ pub export fn termux_ghostty_session_create(
 
 pub export fn termux_ghostty_session_destroy(session: ?*Session) void {
     const handle = session orelse return;
+    // The Java owner stops and joins the worker before destroying, so no
+    // concurrent session entry point can be in flight. Take the mutex to honor
+    // the session-lock contract; the mutex storage is released with the handle.
+    handle.lock();
     ghostty_log.info("core destroy session=0x{x}", .{@intFromPtr(handle)});
     handle.deinit();
     native_allocator.destroy(handle);
 }
 
+fn sessionScenePublished(ctx: ?*anyopaque, damage: ghostty.frame.SceneDamage) void {
+    const self: *Session = @ptrCast(@alignCast(ctx.?));
+    if (self.scene_notify_fn) |cb| cb(self.scene_notify_ctx, damage);
+}
+
+fn sessionSceneDropped(ctx: ?*anyopaque) void {
+    const self: *Session = @ptrCast(@alignCast(ctx.?));
+    if (self.scene_drop_notify_fn) |cb| cb(self.scene_drop_notify_ctx);
+}
+
+fn ensurePresenterLocked(self: *Session) !*ghostty.renderer_bridge.Presenter {
+    if (self.presenter) |presenter| return presenter;
+    const presenter = try ghostty.renderer_bridge.Presenter.create(self.alloc, &self.frame_port);
+    errdefer presenter.destroy();
+    presenter.setNotify(.{
+        .ctx = self,
+        .onPublished = sessionScenePublished,
+        .onDropped = sessionSceneDropped,
+    });
+    // Bring the presenter up to date with any layout/config/fonts already
+    // published to the worker-side state. Fonts must be forwarded too: a
+    // presenter attached after `set_fonts` would otherwise stay in `.no_config`
+    // forever.
+    if (self.renderer.layout) |layout| _ = presenter.setLayout(layout);
+    presenter.setConfig(self.renderer.config_generation, self.renderer.background_alpha);
+    if (self.font_descs.items.len != 0) {
+        const entries = self.font_descs.items;
+        const descs = self.alloc.alloc(ghostty.renderer_bridge.FontDesc, entries.len) catch null;
+        if (descs) |buf| {
+            defer self.alloc.free(buf);
+            for (entries, 0..) |entry, i| {
+                buf[i] = entry.fromDesc();
+            }
+            const pixel_size = if (self.renderer.font_pixel_size != 0)
+                self.renderer.font_pixel_size
+            else if (self.renderer.layout) |layout|
+                layout.text_size_px
+            else
+                0;
+            if (!presenter.setFonts(buf, pixel_size, self.renderer.font_revision)) {
+                ghostty_log.warn("core presenter initial fonts queue failed rev={} count={} px={}", .{ self.renderer.font_revision, entries.len, pixel_size });
+            }
+        }
+    }
+    self.presenter = presenter;
+    return presenter;
+}
+
+/// Mark the explicit scene consumer active and install its direct buffers.
+/// Returns 0 on success, -1 invalid buffers, -2 presenter creation failed.
+pub fn termux_ghostty_session_set_scene_buffers(
+    session: ?*Session,
+    addrs: []const ?[*]u8,
+    sizes: []const usize,
+) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    const presenter = ensurePresenterLocked(handle) catch |err| {
+        ghostty_log.err("core scene presenter create failed session=0x{x} err={any}", .{ @intFromPtr(handle), err });
+        return -2;
+    };
+    _ = handle.frame_port.discardPending();
+    if (!presenter.setSceneBuffers(addrs, sizes)) return -1;
+    handle.scene_enabled = true;
+    handle.frame_port.requestFull();
+    return 0;
+}
+
+/// Stop the scene consumer, join the scene thread and drop the presenter.
+/// Used on detach and before `Session.deinit` during teardown.
+pub fn termux_ghostty_session_detach_scene(session: ?*Session) void {
+    const handle = session orelse return;
+    handle.lock();
+    defer handle.unlock();
+    handle.scene_enabled = false;
+    if (handle.presenter) |presenter| {
+        handle.presenter = null;
+        presenter.destroy();
+    }
+    handle.frame_port.requestFull();
+}
+
+/// Scene-only frame preparation driven by the worker. `prepareFrame()` is the
+/// single dirty consumer; the presenter thread acquires the immutable frame
+/// after `request_scene_frame` wakes it. Returns 1 when a previous pending
+/// frame was still unacquired (the caller should retry after the presenter
+/// consumes it), 0 otherwise.
+pub fn termux_ghostty_session_prepare_scene_frame(session: ?*Session) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    if (!handle.scene_enabled) return -1;
+    if (handle.presenter == null) return -1;
+    const had_pending = handle.frame_port.hasPending();
+    handle.prepareFrame() catch |err| {
+        ghostty_log.err("core prepare_scene_frame failed session=0x{x} err={any}", .{ @intFromPtr(handle), err });
+        return -2;
+    };
+    return if (had_pending) 1 else 0;
+}
+
+/// Wake the presenter scene thread to consume the pending frame prepared by
+/// the worker.
+pub fn termux_ghostty_session_request_scene_frame(session: ?*Session) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    if (!handle.scene_enabled) return -1;
+    const presenter = handle.presenter orelse return -1;
+    presenter.requestFrame();
+    return 0;
+}
+
+pub fn termux_ghostty_session_set_scene_notify(
+    session: ?*Session,
+    ctx: ?*anyopaque,
+    callback: ?*const fn (?*anyopaque, ghostty.frame.SceneDamage) void,
+) void {
+    const handle = session orelse return;
+    handle.lock();
+    defer handle.unlock();
+    handle.scene_notify_ctx = ctx;
+    handle.scene_notify_fn = callback;
+}
+
+pub fn termux_ghostty_session_set_scene_drop_notify(
+    session: ?*Session,
+    ctx: ?*anyopaque,
+    callback: ?*const fn (?*anyopaque) void,
+) void {
+    const handle = session orelse return;
+    handle.lock();
+    defer handle.unlock();
+    handle.scene_drop_notify_ctx = ctx;
+    handle.scene_drop_notify_fn = callback;
+}
+
+pub fn termux_ghostty_session_scene_presenter(session: ?*Session) ?*ghostty.renderer_bridge.Presenter {
+    const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
+    return handle.presenter;
+}
+
+/// Forward scene-thread cold-path queries/counters via the attached presenter.
+pub fn termux_ghostty_session_scene_debug_info(session: ?*const Session, buf: []u8) []const u8 {
+    const handle = session orelse return "scene=no-session";
+    handle.lock();
+    defer handle.unlock();
+    const presenter = handle.presenter orelse return "scene=detached";
+    return presenter.debugInfo(buf);
+}
+
+fn ensurePreviewLocked(self: *Session) !*PreviewContext {
+    if (self.preview) |preview| return preview;
+    const preview = try PreviewContext.init(self.alloc);
+    self.preview = preview;
+    return preview;
+}
+
+/// Install Java-owned direct preview scene buffers. A preview context is
+/// created on first use and shares neither the live presenter nor the live
+/// frame port.
+pub fn termux_ghostty_session_preview_set_buffers(
+    session: ?*Session,
+    addrs: []const ?[*]u8,
+    sizes: []const usize,
+) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    const preview = ensurePreviewLocked(handle) catch return -2;
+    if (!preview.pool.setBuffers(addrs, sizes)) return -1;
+    return 0;
+}
+
+pub fn termux_ghostty_session_preview_set_layout(
+    session: ?*Session,
+    value: ghostty.renderer_bridge.layout.Layout,
+) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    const preview = ensurePreviewLocked(handle) catch return -2;
+    return preview.setLayout(value);
+}
+
+pub fn termux_ghostty_session_preview_set_fonts(
+    session: ?*Session,
+    descs: []const ghostty.renderer_bridge.FontDesc,
+    pixel_size: u32,
+    revision: u64,
+) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    const preview = ensurePreviewLocked(handle) catch return -2;
+    return preview.setFonts(descs, pixel_size, revision);
+}
+
+pub fn termux_ghostty_session_preview_set_config(
+    session: ?*Session,
+    generation: u64,
+    background_alpha: u8,
+) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    const preview = ensurePreviewLocked(handle) catch return -2;
+    return preview.setConfig(generation, background_alpha);
+}
+
+/// Build and publish one full preview scene at an arbitrary top row. Returns
+/// the acquired preview scene slot or negative on failure. Never consumes the
+/// live viewport or the live dirty flags.
+pub fn termux_ghostty_session_preview_render(session: ?*Session, top_row: i32) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    const preview = handle.preview orelse return -1;
+    return preview.render(handle, top_row);
+}
+
+pub fn termux_ghostty_session_preview_release(session: ?*Session, slot: i32) void {
+    const handle = session orelse return;
+    handle.lock();
+    defer handle.unlock();
+    if (handle.preview) |preview| preview.pool.release(slot);
+}
+
+pub fn termux_ghostty_session_preview_bitmap_info(
+    session: ?*const Session,
+    kind: i32,
+    id: u64,
+    generation: u32,
+) u64 {
+    const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
+    const preview = handle.preview orelse return 0;
+    return preview.bitmapInfo(kind, id, generation);
+}
+
+pub fn termux_ghostty_session_preview_copy_bitmap(
+    session: ?*const Session,
+    kind: i32,
+    id: u64,
+    generation: u32,
+    dst: []u8,
+    out_width: *u32,
+    out_height: *u32,
+) i32 {
+    const handle = session orelse return ghostty.renderer_bridge.bitmap_copy_missing;
+    handle.lock();
+    defer handle.unlock();
+    const preview = handle.preview orelse return ghostty.renderer_bridge.bitmap_copy_missing;
+    return preview.copyBitmap(kind, id, generation, dst, out_width, out_height);
+}
+
+pub fn termux_ghostty_session_preview_debug_info(session: ?*const Session, buf: []u8) []const u8 {
+    const handle = session orelse return "preview=no-session";
+    handle.lock();
+    defer handle.unlock();
+    const preview = handle.preview orelse return "preview=detached";
+    return std.fmt.bufPrint(
+        buf,
+        "preview seq={} stateRev={} layoutGen={} fontRev={} fontPx={} configGen={} payloads={} placements={} buffers={}",
+        .{
+            preview.seq,
+            preview.state_revision,
+            preview.layout_generation,
+            preview.font_revision,
+            preview.font_pixel_size,
+            preview.config_generation,
+            preview.payloads.items.len,
+            preview.placements.items.len,
+            preview.pool.hasBuffers(),
+        },
+    ) catch "preview=overflow";
+}
+
+/// Publish the Java-authoritative layout (S2). Called from the worker
+/// thread via JNI; the session mutex serializes it with other session entries.
+pub fn termux_ghostty_session_set_layout(
+    session: ?*Session,
+    value: ghostty.renderer_bridge.layout.Layout,
+) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    handle.renderer.setLayout(value) catch |err| {
+        ghostty_log.warn("core set_layout failed err={any}", .{err});
+        return -2;
+    };
+    if (handle.presenter) |presenter| {
+        _ = presenter.setLayout(value);
+    }
+    handle.invalidateRendererFrames();
+    return 0;
+}
+
+/// Publish the ordered font descriptor set (S2). Descriptor paths are copied
+/// by the font provider before this returns, so the caller may release them.
+pub fn termux_ghostty_session_set_fonts(
+    session: ?*Session,
+    descs: []const ghostty.renderer_bridge.FontDesc,
+    pixel_size: u32,
+    revision: u64,
+) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    var new_descs: std.ArrayListUnmanaged(OwnedFontDesc) = .empty;
+    new_descs.ensureTotalCapacity(handle.alloc, descs.len) catch {
+        new_descs.deinit(handle.alloc);
+        return -2;
+    };
+    for (descs) |desc| {
+        const path = handle.alloc.dupe(u8, desc.path) catch {
+            for (new_descs.items) |owned| handle.alloc.free(owned.path);
+            new_descs.deinit(handle.alloc);
+            return -2;
+        };
+        new_descs.appendAssumeCapacity(.{
+            .path = path,
+            .face_index = desc.face_index,
+            .style = desc.style,
+            .fallback = desc.fallback,
+            .order = desc.order,
+            .weight = desc.weight,
+            .italic = desc.italic,
+            .source = desc.source,
+        });
+    }
+    handle.renderer.setFonts(descs, pixel_size, revision) catch |err| {
+        for (new_descs.items) |owned| handle.alloc.free(owned.path);
+        new_descs.deinit(handle.alloc);
+        ghostty_log.warn("core set_fonts failed err={any} count={} px={} rev={}", .{ err, descs.len, pixel_size, revision });
+        return if (err == error.RendererDisabled) -3 else -2;
+    };
+    if (handle.presenter) |presenter| {
+        if (!presenter.setFonts(descs, pixel_size, revision)) {
+            ghostty_log.warn("core set_fonts presenter queue failed rev={} count={} px={}", .{ revision, descs.len, pixel_size });
+        }
+    }
+    for (handle.font_descs.items) |owned| handle.alloc.free(owned.path);
+    handle.font_descs.deinit(handle.alloc);
+    handle.font_descs = new_descs;
+    handle.invalidateRendererFrames();
+    ghostty_log.info("core set_fonts rev={} count={} px={} loaded={}", .{ revision, descs.len, pixel_size, handle.renderer.loadedFontCount() });
+    return 0;
+}
+
+/// Renderer diagnostics for S2 verification. Writes into `buf` and returns a
+/// slice of it; the caller must not use it after releasing the session.
+pub fn termux_ghostty_session_renderer_debug_info(
+    session: ?*const Session,
+    buf: []u8,
+) []const u8 {
+    const handle = session orelse return "renderer=no-session";
+    handle.lock();
+    defer handle.unlock();
+    return handle.renderer.debugInfo(buf);
+}
+
+pub export fn termux_ghostty_session_set_config(
+    session: ?*Session,
+    generation: u64,
+    background_alpha: u8,
+) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    if (handle.renderer.config_generation == generation and
+        handle.renderer.background_alpha == background_alpha)
+    {
+        return 0;
+    }
+    handle.renderer.setConfig(generation, background_alpha);
+    if (handle.presenter) |presenter| presenter.setConfig(generation, background_alpha);
+    handle.invalidateRendererFrames();
+    return 0;
+}
+
+pub export fn termux_ghostty_session_set_paused(session: ?*Session, paused: bool) void {
+    const handle = session orelse return;
+    handle.lock();
+    defer handle.unlock();
+    if (handle.frame_port.portState() == .draining) return;
+    const was_paused = handle.frame_port.portState() == .paused;
+    if (was_paused == paused) return;
+    handle.frame_port.setPaused(paused);
+    if (handle.presenter) |presenter| presenter.setVisible(!paused);
+    handle.frame_port.requestFull();
+    handle.resetFramePayloadDelivery();
+    if (paused) {
+        handle.releaseFramePayloadCache();
+        handle.resetKittyAnimationClock();
+    }
+}
+
+pub export fn termux_ghostty_session_set_cursor_blinking_enabled(
+    session: ?*Session,
+    enabled: bool,
+) void {
+    const handle = session orelse return;
+    handle.lock();
+    defer handle.unlock();
+    if (handle.cursor_blinking_enabled == enabled) return;
+    handle.cursor_blinking_enabled = enabled;
+}
+
+pub export fn termux_ghostty_session_set_cursor_blink_state(
+    session: ?*Session,
+    visible: bool,
+) void {
+    const handle = session orelse return;
+    handle.lock();
+    defer handle.unlock();
+    if (handle.cursor_blink_state == visible) return;
+    handle.cursor_blink_state = visible;
+}
+
+pub fn termux_ghostty_session_frame_debug_info(
+    session: ?*const Session,
+    buf: []u8,
+) []const u8 {
+    const handle = session orelse return "frame=no-session";
+    handle.lock();
+    defer handle.unlock();
+    const state = switch (handle.frame_port.portState()) {
+        .open => "open",
+        .paused => "paused",
+        .draining => "draining",
+    };
+    const dirty = switch (handle.render_state.dirty) {
+        .false => "false",
+        .partial => "partial",
+        .full => "full",
+    };
+    return std.fmt.bufPrint(
+        buf,
+        "frame state={s} seq={} published={} consumed={} applied={} pending={} dirty={s} metaValid={} payloadEpoch={} payloadCache={} kittyGen={} inventoryGen={}",
+        .{
+            state,
+            handle.frame_seq,
+            handle.frame_port.publishedSeq(),
+            handle.frame_port.lastConsumedSeq(),
+            handle.frame_port.lastAppliedSeq(),
+            handle.frame_port.hasPending(),
+            dirty,
+            handle.frame_meta_valid,
+            handle.frame_payload_epoch,
+            handle.frame_payloads.items.len,
+            handle.last_frame_placements_generation,
+            handle.last_frame_inventory_generation,
+        },
+    ) catch "frame=overflow";
+}
+
 pub export fn termux_ghostty_session_reset(session: ?*Session) void {
     const handle = session orelse return;
+    handle.lock();
+    defer handle.unlock();
     ghostty_log.debug("core reset session=0x{x}", .{@intFromPtr(handle)});
     handle.selection_gesture.reset(&handle.terminal);
     handle.terminal.screens.active.clearSelection();
@@ -3329,17 +4121,21 @@ pub export fn termux_ghostty_session_reset(session: ?*Session) void {
     handle.markRenderStateDirty();
     handle.markPromptRowsChanged();
     handle.resetTransientState();
-    handle.requestFullSnapshotRefresh();
+    handle.requestFullFrameRefresh();
 }
 
 pub export fn termux_ghostty_session_program_status_snapshot(session: ?*Session) ?[*:0]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     const owned = handle.programStatusSnapshot() catch return null;
     return owned.ptr;
 }
 
 pub export fn termux_ghostty_session_program_status_process_ended(session: ?*Session) void {
     const handle = session orelse return;
+    handle.lock();
+    defer handle.unlock();
     ghostty_log.debug("OSC7501 native processEnded session=0x{x}", .{@intFromPtr(handle)});
     handle.dropProgramRecords(true);
 }
@@ -3350,6 +4146,8 @@ pub export fn termux_ghostty_session_set_color_scheme(
     length: usize,
 ) i32 {
     const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
     if (length < termux_palette_len) {
         ghostty_log.err("core set_color_scheme invalid length={} session=0x{x}", .{ length, @intFromPtr(handle) });
         return -1;
@@ -3368,7 +4166,7 @@ pub export fn termux_ghostty_session_set_color_scheme(
     handle.terminal.colors.cursor = .init(argbToRgb(@bitCast(colors[@intCast(termux_default_cursor)])));
     handle.terminal.flags.dirty.palette = true;
     handle.markRenderStateDirty();
-    handle.requestFullSnapshotRefresh();
+    handle.requestFullFrameRefresh();
     ghostty_log.debug("core set_color_scheme session=0x{x}", .{@intFromPtr(handle)});
     return 0;
 }
@@ -3390,7 +4188,7 @@ pub export fn termux_ghostty_session_set_default_cursor_style(
     };
     handle.terminal.setDefaultCursorStyle(configured);
     handle.markRenderStateDirty();
-    handle.requestFullSnapshotRefresh();
+    handle.requestFullFrameRefresh();
     return 0;
 }
 
@@ -3401,7 +4199,7 @@ pub export fn termux_ghostty_session_set_default_cursor_blink(
     const handle = session orelse return -1;
     handle.terminal.setDefaultCursorBlink(blink);
     handle.markRenderStateDirty();
-    handle.requestFullSnapshotRefresh();
+    handle.requestFullFrameRefresh();
     return 0;
 }
 
@@ -3413,6 +4211,8 @@ pub export fn termux_ghostty_session_resize(
     cell_height_pixels: i32,
 ) i32 {
     const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
     const parsed_columns = parseCellCount(columns) orelse {
         ghostty_log.err("core resize invalid columns={} session=0x{x}", .{ columns, @intFromPtr(handle) });
         return -1;
@@ -3482,6 +4282,8 @@ pub export fn termux_ghostty_session_queue_mouse_event(
     padding_left_px: i32,
 ) i32 {
     const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
 
     const mapped_action = mouseActionFromJava(action) catch |err| {
         ghostty_log.err("core queueMouse invalid action={} session=0x{x} err={any}", .{ action, @intFromPtr(handle), err });
@@ -3552,6 +4354,8 @@ pub export fn termux_ghostty_session_set_focus(
     focused: bool,
 ) i32 {
     const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
     handle.terminal.flags.focused = focused;
 
     if (!handle.terminal.modes.get(.focus_event)) {
@@ -3571,6 +4375,8 @@ pub export fn termux_ghostty_session_append(
     len: usize,
 ) u32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     const bytes = data orelse return 0;
     if (len == 0) {
         return 0;
@@ -3705,11 +4511,15 @@ pub export fn termux_ghostty_session_append(
 
 pub export fn termux_ghostty_session_compression_activity(session: ?*const Session) u64 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.terminal.compressionActivity();
 }
 
 pub export fn termux_ghostty_session_compress_scrollback(session: ?*Session) i32 {
     const handle = session orelse return compression_result_unsupported;
+    handle.lock();
+    defer handle.unlock();
     return switch (handle.terminal.compress(.incremental)) {
         .unsupported => compression_result_unsupported,
         .pending => compression_result_pending,
@@ -3722,6 +4532,8 @@ pub export fn termux_ghostty_session_capture_state_snapshot(
     out_len: ?*usize,
 ) ?[*]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     const length = out_len orelse return null;
     length.* = 0;
 
@@ -3747,6 +4559,8 @@ pub export fn termux_ghostty_session_restore_state_snapshot(
     len: usize,
 ) i32 {
     const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
     const bytes = data orelse return -1;
     if (len == 0) return -1;
 
@@ -3763,6 +4577,8 @@ pub export fn termux_ghostty_session_drain_pending_output(
     capacity: usize,
 ) usize {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     const out = buffer orelse return 0;
     return handle.drainPendingOutput(out[0..capacity]);
 }
@@ -3772,6 +4588,8 @@ pub export fn termux_ghostty_session_set_viewport_top_row(
     top_row: i32,
 ) i32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.setViewportTopRow(top_row);
 }
 
@@ -3780,9 +4598,11 @@ pub export fn termux_ghostty_session_get_viewport_top_row(session: ?*const Sessi
     return handle.viewport_top_row;
 }
 
-pub export fn termux_ghostty_session_request_full_snapshot_refresh(session: ?*Session) void {
+pub export fn termux_ghostty_session_request_full_frame_refresh(session: ?*Session) void {
     const handle = session orelse return;
-    handle.requestFullSnapshotRefresh();
+    handle.lock();
+    defer handle.unlock();
+    handle.requestFullFrameRefresh();
 }
 
 pub export fn termux_ghostty_session_invalidate_image_payload(
@@ -3791,21 +4611,29 @@ pub export fn termux_ghostty_session_invalidate_image_payload(
     image_generation: u64,
 ) void {
     const handle = session orelse return;
-    if (handle.sent_images.get(image_id)) |sent_generation| {
-        if (sent_generation == image_generation) {
-            _ = handle.sent_images.remove(image_id);
-            handle.kitty_section_pending = true;
+    handle.lock();
+    defer handle.unlock();
+    var matched = false;
+    if (handle.findFramePayloadEntry(image_id, image_generation)) |index| {
+        handle.frame_payloads.items[index].delivered = false;
+        matched = true;
+    }
+    if (matched) {
+        handle.frame_payload_epoch +%= 1;
+        handle.kitty_payload_pending = true;
+        handle.frame_port.requestFull();
             handle.markRenderStateDirty();
-        }
     }
 }
 
 pub export fn termux_ghostty_session_reset_image_payloads(session: ?*Session) void {
     const handle = session orelse return;
-    if (handle.sent_images.capacity() > 0) {
-        handle.sent_images.clearRetainingCapacity();
-    }
-    handle.kitty_section_pending = true;
+    handle.lock();
+    defer handle.unlock();
+    handle.releaseFramePayloadCache();
+    handle.frame_payload_epoch +%= 1;
+    handle.kitty_payload_pending = true;
+    handle.frame_port.requestFull();
     handle.markRenderStateDirty();
 }
 
@@ -3813,6 +4641,12 @@ pub export fn termux_ghostty_session_reset_image_payloads(session: ?*Session) vo
 /// milliseconds until the next frame change, or -1 when no animation needs a future tick.
 pub export fn termux_ghostty_session_animation_tick(session: ?*Session, now_ms: u64) i64 {
     const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    // Animations advance only while frames are being produced: paused/hidden
+    // sessions and synchronized-output holds keep the current animation frame.
+    if (handle.frame_port.portState() != .open) return -1;
+    if (handle.terminal.modes.get(.synchronized_output)) return -1;
     const storage = &handle.terminal.screens.active.kitty_images;
     const before_generation = storage.generation;
     const delay = storage.animationTick(std.Io.Threaded.global_single_threaded.io(), now_ms);
@@ -3827,6 +4661,8 @@ pub export fn termux_ghostty_session_animation_tick(session: ?*Session, now_ms: 
 
 pub export fn termux_ghostty_session_get_prompt_start_row(session: ?*const Session) i32 {
     const handle = session orelse return std.math.minInt(i32);
+    handle.lock();
+    defer handle.unlock();
     return handle.promptStartExternalRow();
 }
 
@@ -3836,12 +4672,16 @@ pub export fn termux_ghostty_session_fill_prompt_rows(
     capacity: usize,
 ) usize {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     const rows = out orelse return 0;
     return handle.fillPromptRows(rows[0..capacity]);
 }
 
 pub export fn termux_ghostty_session_prompt_rows_generation(session: ?*const Session) u64 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.prompt_rows_generation;
 }
 
@@ -3859,62 +4699,72 @@ pub export fn termux_ghostty_session_try_prompt_click(
     external_row: i32,
 ) i32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.tryPromptClick(column, external_row);
 }
 
 pub export fn termux_ghostty_session_scroll_to_prompt(session: ?*Session, delta: i32) i32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.scrollToPrompt(delta);
 }
 
 pub export fn termux_ghostty_session_last_command_exit_code(session: ?*const Session) i32 {
     const handle = session orelse return std.math.minInt(i32);
+    handle.lock();
+    defer handle.unlock();
     return handle.last_command_exit_code;
 }
 
 pub export fn termux_ghostty_session_last_command_generation(session: ?*const Session) u64 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.last_command_generation;
 }
 
 pub export fn termux_ghostty_session_is_command_running(session: ?*const Session) bool {
     const handle = session orelse return false;
+    handle.lock();
+    defer handle.unlock();
     return handle.command_running;
 }
 
 pub export fn termux_ghostty_session_command_start_generation(session: ?*const Session) u64 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.command_start_generation;
 }
 
 pub export fn termux_ghostty_session_command_start_time_millis(session: ?*const Session) i64 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.command_start_time_millis;
 }
 
 pub export fn termux_ghostty_session_last_command_had_start(session: ?*const Session) bool {
     const handle = session orelse return false;
+    handle.lock();
+    defer handle.unlock();
     return handle.last_command_had_start;
 }
 
 pub fn termux_ghostty_session_last_command_line(session: ?*const Session) ?[:0]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     return handle.lastCommandLine();
 }
 
 pub fn termux_ghostty_session_last_command_error(session: ?*const Session) ?[:0]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     return handle.lastCommandError();
-}
-
-pub export fn termux_ghostty_session_fill_snapshot_current_viewport(
-    session: ?*Session,
-    buffer: ?[*]u8,
-    capacity: usize,
-) i32 {
-    const handle = session orelse return -1;
-    const out = buffer orelse return -1;
-    return fillSnapshotCurrentViewport(handle, out[0..capacity]);
 }
 
 pub export fn termux_ghostty_session_fill_viewport_links(
@@ -3923,172 +4773,16 @@ pub export fn termux_ghostty_session_fill_viewport_links(
     capacity: usize,
 ) i32 {
     const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
     const out = buffer orelse return -1;
     return fillViewportLinksCurrentViewport(handle, out[0..capacity]);
 }
 
-pub export fn termux_ghostty_session_fill_snapshot(
-    session: ?*Session,
-    top_row: i32,
-    buffer: ?[*]u8,
-    capacity: usize,
-) i32 {
-    const handle = session orelse return -1;
-    const out = buffer orelse return -1;
-    _ = handle.setViewportTopRow(top_row);
-    return fillSnapshotCurrentViewport(handle, out[0..capacity]);
-}
-
-fn fillSnapshotCurrentViewport(handle: *Session, out: []u8) i32 {
-    const top_row = handle.viewport_top_row;
-
-    if (log_fill_snapshot_summary) {
-        ghostty_log.debug("core fillSnapshot start session=0x{x} topRow={} capacity={} terminalRows={} terminalCols={} activeRows={} transcriptRows={} alt={}", .{
-            @intFromPtr(handle),
-            top_row,
-            out.len,
-            handle.terminal.rows,
-            handle.terminal.cols,
-            handle.activeRows(),
-            handle.activeTranscriptRows(),
-            handle.alternateBufferActive(),
-        });
-    }
-
-    const render_timing = handle.updateRenderStateIfNeeded() catch |err| {
-        ghostty_log.err("core fillSnapshot render state failed session=0x{x} topRow={} err={any}", .{ @intFromPtr(handle), top_row, err });
-        return -1;
-    };
-    const dirty_rows = handle.dirtyRowCount();
-    const partial_dirty_rows = handle.partialDirtyRowCount();
-    if (log_fill_snapshot_summary) {
-        ghostty_log.debug("core fillSnapshot render state ready session=0x{x} renderRows={} renderCols={} dirty={any} dirtyRows={} scrollUs={} renderUpdateUs={}", .{
-            @intFromPtr(handle),
-            handle.render_state.rows,
-            handle.render_state.cols,
-            handle.render_state.dirty,
-            dirty_rows,
-            render_timing.scroll_sync_ns / 1_000,
-            render_timing.render_state_update_ns / 1_000,
-        });
-    }
-
-    const full_render_rebuild = handle.render_state.dirty == .full;
-    const full_rebuild = !handle.serialized_metadata_valid;
-    var snapshot_metadata = handle.buildSnapshotMetadata(full_render_rebuild);
-    handle.prepareKittyImages(full_rebuild, full_render_rebuild) catch |err| {
-        ghostty_log.err("core fillSnapshot kitty prepare failed session=0x{x} err={any}", .{ @intFromPtr(handle), err });
-        return -1;
-    };
-    if (handle.kittySectionIncluded()) {
-        snapshot_metadata.flags |= snapshot_metadata_images;
-    }
-    const required_bytes = handle.snapshotRequiredBytes(&snapshot_metadata) catch |err| {
-        ghostty_log.err("core fillSnapshot size failed session=0x{x} topRow={} err={any}", .{ @intFromPtr(handle), top_row, err });
-        return -1;
-    };
-    const required_i32 = std.math.cast(i32, required_bytes) orelse return -1;
-    if (log_fill_snapshot_summary) {
-        ghostty_log.debug("core fillSnapshot required session=0x{x} required={} capacity={} metadataFlags=0x{x}", .{ @intFromPtr(handle), required_bytes, out.len, snapshot_metadata.flags });
-    }
-    if (out.len < required_bytes) {
-        ghostty_log.warn("core fillSnapshot buffer too small session=0x{x} topRow={} required={} capacity={}", .{ @intFromPtr(handle), top_row, required_bytes, out.len });
-        return required_i32;
-    }
-
-    const snapshot_flags: u32 = switch (handle.render_state.dirty) {
-        .full => snapshot_flag_full_rebuild,
-        else => 0,
-    };
-    const snapshot_serialize_start_ns = nanoTimestamp();
-    var writer = BufferWriter.init(out);
-    writer.writeU32(snapshot_magic) catch return -1;
-    writer.writeI32(top_row) catch return -1;
-    writer.writeU32(handle.render_state.rows) catch return -1;
-    writer.writeU32(handle.render_state.cols) catch return -1;
-    writer.writeU32(snapshot_flags) catch return -1;
-    writer.writeU32(partial_dirty_rows) catch return -1;
-    writer.writeU32(snapshot_metadata.flags) catch return -1;
-
-    if ((snapshot_metadata.flags & snapshot_metadata_palette) != 0) {
-        writeSnapshotPalette(&writer, snapshot_metadata.palette[0..]) catch return -1;
-    }
-    if ((snapshot_metadata.flags & snapshot_metadata_render) != 0) {
-        writeSnapshotRenderMetadata(&writer, snapshot_metadata.render) catch return -1;
-    }
-    if ((snapshot_metadata.flags & snapshot_metadata_mode_bits) != 0) {
-        writer.writeU32(snapshot_metadata.mode_bits) catch return -1;
-    }
-
-    const row_data = handle.render_state.row_data.slice();
-    if (handle.render_state.dirty == .partial) {
-        for (row_data.items(.dirty), 0..) |dirty, row_index| {
-            if (!dirty) {
-                continue;
-            }
-
-            writer.writeU32(std.math.cast(u32, row_index) orelse return -1) catch return -1;
-        }
-    }
-
-    const row_rows = row_data.items(.raw);
-    const row_pins = row_data.items(.pin);
-    const row_cells = row_data.items(.cells);
-    if (row_rows.len < handle.render_state.rows or row_pins.len < handle.render_state.rows or row_cells.len < handle.render_state.rows) {
-        ghostty_log.err("core fillSnapshot row data mismatch session=0x{x} renderRows={} rawRows={} pinRows={} cellRows={}", .{
-            @intFromPtr(handle),
-            handle.render_state.rows,
-            row_rows.len,
-            row_pins.len,
-            row_cells.len,
-        });
-        return -1;
-    }
-    for (0..handle.render_state.rows) |row_index| {
-        if (!handle.shouldSerializeRow(row_index)) {
-            continue;
-        }
-
-        while (writer.offset % 8 != 0) {
-            writer.writeU8(0) catch return -1;
-        }
-
-        handle.writeSnapshotRow(&writer, row_index) catch return -1;
-    }
-    if ((snapshot_metadata.flags & snapshot_metadata_selection) != 0) {
-        while (writer.offset % 8 != 0) {
-            writer.writeU8(0) catch return -1;
-        }
-        handle.writeSnapshotSelection(&writer) catch return -1;
-    }
-    if ((snapshot_metadata.flags & snapshot_metadata_images) != 0) {
-        while (writer.offset % 8 != 0) {
-            writer.writeU8(0) catch return -1;
-        }
-        handle.writeKittyImages(&writer) catch return -1;
-    }
-
-    const snapshot_serialize_ns = elapsedNanos(snapshot_serialize_start_ns);
-    handle.commitSerializedMetadata(&snapshot_metadata) catch |err| {
-        ghostty_log.err("core fillSnapshot metadata commit failed session=0x{x} err={any}", .{ @intFromPtr(handle), err });
-        return -1;
-    };
-    handle.logSnapshotPerfIfNeeded(top_row, required_bytes, dirty_rows, render_timing, snapshot_serialize_ns);
-    handle.clearRenderStateDirty();
-    return required_i32;
-}
-
 fn fillViewportLinksCurrentViewport(handle: *Session, out: []u8) i32 {
-    const render_timing = handle.updateRenderStateIfNeeded() catch |err| {
-        ghostty_log.err("core fillViewportLinks render state failed session=0x{x} topRow={} err={any}", .{
-            @intFromPtr(handle),
-            handle.viewport_top_row,
-            err,
-        });
-        return -1;
-    };
-    _ = render_timing;
-
+    // Viewport links are assembled from the RenderState prepared by the
+    // preceding prepare_scene_frame on the same worker turn. They must not
+    // trigger a second RenderState update or consume dirty flags independently.
     const string_table_bytes = handle.buildViewportLinkScratch() catch |err| {
         ghostty_log.err("core fillViewportLinks build failed session=0x{x} topRow={} err={any}", .{
             @intFromPtr(handle),
@@ -4128,6 +4822,8 @@ fn fillViewportLinksCurrentViewport(handle: *Session, out: []u8) i32 {
         writer.writeU32(record.end_column_exclusive) catch return -1;
         writer.writeU32(record.string_offset) catch return -1;
         writer.writeU32(record.string_length) catch return -1;
+        writer.writeU32(record.flags) catch return -1;
+        writer.writeU32(record.underline_color) catch return -1;
     }
     for (handle.scratch_viewport_link_strings.items) |entry| {
         writer.writeBytes(entry.uri) catch return -1;
@@ -4136,28 +4832,135 @@ fn fillViewportLinksCurrentViewport(handle: *Session, out: []u8) i32 {
     return required_i32;
 }
 
+/// Resolve the synthetic OSC 8 underline for the start cell of a link segment.
+/// Matches the legacy Canvas overlay: cells with a real underline are skipped, otherwise
+/// the cell's foreground colour (with bold/blink brightening) is resolved against the palette.
+fn osc8UnderlineForCell(
+    pin: ghostty.Pin,
+    raw_cell: ghostty.Cell,
+    palette: *const [termux_palette_len]u32,
+) struct { flags: u32, color: u32 } {
+    const effective_style: ghostty.Style = if (raw_cell.hasStyling()) pin.style(&raw_cell) else .{};
+    const encoded = encodeTermuxStyle(raw_cell, effective_style);
+    const effect = @as(u16, @truncate(encoded));
+    if ((effect & text_style_underline) != 0) {
+        return .{ .flags = viewport_link_flag_skip_underline, .color = 0 };
+    }
+    if ((encoded & (1 << 9)) != 0) {
+        const color = 0xFF000000 | @as(u32, @intCast((encoded >> 40) & 0x00FFFFFF));
+        return .{ .flags = 0, .color = color };
+    }
+    var index: u32 = @intCast((encoded >> 40) & 0x1FF);
+    if ((effect & (text_style_bold | text_style_blink)) != 0 and index < 8) {
+        index += 8;
+    }
+    if (index >= palette.len) {
+        return .{ .flags = 0, .color = palette[termux_default_foreground] };
+    }
+    return .{ .flags = 0, .color = palette[index] };
+}
+
+/// Fill a fixed-size direct buffer with lightweight live state for overlays, selection
+/// handles and diagnostics. O(1) in grid size: only a 259-entry palette plus scalar fields.
+/// Returns `live_state_bytes` on success, `live_state_bytes` when the buffer is too small
+/// (matching the grow-and-retry fill protocol), or -1 on error.
+pub export fn termux_ghostty_session_fill_live_state(
+    session: ?*Session,
+    buffer: ?[*]u8,
+    capacity: usize,
+) i32 {
+    const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
+    const out_ptr = buffer orelse return -1;
+    const out = out_ptr[0..capacity];
+    if (out.len < live_state_bytes) {
+        return @intCast(live_state_bytes);
+    }
+
+    const screen = handle.terminal.screens.active;
+    var writer = BufferWriter.init(out[0..live_state_bytes]);
+    writer.writeU32(live_state_magic) catch return -1;
+    writer.writeU32(live_state_version) catch return -1;
+    writer.writeI32(handle.viewport_top_row) catch return -1;
+    writer.writeU32(@intCast(if (handle.render_state.rows != 0) handle.render_state.rows else handle.terminal.rows)) catch return -1;
+    writer.writeU32(@intCast(if (handle.render_state.cols != 0) handle.render_state.cols else handle.terminal.cols)) catch return -1;
+    writer.writeI32(std.math.cast(i32, handle.activeTranscriptRows()) orelse std.math.maxInt(i32)) catch return -1;
+
+    writer.writeU64(handle.selection_revision) catch return -1;
+    var selection_flags: u32 = 0;
+    var anchor_col: i32 = -1;
+    var anchor_row: i32 = -1;
+    var focus_col: i32 = -1;
+    var focus_row: i32 = -1;
+    if (screen.selection) |sel| {
+        selection_flags |= live_state_selection_flag_present;
+        if (sel.rectangle) selection_flags |= live_state_selection_flag_rectangle;
+        switch (sel.order(screen)) {
+            .forward, .mirrored_forward => {},
+            .reverse, .mirrored_reverse => selection_flags |= live_state_selection_flag_reversed,
+        }
+        const start_point = screen.pages.pointFromPin(.screen, sel.start());
+        const end_point = screen.pages.pointFromPin(.screen, sel.end());
+        if (start_point != null and end_point != null) {
+            selection_flags |= live_state_selection_flag_has_endpoints;
+            const history = std.math.cast(i32, handle.activeTranscriptRows()) orelse std.math.maxInt(i32);
+            const start_coord = start_point.?.screen;
+            const end_coord = end_point.?.screen;
+            anchor_col = @intCast(start_coord.x);
+            anchor_row = (std.math.cast(i32, start_coord.y) orelse std.math.maxInt(i32)) - history;
+            focus_col = @intCast(end_coord.x);
+            focus_row = (std.math.cast(i32, end_coord.y) orelse std.math.maxInt(i32)) - history;
+        }
+    }
+    writer.writeU32(selection_flags) catch return -1;
+    writer.writeU32(handle.selectionGestureState()) catch return -1;
+    writer.writeI32(anchor_col) catch return -1;
+    writer.writeI32(anchor_row) catch return -1;
+    writer.writeI32(focus_col) catch return -1;
+    writer.writeI32(focus_row) catch return -1;
+    writer.writeU64(handle.last_frame_placements_generation +% handle.kitty_inventory_generation) catch return -1;
+
+    var palette: [termux_palette_len]u32 = undefined;
+    fillPalette(&palette, handle);
+    for (palette) |color| {
+        writer.writeU32(color) catch return -1;
+    }
+    return @intCast(writer.offset);
+}
+
 pub export fn termux_ghostty_session_get_columns(session: ?*const Session) i32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return @intCast(handle.terminal.cols);
 }
 
 pub export fn termux_ghostty_session_get_rows(session: ?*const Session) i32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return @intCast(handle.terminal.rows);
 }
 
 pub export fn termux_ghostty_session_get_active_rows(session: ?*const Session) i32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return std.math.cast(i32, handle.activeRows()) orelse std.math.maxInt(i32);
 }
 
 pub export fn termux_ghostty_session_get_active_transcript_rows(session: ?*const Session) i32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return std.math.cast(i32, handle.activeTranscriptRows()) orelse std.math.maxInt(i32);
 }
 
 pub export fn termux_ghostty_session_get_mode_bits(session: ?*const Session) u32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.modeBits();
 }
 
@@ -4166,6 +4969,8 @@ pub export fn termux_ghostty_session_get_mode_bits(session: ?*const Session) u32
 /// DECRST 2026. Clearing an inactive hold is a no-op.
 pub export fn termux_ghostty_session_clear_synchronized_output(session: ?*Session) void {
     const handle = session orelse return;
+    handle.lock();
+    defer handle.unlock();
     if (!handle.terminal.modes.get(.synchronized_output)) return;
     handle.terminal.modes.set(.synchronized_output, false);
     handle.markRenderStateDirty();
@@ -4176,6 +4981,8 @@ pub export fn termux_ghostty_session_clear_synchronized_output(session: ?*Sessio
 /// every request, so the host needs the repeats and not only the edge.
 pub export fn termux_ghostty_session_take_synchronized_output_set(session: ?*Session) bool {
     const handle = session orelse return false;
+    handle.lock();
+    defer handle.unlock();
     const pending = handle.synchronized_output_set_pending;
     handle.synchronized_output_set_pending = false;
     return pending;
@@ -4183,26 +4990,36 @@ pub export fn termux_ghostty_session_take_synchronized_output_set(session: ?*Ses
 
 pub export fn termux_ghostty_session_get_cursor_row(session: ?*const Session) i32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.cursorRow();
 }
 
 pub export fn termux_ghostty_session_get_cursor_col(session: ?*const Session) i32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.cursorCol();
 }
 
 pub export fn termux_ghostty_session_get_cursor_style(session: ?*const Session) i32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.cursorStyle();
 }
 
 pub export fn termux_ghostty_session_is_cursor_visible(session: ?*const Session) bool {
     const handle = session orelse return false;
+    handle.lock();
+    defer handle.unlock();
     return handle.cursorVisible();
 }
 
 pub export fn termux_ghostty_session_is_reverse_video(session: ?*const Session) bool {
     const handle = session orelse return false;
+    handle.lock();
+    defer handle.unlock();
     return handle.reverseVideo();
 }
 
@@ -4211,38 +5028,52 @@ pub export fn termux_ghostty_session_is_reverse_video(session: ?*const Session) 
 /// give the override precedence over the configured colour.
 pub export fn termux_ghostty_session_get_cursor_override_color(session: ?*const Session) u32 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     const override = handle.terminal.colors.cursor.override orelse return 0;
     return rgbToArgb(override);
 }
 
 pub export fn termux_ghostty_session_is_alternate_buffer_active(session: ?*const Session) bool {
     const handle = session orelse return false;
+    handle.lock();
+    defer handle.unlock();
     return handle.alternateBufferActive();
 }
 
 pub export fn termux_ghostty_session_get_progress_state(session: ?*const Session) i32 {
     const handle = session orelse return @backingInt(ProgressState.none);
+    handle.lock();
+    defer handle.unlock();
     return @backingInt(handle.progress_state);
 }
 
 pub export fn termux_ghostty_session_get_progress_value(session: ?*const Session) i32 {
     const handle = session orelse return -1;
+    handle.lock();
+    defer handle.unlock();
     return handle.progress_value;
 }
 
 pub export fn termux_ghostty_session_get_progress_generation(session: ?*const Session) u64 {
     const handle = session orelse return 0;
+    handle.lock();
+    defer handle.unlock();
     return handle.progress_generation;
 }
 
 pub export fn termux_ghostty_session_clear_progress(session: ?*Session) void {
     const handle = session orelse return;
+    handle.lock();
+    defer handle.unlock();
     handle.clearProgress();
     handle.progress_changed = false;
 }
 
 pub export fn termux_ghostty_session_consume_notification_title(session: ?*Session) ?[*:0]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     const title = handle.consumeNotificationTitle() orelse return null;
     ghostty_log.debug("core consumeNotificationTitle session=0x{x} bytes={}", .{ @intFromPtr(handle), title.len });
     return title.ptr;
@@ -4250,6 +5081,8 @@ pub export fn termux_ghostty_session_consume_notification_title(session: ?*Sessi
 
 pub export fn termux_ghostty_session_consume_notification_body(session: ?*Session) ?[*:0]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     const body = handle.consumeNotificationBody() orelse return null;
     ghostty_log.debug("core consumeNotificationBody session=0x{x} bytes={}", .{ @intFromPtr(handle), body.len });
     return body.ptr;
@@ -4257,6 +5090,8 @@ pub export fn termux_ghostty_session_consume_notification_body(session: ?*Sessio
 
 pub fn termux_ghostty_session_consume_title(session: ?*Session) ?[:0]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     const title = handle.consumeTitle();
     if (title) |owned| {
         ghostty_log.debug("core consumeTitle session=0x{x} bytes={}", .{ @intFromPtr(handle), owned.len });
@@ -4266,6 +5101,8 @@ pub fn termux_ghostty_session_consume_title(session: ?*Session) ?[:0]u8 {
 
 pub fn termux_ghostty_session_consume_clipboard_text(session: ?*Session) ?[:0]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     const text = handle.consumeClipboard();
     if (text) |owned| {
         ghostty_log.debug("core consumeClipboard session=0x{x} bytes={}", .{ @intFromPtr(handle), owned.len });
@@ -4275,6 +5112,8 @@ pub fn termux_ghostty_session_consume_clipboard_text(session: ?*Session) ?[:0]u8
 
 pub fn termux_ghostty_session_consume_pwd(session: ?*Session) ?[:0]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     const url = handle.consumePwd();
     if (url) |owned| {
         ghostty_log.debug("core consumePwd session=0x{x} bytes={}", .{ @intFromPtr(handle), owned.len });
@@ -4418,6 +5257,8 @@ pub fn termux_ghostty_session_get_selected_text(
     trim: bool,
 ) ?[:0]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     return handle.selectedText(start_column, start_row, end_column, end_row, trim);
 }
 
@@ -4427,6 +5268,8 @@ pub fn termux_ghostty_session_get_word_at_location(
     row: i32,
 ) ?[:0]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     return handle.wordAtLocation(column, row);
 }
 
@@ -4436,6 +5279,8 @@ pub fn termux_ghostty_session_get_transcript_text(
     trim: bool,
 ) ?[:0]u8 {
     const handle = session orelse return null;
+    handle.lock();
+    defer handle.unlock();
     return handle.transcriptText(join_lines, trim);
 }
 
@@ -4724,7 +5569,7 @@ fn appendCodepointUtf16(list: *std.ArrayListUnmanaged(u16), alloc: std.mem.Alloc
     try list.append(alloc, @intCast(0xDC00 + (scalar & 0x3FF)));
 }
 
-fn snapshotCellWidth(cell: ghostty.Cell) u8 {
+fn cellDisplayWidth(cell: ghostty.Cell) u8 {
     return switch (cell.wide) {
         .wide => 2,
         .spacer_tail, .spacer_head => 0,
@@ -4813,7 +5658,7 @@ fn encodeBackgroundColor(cell: ghostty.Cell, style: ghostty.Style) u32 {
     };
 }
 
-fn fillSnapshotPalette(out: *[termux_palette_len]u32, session: *const Session) void {
+fn fillPalette(out: *[termux_palette_len]u32, session: *const Session) void {
     var index: usize = 0;
     for (session.terminal.colors.palette.current) |rgb| {
         out[index] = rgbToArgb(rgb);
@@ -4826,20 +5671,6 @@ fn fillSnapshotPalette(out: *[termux_palette_len]u32, session: *const Session) v
     out[index] = rgbToArgb(foreground);
     out[index + 1] = rgbToArgb(background);
     out[index + 2] = rgbToArgb(cursor);
-}
-
-fn writeSnapshotPalette(writer: *BufferWriter, palette: []const u32) !void {
-    for (palette) |color| {
-        try writer.writeU32(color);
-    }
-}
-
-fn writeSnapshotRenderMetadata(writer: *BufferWriter, metadata: SerializedRenderMetadata) !void {
-    try writer.writeI32(metadata.cursor_col);
-    try writer.writeI32(metadata.cursor_row);
-    try writer.writeI32(metadata.cursor_style);
-    try writer.writeU32(@intFromBool(metadata.cursor_visible));
-    try writer.writeU32(@intFromBool(metadata.reverse_video));
 }
 
 const BufferWriter = struct {
@@ -4934,6 +5765,10 @@ fn expectViewportLinks(
         const end_column_exclusive = readU32Native(buffer[0..written], &record_offset);
         const string_offset = readU32Native(buffer[0..written], &record_offset);
         const string_length = readU32Native(buffer[0..written], &record_offset);
+        const flags = readU32Native(buffer[0..written], &record_offset);
+        const underline_color = readU32Native(buffer[0..written], &record_offset);
+        try testing.expectEqual(@as(u32, 0), flags & ~@as(u32, viewport_link_flag_skip_underline));
+        _ = underline_color;
 
         try testing.expectEqual(expected.row, row);
         try testing.expectEqual(expected.start_column, start_column);
@@ -5475,155 +6310,6 @@ test "state snapshot restore rejects malformed bytes transactionally" {
         return error.OutOfMemory;
     defer native_allocator.free(transcript);
     try testing.expectEqualStrings("preserved", transcript);
-}
-
-test "kitty image deduplicates payload on scroll and re-serializes on full refresh" {
-    const session = termux_ghostty_session_create(10, 10, 100, 10, 20) orelse return error.OutOfMemory;
-    defer termux_ghostty_session_destroy(session);
-
-    const img_payload =
-        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" ++
-        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" ++
-        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" ++
-        "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-    _ = appendTestBytes(
-        session,
-        "line1\r\nline2\r\n\x1b_Ga=T,f=24,s=8,v=8,c=1,r=1;" ++ img_payload ++ "\x1b\\\r\nline4\r\nline5\r\nline6\r\nline7\r\nline8\r\nline9\r\nline10\r\nline11\r\n",
-    );
-
-    var snapshot_buf: [16384]u8 = undefined;
-
-    // 1. Initial snapshot (full rebuild)
-    const size1 = termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len);
-    try testing.expect(size1 > 0);
-    try testing.expectEqual(@as(usize, 1), session.scratch_kitty_placements.items.len);
-    const initial_row = session.scratch_kitty_placements.items[0].y;
-    try testing.expectEqual(@as(usize, 1), session.scratch_kitty_payloads.items.len);
-
-    // 2. Scroll viewport up by 1 row (-1)
-    const new_top = termux_ghostty_session_set_viewport_top_row(session, -1);
-    try testing.expectEqual(@as(i32, -1), new_top);
-
-    // Subsequent partial viewport scroll frame
-    const size2 = termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len);
-    try testing.expect(size2 > 0);
-    try testing.expectEqual(@as(usize, 1), session.scratch_kitty_placements.items.len);
-    // Viewport row updated (shifted by +1)
-    try testing.expectEqual(initial_row + 1, session.scratch_kitty_placements.items[0].y);
-    // Pixel bytes omitted (deduplicated)
-    try testing.expectEqual(@as(usize, 0), session.scratch_kitty_payloads.items.len);
-    try testing.expect(size2 < size1);
-
-    // 3. Request full snapshot refresh
-    termux_ghostty_session_request_full_snapshot_refresh(session);
-
-    // Full snapshot re-serializes pixel data
-    const size3 = termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len);
-    try testing.expect(size3 > 0);
-    try testing.expectEqual(@as(usize, 1), session.scratch_kitty_placements.items.len);
-    try testing.expectEqual(@as(usize, 1), session.scratch_kitty_payloads.items.len);
-}
-
-fn repeatComptime(comptime s: []const u8, comptime n: usize) *const [s.len * n]u8 {
-    comptime {
-        var buf: [s.len * n]u8 = undefined;
-        for (0..n) |i| @memcpy(buf[i * s.len ..][0..s.len], s);
-        const final = buf;
-        return &final;
-    }
-}
-
-fn findKittyPlacement(session: *Session, image_id: u32) ?SnapshotImagePlacement {
-    for (session.scratch_kitty_placements.items) |p| {
-        if (p.image_id == image_id) return p;
-    }
-    return null;
-}
-
-fn findKittyPayload(session: *Session, image_id: u32) ?SnapshotImagePayload {
-    for (session.scratch_kitty_payloads.items) |p| {
-        if (p.image_id == image_id) return p;
-    }
-    return null;
-}
-
-test "kitty two images: both serialized, then both deduped on scroll, then new image resends" {
-    const session = termux_ghostty_session_create(10, 10, 100, 10, 20) orelse return error.OutOfMemory;
-    defer termux_ghostty_session_destroy(session);
-
-    const payload_a = comptime repeatComptime("A", 256);
-    const payload_b = comptime repeatComptime("/w8P", 64);
-    const payload_c = comptime repeatComptime("Q1ND", 64);
-    _ = appendTestBytes(
-        session,
-        "l1\r\nl2\r\n\x1b_Ga=T,i=11,f=24,s=8,v=8,c=1,r=1;" ++ payload_a ++ "\x1b\\\r\nl4\r\n" ++
-            "\x1b_Ga=T,i=12,f=24,s=8,v=8,c=1,r=1;" ++ payload_b ++ "\x1b\\\r\nl6\r\nl7\r\nl8\r\nl9\r\nl10\r\nl11\r\n",
-    );
-
-    var snapshot_buf: [32768]u8 = undefined;
-
-    // 1. Full snapshot: both images serialized with payload records.
-    try testing.expect(termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len) > 0);
-    try testing.expectEqual(@as(usize, 2), session.scratch_kitty_placements.items.len);
-    try testing.expect(findKittyPayload(session, 11) != null);
-    try testing.expect(findKittyPayload(session, 12) != null);
-
-    // 2. Scroll by -1: both still present, both deduped.
-    try testing.expectEqual(@as(i32, -1), termux_ghostty_session_set_viewport_top_row(session, -1));
-    try testing.expect(termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len) > 0);
-    try testing.expectEqual(@as(usize, 2), session.scratch_kitty_placements.items.len);
-    try testing.expectEqual(@as(usize, 0), session.scratch_kitty_payloads.items.len);
-
-    // 3. Transmit a third image while A and B are still visible: only C is resent.
-    _ = appendTestBytes(
-        session,
-        "\x1b_Ga=T,i=13,f=24,s=8,v=8,c=1,r=1;" ++ payload_c ++ "\x1b\\\r\n",
-    );
-    _ = termux_ghostty_session_set_viewport_top_row(session, -1);
-    try testing.expect(termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len) > 0);
-    try testing.expectEqual(@as(usize, 3), session.scratch_kitty_placements.items.len);
-    try testing.expectEqual(@as(usize, 1), session.scratch_kitty_payloads.items.len);
-    try testing.expect(findKittyPayload(session, 13) != null);
-}
-
-test "kitty two images: image re-entering viewport after being scrolled out is resent" {
-    const session = termux_ghostty_session_create(10, 10, 100, 10, 20) orelse return error.OutOfMemory;
-    defer termux_ghostty_session_destroy(session);
-
-    const payload_a = comptime repeatComptime("A", 256);
-    const payload_b = comptime repeatComptime("/w8P", 64);
-    _ = appendTestBytes(
-        session,
-        "l1\r\nl2\r\nl3\r\n\x1b_Ga=T,i=11,f=24,s=8,v=8,c=1,r=1;" ++ payload_a ++ "\x1b\\\r\nl5\r\n" ++
-            "\x1b_Ga=T,i=12,f=24,s=8,v=8,c=1,r=1;" ++ payload_b ++ "\x1b\\\r\n",
-    );
-    var i: usize = 0;
-    while (i < 30) : (i += 1) _ = appendTestBytes(session, "x\r\n");
-
-    var snapshot_buf: [32768]u8 = undefined;
-    try testing.expect(termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len) > 0);
-    try testing.expectEqual(@as(usize, 0), session.scratch_kitty_placements.items.len);
-
-    // Scroll up one row at a time until only B is visible, then until A re-enters.
-    var k: i32 = 0;
-    var saw_b_only = false;
-    var a_entered = false;
-    while (k > -60) {
-        k -= 1;
-        _ = termux_ghostty_session_set_viewport_top_row(session, k);
-        try testing.expect(termux_ghostty_session_fill_snapshot_current_viewport(session, snapshot_buf[0..].ptr, snapshot_buf.len) > 0);
-        const a = findKittyPlacement(session, 11);
-        const b = findKittyPlacement(session, 12);
-        if (a == null and b != null) saw_b_only = true;
-        if (a != null) {
-            try testing.expect(saw_b_only);
-            try testing.expect(findKittyPayload(session, 11) != null);
-            a_entered = true;
-            break;
-        }
-    }
-    try testing.expect(saw_b_only);
-    try testing.expect(a_entered);
 }
 
 fn transmitBlankKittyImage(session: *Session, id: u32, w: u32, h: u32, cols: u32, rows: u32) !void {

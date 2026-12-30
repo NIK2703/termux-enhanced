@@ -12,6 +12,8 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -37,9 +39,9 @@ final class GhosttySessionWorker extends Thread {
     private static final int MSG_RESET = 3;
     private static final int MSG_SHUTDOWN = 4;
     private static final int MSG_APPEND_DIRECT = 5;
-    private static final int MSG_BUILD_SNAPSHOT = 6;
+    private static final int MSG_BUILD_FRAME = 6;
     private static final int MSG_VIEWPORT_SCROLL = 7;
-    private static final int MSG_REQUEST_FULL_SNAPSHOT_REFRESH = 8;
+    private static final int MSG_REQUEST_FULL_FRAME_REFRESH = 8;
     private static final int MSG_MOUSE_EVENT = 9;
     private static final int MSG_PROGRESS_TIMEOUT = 10;
     private static final int MSG_APPLY_COLOR_SCHEME = 11;
@@ -70,6 +72,22 @@ final class GhosttySessionWorker extends Thread {
     private static final int MSG_SELECTION_MOVE_ENDPOINT_END = 36;
     private static final int MSG_SET_DEFAULT_CURSOR_STYLE = 37;
     private static final int MSG_SET_DEFAULT_CURSOR_BLINK = 38;
+    private static final int MSG_SET_RENDERER_LAYOUT = 39;
+    private static final int MSG_SET_RENDERER_FONTS = 40;
+    private static final int MSG_SET_RENDERER_CONFIG = 41;
+    private static final int MSG_SET_RENDERER_VISIBLE = 42;
+    private static final int MSG_SCENE_DROP_RETRY = 43;
+
+    /** Worker-local publication reasons; native scene dirty tracking is authoritative for cells. */
+    private static final int REASON_APPEND = 1;
+    private static final int REASON_APPEND_DIRECT = 1 << 1;
+    private static final int REASON_RESIZE = 1 << 2;
+    private static final int REASON_RESET = 1 << 3;
+    private static final int REASON_VIEWPORT_SCROLL = 1 << 4;
+    private static final int REASON_COLOR_SCHEME = 1 << 5;
+    private static final int REASON_CURSOR_BLINK = 1 << 6;
+    private static final int REASON_STATE_RESTORE = 1 << 7;
+    private static final int REASON_SELECTION = 1 << 8;
     /** Lower bound between Kitty animation ticks; avoids a busy loop on a zero-delay result. */
     private static final long MIN_ANIMATION_TICK_DELAY_MILLIS = 8;
     /** Upper bound so a wrong native delay cannot park the timer for long. */
@@ -77,26 +95,32 @@ final class GhosttySessionWorker extends Thread {
     static final int SCROLL_ROUTE_VIEWPORT = GhosttyScrollEvent.ROUTE_VIEWPORT;
     static final int SCROLL_ROUTE_KEYS = GhosttyScrollEvent.ROUTE_KEYS;
     static final int SCROLL_ROUTE_MOUSE = GhosttyScrollEvent.ROUTE_MOUSE;
-    private static final long SNAPSHOT_INTERVAL_MILLIS = 16; // ~60fps
+    private static final long FRAME_INTERVAL_MILLIS = 16; // ~60fps
     /** Safety timeout for DECSET 2026, same bound as Ghostty's sync_reset_ms. */
     private static final long SYNC_OUTPUT_TIMEOUT_MILLIS = 1000;
     private static final int MAX_APPEND_BYTES_PER_SLICE = 64 * 1024;
     private static final long MAX_APPEND_TIME_MILLIS = 8;
     private static final int PERF_LOG_INTERVAL_FRAMES = 120;
-    private static final long SLOW_SNAPSHOT_BUILD_NANOS = 8_000_000L;
+    private static final long SLOW_FRAME_BUILD_NANOS = 8_000_000L;
     private static final long PROGRESS_TIMEOUT_MILLIS = 15_000L;
     private static final long COMPRESSION_IDLE_MILLIS = 250L;
     private static final long COMPRESSION_STEP_MILLIS = 1L;
-    private static final String TRACE_TAG = "TylTerminalTrace";
-    private static final long VERIFY_INTERVAL_MILLIS = 100L;
-    private static final long VERIFY_MISMATCH_LOG_INTERVAL_MILLIS = 250L;
-    private static final long VERIFY_STATS_INTERVAL_MILLIS = 5_000L;
-    private static final int VERIFY_MAX_LOGGED_ROWS = 10;
-    private static final int VERIFY_MAX_LOGGED_DIRTY_ROWS = 20;
-    private static final int VERIFY_MAX_TEXT_CHARS = 60;
+
 
     private final TerminalSession mSession;
     private final GhosttyTerminalContent mContent;
+    /** S2 renderer publications; worker-thread owned after startup, guarded by this. */
+    private TerminalLayout mRendererLayout;
+    private TerminalRendererConfig mRendererConfig;
+    private boolean mRendererVisible = true;
+    private TerminalFontSet mRendererFontSet;
+    private TerminalFontSet mAppliedRendererFontSet;
+    private int mAppliedRendererFontPixelSize;
+    /** S4 scene presenter lifecycle; worker-thread owned. */
+    private boolean mSceneAttached;
+    private int mSceneColumns;
+    private int mSceneRows;
+    private boolean mSceneUnsupported;
     private final ByteQueue mQueue;
     private final Handler mMainThreadHandler;
     private final Osc99Scanner mOsc99Scanner;
@@ -109,14 +133,15 @@ final class GhosttySessionWorker extends Thread {
 
     private volatile long mSshShellHandle = 0L;
 
-    private final AtomicReference<ScreenSnapshot> mPublishedSnapshot = new AtomicReference<>();
-    private final AtomicReference<FrameDelta> mPublishedFrameDelta = new AtomicReference<>();
-    private final ScreenSnapshot mSnapshotA = new ScreenSnapshot();
-    private final ScreenSnapshot mSnapshotB = new ScreenSnapshot();
-    private final ViewportLinkSnapshot mViewportLinksA = new ViewportLinkSnapshot();
-    private final ViewportLinkSnapshot mViewportLinksB = new ViewportLinkSnapshot();
-    private ScreenSnapshot mCurrentStaging = mSnapshotA;
-    private ViewportLinkSnapshot mCurrentViewportLinkStaging = mViewportLinksA;
+    /** Immutable lightweight publications read by the main thread after notifyFrameAvailable(). */
+    private volatile TerminalLiveState mPublishedLiveState = TerminalLiveState.empty();
+    private volatile ViewportLinkSnapshot mPublishedViewportLinks = new ViewportLinkSnapshot();
+    private volatile PromptMarksSnapshot mPublishedPromptMarks = PromptMarksSnapshot.empty();
+    /** Worker-owned scratch direct buffers for native fills. */
+    private final ByteBuffer mLiveStateBuffer =
+        ByteBuffer.allocateDirect(TerminalLiveState.BUFFER_BYTES).order(ByteOrder.nativeOrder());
+    private final ByteBuffer mViewportLinkBuffer =
+        ByteBuffer.allocateDirect(ViewportLinkSnapshot.DEFAULT_CAPACITY_BYTES).order(ByteOrder.nativeOrder());
 
     private static final int[] EMPTY_INTS = new int[0];
 
@@ -135,7 +160,6 @@ final class GhosttySessionWorker extends Thread {
     private int mPromptMarksSnapshotScreenRows;
     private long mPromptMarksSnapshotGeneration = -1L;
 
-    private final FramePublicationGate mFramePublicationGate = new FramePublicationGate();
     private final AtomicBoolean mAppendMessageQueued = new AtomicBoolean(false);
     private final AtomicInteger mPendingFrameReasonFlags = new AtomicInteger(0);
 
@@ -146,14 +170,10 @@ final class GhosttySessionWorker extends Thread {
     private int mCurrentCellWidthPixels;
     private int mCurrentCellHeightPixels;
     private int mCurrentTopRow;
-    private long mLastSnapshotTime;
+    private long mLastFrameTime;
     private volatile long mPublishedFrameCount;
     private final Object mContentRevisionLock = new Object();
     private long mContentRevision;
-    private long mSnapshotBuildTotalNanos;
-
-    /** Background colour of the most recently published frame, for host chrome. */
-    private volatile int mLastPublishedBackgroundColor = TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND];
     private long mCoalescedBuildRequestCount;
     private long mCoalescedUiWakeupCount;
     private long mCompressionActivity;
@@ -170,16 +190,6 @@ final class GhosttySessionWorker extends Thread {
     private final java.util.Set<TerminalFuture<String>> mPendingSelectionCopies =
         java.util.Collections.newSetFromMap(new java.util.concurrent.ConcurrentHashMap<>());
 
-    // Tracing-only delta verification, see verifyPublishedFrame(). Worker thread only.
-    private RenderFrameCache mVerifyShadow;
-    private ScreenSnapshot mVerifyFull;
-    private long mVerifyLastMillis;
-    private long mVerifyMismatchLogMillis;
-    private long mVerifyStatsMillis;
-    private long mVerifyChecks;
-    private long mVerifyMismatches;
-    private long mVerifyResets;
-
     GhosttySessionWorker(
         TerminalSession session,
         GhosttyTerminalContent content,
@@ -191,6 +201,10 @@ final class GhosttySessionWorker extends Thread {
         super("GhosttyWorker-" + session.mHandle);
         mSession = session;
         mContent = content;
+        mRendererLayout = session.getTerminalLayout();
+        mRendererConfig = session.getRendererConfig();
+        mRendererVisible = session.isRendererVisible();
+        mRendererFontSet = session.getTerminalFontSet();
         mQueue = queue;
         mMainThreadHandler = mainThreadHandler;
         mOsc99Scanner = new Osc99Scanner(
@@ -305,9 +319,23 @@ final class GhosttySessionWorker extends Thread {
                             mWorkerHandler.obtainMessage(MSG_SHUTDOWN));
                     } else {
                         mCompressionActivity = mContent.getCompressionActivity();
+                        // S2: publish the current layout/fonts before the initial scene so the
+                        // renderer never starts with a stale or missing descriptor set.
+                        if (mRendererLayout != null) {
+                            mWorkerHandler.obtainMessage(MSG_SET_RENDERER_LAYOUT, mRendererLayout).sendToTarget();
+                        }
+                        if (mRendererFontSet != null) {
+                            mWorkerHandler.obtainMessage(MSG_SET_RENDERER_FONTS, mRendererFontSet).sendToTarget();
+                        }
+                        if (mRendererConfig != null) {
+                            mWorkerHandler.obtainMessage(MSG_SET_RENDERER_CONFIG, mRendererConfig).sendToTarget();
+                        }
+                        if (!mRendererVisible) {
+                            mWorkerHandler.obtainMessage(MSG_SET_RENDERER_VISIBLE, 0, 0).sendToTarget();
+                        }
                         initializeWorkerStartup(
                             mSshShellHandle != 0L,
-                            () -> mWorkerHandler.sendEmptyMessage(MSG_REQUEST_FULL_SNAPSHOT_REFRESH),
+                            () -> mWorkerHandler.sendEmptyMessage(MSG_REQUEST_FULL_FRAME_REFRESH),
                             this::registerSshOutputCallback
                         );
                     }
@@ -324,17 +352,17 @@ final class GhosttySessionWorker extends Thread {
 
     static void initializeWorkerStartup(
         boolean hasSshSession,
-        Runnable requestInitialSnapshot,
+        Runnable requestInitialFrame,
         Runnable registerSshOutputCallback
     ) {
         if (hasSshSession) {
             // Registration synchronously delivers output buffered during SSH setup. Queue that
-            // append before the initial full snapshot so the first visible frame contains it.
+            // append before the initial full scene so the first visible frame contains it.
             registerSshOutputCallback.run();
         }
         // Publish an initial frame even when the PTY is idle. Registration comes first for SSH;
         // otherwise a blank frame can win the attach race until the next resize forces a rebuild.
-        requestInitialSnapshot.run();
+        requestInitialFrame.run();
     }
 
     @Nullable
@@ -459,6 +487,71 @@ final class GhosttySessionWorker extends Thread {
 
     void reset() {
         sendWorkerMessage(MSG_RESET);
+    }
+
+    /** S2: publish a new layout without blocking the UI on worker startup. */
+    void setRendererLayout(TerminalLayout layout) {
+        if (layout == null) {
+            return;
+        }
+        synchronized (this) {
+            mRendererLayout = layout;
+            if (mWorkerHandler == null) {
+                return;
+            }
+            if (mWorkerHandler.hasMessages(MSG_SET_RENDERER_LAYOUT)) {
+                mWorkerHandler.removeMessages(MSG_SET_RENDERER_LAYOUT);
+            }
+            mWorkerHandler.obtainMessage(MSG_SET_RENDERER_LAYOUT, layout).sendToTarget();
+        }
+    }
+
+    /** S2: publish a new font descriptor set without blocking the UI on worker startup. */
+    void setRendererFonts(TerminalFontSet fontSet) {
+        if (fontSet == null) {
+            return;
+        }
+        synchronized (this) {
+            mRendererFontSet = fontSet;
+            if (mWorkerHandler == null) {
+                return;
+            }
+            if (mWorkerHandler.hasMessages(MSG_SET_RENDERER_FONTS)) {
+                mWorkerHandler.removeMessages(MSG_SET_RENDERER_FONTS);
+            }
+            mWorkerHandler.obtainMessage(MSG_SET_RENDERER_FONTS, fontSet).sendToTarget();
+        }
+    }
+
+    /** S3: publish the view-level renderer config without blocking on worker startup. */
+    void setRendererConfig(TerminalRendererConfig config) {
+        if (config == null) {
+            return;
+        }
+        synchronized (this) {
+            mRendererConfig = config;
+            if (mWorkerHandler == null) {
+                return;
+            }
+            if (mWorkerHandler.hasMessages(MSG_SET_RENDERER_CONFIG)) {
+                mWorkerHandler.removeMessages(MSG_SET_RENDERER_CONFIG);
+            }
+            mWorkerHandler.obtainMessage(MSG_SET_RENDERER_CONFIG, config).sendToTarget();
+        }
+    }
+
+    /** S3: pause/resume frame publication and animation ticks with view visibility. */
+    void setRendererVisible(boolean visible) {
+        synchronized (this) {
+            mRendererVisible = visible;
+            if (mWorkerHandler == null) {
+                return;
+            }
+            if (mWorkerHandler.hasMessages(MSG_SET_RENDERER_VISIBLE)) {
+                mWorkerHandler.removeMessages(MSG_SET_RENDERER_VISIBLE);
+            }
+            mWorkerHandler.obtainMessage(MSG_SET_RENDERER_VISIBLE, visible ? 1 : 0, 0).sendToTarget();
+        }
     }
 
     void sendInput(TerminalInputItem[] items) {
@@ -672,7 +765,7 @@ final class GhosttySessionWorker extends Thread {
     }
 
     /**
-     * Releases every worker-owned snapshot, buffer and queued message exactly once. Called
+     * Releases every worker-owned buffer and queued message exactly once. Called
      * after the worker loop exits (or when shutdown is requested before the thread started),
      * so a closed terminal session does not retain its staging buffers, payloads or messages.
      */
@@ -681,27 +774,13 @@ final class GhosttySessionWorker extends Thread {
         if (!mResourcesReleased.compareAndSet(false, true)) {
             return;
         }
-        mPublishedSnapshot.set(null);
-        mPublishedFrameDelta.set(null);
-        mSnapshotA.release();
-        mSnapshotB.release();
-        mViewportLinksA.release();
-        mViewportLinksB.release();
-        if (mVerifyShadow != null) {
-            mVerifyShadow.dispose();
-            mVerifyShadow = null;
-        }
-        if (mVerifyFull != null) {
-            mVerifyFull.release();
-            mVerifyFull = null;
-        }
+        mPublishedLiveState = TerminalLiveState.empty();
+        mPublishedViewportLinks.release();
+        mPublishedPromptMarks = PromptMarksSnapshot.empty();
         mPromptRowsScratch = EMPTY_INTS;
         mPromptRows = EMPTY_INTS;
         mPromptMarksSnapshotRows = EMPTY_INTS;
         mPromptMarksSnapshot = PromptMarksSnapshot.empty();
-        mVerifyLastMillis = 0L;
-        mVerifyMismatchLogMillis = 0L;
-        mVerifyStatsMillis = 0L;
         Handler handler;
         synchronized (this) {
             handler = mWorkerHandler;
@@ -738,8 +817,21 @@ final class GhosttySessionWorker extends Thread {
         }
     }
 
-    void requestFullSnapshotRefresh() {
-        sendWorkerMessageIfAbsent(MSG_REQUEST_FULL_SNAPSHOT_REFRESH);
+    void requestFullFrameRefresh() {
+        sendWorkerMessageIfAbsent(MSG_REQUEST_FULL_FRAME_REFRESH);
+    }
+
+    /**
+     * Cold-path notice from the native scene thread that a frame was dropped or overflowed.
+     * Coalesced and delayed by one frame interval; the native presenter bounds consecutive
+     * notifications until a successful publish so a persistent overflow cannot spin.
+     */
+    void requestSceneRetry() {
+        Handler handler = getWorkerHandler();
+        if (handler == null || handler.hasMessages(MSG_SCENE_DROP_RETRY)) {
+            return;
+        }
+        handler.sendEmptyMessageDelayed(MSG_SCENE_DROP_RETRY, FRAME_INTERVAL_MILLIS);
     }
 
     /** Re-send one image generation that the Java payload store can no longer provide. */
@@ -758,7 +850,7 @@ final class GhosttySessionWorker extends Thread {
     }
 
     /**
-     * Lock held by the UI thread across a synchronous content mutation. Snapshot builds take it
+     * Lock held by the UI thread across a synchronous content mutation. Frame builds take it
      * when they capture the revision before reading content and again when they publish. A build
      * that read the old content therefore cannot publish after the UI replaced it, and a build that
      * starts after the mutation reads the new content.
@@ -822,55 +914,31 @@ final class GhosttySessionWorker extends Thread {
         handler.obtainMessage(MSG_APPLY_COLOR_SCHEME, colors.clone()).sendToTarget();
     }
 
-    FrameDelta getPublishedFrameDelta() {
-        // The published transport snapshot aliases a mutable staging buffer. While a UI update
-        // is pending the worker cannot start another build, so that buffer is stable and safe to
-        // copy. Outside that window the buffer is recyclable and must not be handed out.
-        if (!mFramePublicationGate.isUIUpdatePending()) {
-            return null;
-        }
-        return mPublishedFrameDelta.get();
+    /** Immutable lightweight state of the last worker publication. */
+    TerminalLiveState getPublishedLiveState() {
+        return mPublishedLiveState;
     }
 
-    /**
-     * Re-delivers the current publication to the main thread without rebuilding a snapshot.
-     *
-     * <p>Lets a host that wants a frame outside the publication window read the transport
-     * snapshot safely: the read then happens inside the replay's own window.
-     */
+    ViewportLinkSnapshot getPublishedViewportLinks() {
+        return mPublishedViewportLinks;
+    }
+
+    PromptMarksSnapshot getPublishedPromptMarks() {
+        return mPublishedPromptMarks;
+    }
+
+    /** Re-deliver the current publication to the main thread without rebuilding a scene. */
     void requestFrameReplay() {
-        // A pending notification already delivers the newest publication to every reader.
-        if (mFramePublicationGate.tryScheduleUIUpdate()) {
-            postFrameAvailableToMainThread();
-        }
+        postFrameAvailableToMainThread();
     }
 
     private void postFrameAvailableToMainThread() {
-        mMainThreadHandler.post(() -> {
-            try {
-                mSession.notifyFrameAvailable();
-            } finally {
-                // A build skipped while this replay was pending must be rescheduled, or an idle
-                // session stays on the stale frame until its next output.
-                if (mFramePublicationGate.completeUIUpdate()) {
-                    Handler handler = getWorkerHandler();
-                    if (handler != null) {
-                        handler.post(() -> scheduleSnapshotBuild());
-                    }
-                }
-            }
-        });
+        mMainThreadHandler.post(mSession::notifyFrameAvailable);
     }
 
-    /**
-     * Background colour of the most recently published frame.
-     *
-     * <p>Worker-published display metadata, safe to read from any thread at any time. Reading
-     * the transport snapshot instead would be a cold read of a buffer that is only valid inside
-     * the publication window.
-     */
+    /** Background colour of the most recently published frame, for host chrome. */
     int getLastPublishedBackgroundColor() {
-        return mLastPublishedBackgroundColor;
+        return mPublishedLiveState.palette[TextStyle.COLOR_INDEX_BACKGROUND];
     }
 
     private void handleAppend() {
@@ -887,8 +955,8 @@ final class GhosttySessionWorker extends Thread {
             return;
         }
 
-        addPendingFrameReason(FrameDelta.REASON_APPEND);
-        markSnapshotDirtyAndScheduleBuild();
+        addPendingFrameReason(REASON_APPEND);
+        scheduleFrameBuild();
     }
 
     /**
@@ -916,7 +984,7 @@ final class GhosttySessionWorker extends Thread {
         long previousSelectionRevision = mContent.selectionRevision();
         int appendResult = mContent.append(buffer, offset, length);
         if (mContent.selectionRevision() != previousSelectionRevision) {
-            addPendingFrameReason(FrameDelta.REASON_SELECTION);
+            addPendingFrameReason(REASON_SELECTION);
         }
         updateCachedState();
         if (mSession.mLastKnownGhosttyTranscriptRows > previousTranscriptRows) {
@@ -985,6 +1053,188 @@ final class GhosttySessionWorker extends Thread {
         updateSynchronizedOutputHold(previousModeBits, modeBits, synchronizedOutputSet);
     }
 
+    private void handleRendererLayout(TerminalLayout layout) {
+        if (layout == null) {
+            return;
+        }
+        synchronized (this) {
+            mRendererLayout = layout;
+        }
+        int result = mContent.setRendererLayout(layout);
+        if (result != 0) {
+            GhosttyLog.warn("nativeSetLayout failed result=" + result
+                + " generation=" + layout.generation);
+        }
+        if (result == 0) {
+            scheduleFrameBuild();
+        }
+        applyRendererFontsIfNeeded();
+        if (result == 0) {
+            maybeAttachScene();
+        }
+    }
+
+    private void handleRendererConfig(TerminalRendererConfig config) {
+        if (config == null) {
+            return;
+        }
+        synchronized (this) {
+            mRendererConfig = config;
+        }
+        int result = mContent.setRendererConfig(config.configGeneration, config.backgroundAlpha);
+        if (result != 0) {
+            GhosttyLog.warn("nativeSetRendererConfig failed result=" + result
+                + " generation=" + config.configGeneration + " alpha=" + config.backgroundAlpha);
+            return;
+        }
+        scheduleFrameBuild();
+    }
+
+    private void handleRendererVisible(boolean visible) {
+        synchronized (this) {
+            mRendererVisible = visible;
+        }
+        if (!visible) {
+            cancelAnimationTick();
+            mContent.setPaused(true);
+            return;
+        }
+        mContent.setPaused(false);
+        mContent.requestFullFrameRefresh();
+        scheduleFrameBuild();
+        if (mImageAnimationEnabled) {
+            scheduleAnimationTick(0L);
+        }
+    }
+
+    private void handleRendererFonts(TerminalFontSet fontSet) {
+        if (fontSet == null) {
+            return;
+        }
+        synchronized (this) {
+            mRendererFontSet = fontSet;
+        }
+        applyRendererFontsIfNeeded();
+    }
+
+    private void applyRendererFontsIfNeeded() {
+        final TerminalLayout layout;
+        final TerminalFontSet fontSet;
+        synchronized (this) {
+            layout = mRendererLayout;
+            fontSet = mRendererFontSet;
+        }
+        if (layout == null || fontSet == null) {
+            return;
+        }
+        if (fontSet == mAppliedRendererFontSet) {
+            // setRendererLayout already resized the open faces when textSizePx changed.
+            mAppliedRendererFontPixelSize = layout.textSizePx;
+            return;
+        }
+        int result = mContent.setRendererFonts(fontSet, layout.textSizePx);
+        if (result == 0) {
+            mAppliedRendererFontSet = fontSet;
+            mAppliedRendererFontPixelSize = layout.textSizePx;
+            scheduleFrameBuild();
+            maybeAttachScene();
+        } else {
+            GhosttyLog.warn("nativeSetFonts failed result=" + result
+                + " count=" + fontSet.size() + " pixelSize=" + layout.textSizePx);
+        }
+    }
+
+    /**
+     * S4: attach the scene presenter once the native layout and fonts are published, and
+     * re-attach with fresh direct buffers whenever the terminal grid size changes.
+     */
+    private void maybeAttachScene() {
+        if (mSceneUnsupported) {
+            return;
+        }
+        final TerminalLayout layout;
+        final TerminalFontSet appliedFonts;
+        synchronized (this) {
+            layout = mRendererLayout;
+            appliedFonts = mAppliedRendererFontSet;
+        }
+        if (layout == null || appliedFonts == null || layout.columns <= 0 || layout.rows <= 0) {
+            clearSceneAttachmentOnWorker("layout or fonts unavailable");
+            return;
+        }
+        if (mSceneAttached && mSceneColumns == layout.columns && mSceneRows == layout.rows) {
+            return;
+        }
+        ByteBuffer[] buffers = createSceneBuffers(layout.columns, layout.rows);
+        int result;
+        try {
+            result = mContent.attachScene(buffers);
+        } catch (UnsatisfiedLinkError error) {
+            mSceneUnsupported = true;
+            GhosttyLog.warn("native scene entry points unavailable");
+            clearSceneAttachmentOnWorker("scene entry points unavailable");
+            return;
+        } catch (RuntimeException error) {
+            GhosttyLog.warn("scene attach failed", error);
+            clearSceneAttachmentOnWorker("scene attach exception");
+            return;
+        }
+        if (result == 0) {
+            mSceneAttached = true;
+            mSceneColumns = layout.columns;
+            mSceneRows = layout.rows;
+            scheduleFrameBuild();
+            GhosttyLog.debug("Attached CanvasScene buffers columns=" + layout.columns
+                + " rows=" + layout.rows + " slotBytes=" + buffers[0].capacity());
+        } else {
+            GhosttyLog.warn("nativeSceneAttach failed result=" + result
+                + " columns=" + layout.columns + " rows=" + layout.rows);
+            clearSceneAttachmentOnWorker("attach failed result=" + result);
+        }
+    }
+
+    /**
+     * Drop the worker-side scene attachment and request a fresh attachment on the next frame.
+     */
+    private void clearSceneAttachmentOnWorker(String reason) {
+        final boolean wasAttached = mSceneAttached;
+        mSceneAttached = false;
+        mSceneColumns = -1;
+        mSceneRows = -1;
+        try {
+            mContent.detachScene();
+        } catch (RuntimeException | UnsatisfiedLinkError error) {
+            GhosttyLog.warn("scene detach failed after " + reason, error);
+        }
+        if (wasAttached) {
+            GhosttyLog.debug("Detached CanvasScene buffers reason=" + reason);
+            scheduleFrameBuild();
+        }
+    }
+
+    private static ByteBuffer[] createSceneBuffers(int columns, int rows) {
+        final long cells = Math.min((long) columns * rows, 1_000_000L);
+        final long fillCapacity = Math.max(256L, cells * 8L + 256L);
+        final long glyphCapacity = Math.max(512L, cells * 8L + 512L);
+        final long imageCapacity = Math.max(256L, cells + 256L);
+        final long clipCapacity = 64L;
+        final long tileCapacity = Math.max(64L, rows + 64L);
+        final long totalBytes = 104L
+            + fillCapacity * 24L
+            + glyphCapacity * 44L
+            + imageCapacity * 48L
+            + clipCapacity * 16L
+            + tileCapacity * 32L;
+        final long maxSlotBytes = 32L * 1024L * 1024L;
+        final int slotBytes = (int) Math.min(maxSlotBytes,
+            Math.max(512L * 1024L, totalBytes));
+        ByteBuffer[] buffers = new ByteBuffer[3];
+        for (int i = 0; i < buffers.length; i++) {
+            buffers[i] = ByteBuffer.allocateDirect(slotBytes).order(ByteOrder.nativeOrder());
+        }
+        return buffers;
+    }
+
     private void handleResize() {
         int columns;
         int rows;
@@ -1008,37 +1258,37 @@ final class GhosttySessionWorker extends Thread {
                 return;
             }
 
-            addPendingFrameReason(FrameDelta.REASON_RESIZE);
+            addPendingFrameReason(REASON_RESIZE);
             long previousSelectionRevision = mContent.selectionRevision();
             mContent.resize(columns, rows, cellWidthPixels, cellHeightPixels);
             if (mContent.selectionRevision() != previousSelectionRevision) {
-                addPendingFrameReason(FrameDelta.REASON_SELECTION);
+                addPendingFrameReason(REASON_SELECTION);
             }
             mCurrentTopRow = mContent.getViewportTopRow();
             mCurrentCellWidthPixels = cellWidthPixels;
             mCurrentCellHeightPixels = cellHeightPixels;
         }
 
-        mContent.requestFullSnapshotRefresh();
+        mContent.requestFullFrameRefresh();
         updateCachedState();
         mPromptRowsDirty = true;
-        markSnapshotDirtyAndScheduleBuild();
+        scheduleFrameBuild();
     }
 
     private void handleReset() {
-        addPendingFrameReason(FrameDelta.REASON_RESET);
+        addPendingFrameReason(REASON_RESET);
         long previousSelectionRevision = mContent.selectionRevision();
         mOsc99Scanner.reset();
         mContent.reset();
         if (mContent.selectionRevision() != previousSelectionRevision) {
-            addPendingFrameReason(FrameDelta.REASON_SELECTION);
+            addPendingFrameReason(REASON_SELECTION);
         }
         mSelectionGeneration.incrementAndGet();
         mCurrentTopRow = 0;
         mSession.invalidateGhosttyImageState();
         cancelAnimationTick();
         mContent.applyColorScheme(TerminalColors.COLOR_SCHEME.mDefaultColors);
-        mContent.requestFullSnapshotRefresh();
+        mContent.requestFullFrameRefresh();
         updateCachedState();
         long resetEpoch = mSession.mGhosttyCommandDispatchEpoch;
         long resetStartGeneration = mSession.mGhosttyCommandStartGeneration;
@@ -1047,18 +1297,18 @@ final class GhosttySessionWorker extends Thread {
         invalidatePromptMarks(false);
         handleProgressUpdate();
         handleProgramStatusUpdate();
-        markSnapshotDirtyAndPublish();
+        buildAndPublishSceneFrame();
         mMainThreadHandler.post(mSession::onColorsChanged);
     }
 
     private void handleApplyColorScheme(int[] colors) {
-        addPendingFrameReason(FrameDelta.REASON_COLOR_SCHEME);
+        addPendingFrameReason(REASON_COLOR_SCHEME);
         mContent.applyColorScheme(colors);
         // Re-reading the scheme resets the OSC 12 cursor override on the native side, so refresh
         // the cached render state before the UI can read it.
         updateCachedState();
-        mContent.requestFullSnapshotRefresh();
-        markSnapshotDirtyAndPublish();
+        mContent.requestFullFrameRefresh();
+        buildAndPublishSceneFrame();
         mMainThreadHandler.post(mSession::onColorsChanged);
     }
 
@@ -1078,16 +1328,15 @@ final class GhosttySessionWorker extends Thread {
         }
 
         mCurrentTopRow = updatedTopRow;
-        addPendingFrameReason(FrameDelta.REASON_VIEWPORT_SCROLL);
+        addPendingFrameReason(REASON_VIEWPORT_SCROLL);
         if (selectionChanged) {
-            addPendingFrameReason(FrameDelta.REASON_SELECTION);
+            addPendingFrameReason(REASON_SELECTION);
         }
-        mFramePublicationGate.markSnapshotDirty();
         if ((mPendingFrameReasonFlags.get()
-                & ~(FrameDelta.REASON_VIEWPORT_SCROLL | FrameDelta.REASON_SELECTION)) == 0) {
-            buildAndPublishSnapshot();
+                & ~(REASON_VIEWPORT_SCROLL | REASON_SELECTION)) == 0) {
+            buildAndPublishSceneFrame();
         } else {
-            scheduleSnapshotBuild();
+            scheduleFrameBuild();
         }
     }
 
@@ -1183,17 +1432,16 @@ final class GhosttySessionWorker extends Thread {
         int updatedTopRow = mContent.scrollToPrompt(delta);
         if (updatedTopRow != mCurrentTopRow) {
             mCurrentTopRow = updatedTopRow;
-            addPendingFrameReason(FrameDelta.REASON_VIEWPORT_SCROLL);
-            mFramePublicationGate.markSnapshotDirty();
+            addPendingFrameReason(REASON_VIEWPORT_SCROLL);
         }
         if (selectionChanged) {
-            addPendingFrameReason(FrameDelta.REASON_SELECTION);
+            addPendingFrameReason(REASON_SELECTION);
         }
         int pending = mPendingFrameReasonFlags.get();
         if (pending != 0) {
-            if ((pending & ~(FrameDelta.REASON_VIEWPORT_SCROLL | FrameDelta.REASON_SELECTION)) == 0
-                    && (pending & (FrameDelta.REASON_VIEWPORT_SCROLL | FrameDelta.REASON_SELECTION)) != 0) {
-                buildAndPublishSnapshot();
+            if ((pending & ~(REASON_VIEWPORT_SCROLL | REASON_SELECTION)) == 0
+                    && (pending & (REASON_VIEWPORT_SCROLL | REASON_SELECTION)) != 0) {
+                buildAndPublishSceneFrame();
             } else {
                 publishPredrainedOutput(appendedOutput);
             }
@@ -1293,17 +1541,26 @@ final class GhosttySessionWorker extends Thread {
         } else if (result > 0) {
             drainPendingOutput();
         }
-        publishPredrainedOutput(appendedOutput);
+        // Focus changes the cursor shape even when the program does not request DECSET 1004
+        // reports and no output was queued, so always republish metadata/frame for the scene.
+        if (result >= 0) {
+            if (appendedOutput) {
+                addPendingFrameReason(REASON_APPEND);
+            }
+            publishCursorBlinkChange();
+        } else {
+            publishPredrainedOutput(appendedOutput);
+        }
     }
 
     private void publishPredrainedOutput(boolean appendedOutput) {
         if (appendedOutput) {
-            addPendingFrameReason(FrameDelta.REASON_APPEND);
+            addPendingFrameReason(REASON_APPEND);
         }
         if (mPendingFrameReasonFlags.get() == 0) {
             return;
         }
-        markSnapshotDirtyAndScheduleBuild();
+        scheduleFrameBuild();
     }
 
     private void processAppendResult(int result) {
@@ -1438,24 +1695,33 @@ final class GhosttySessionWorker extends Thread {
         handleProgressUpdate();
     }
 
-    private void handleRequestFullSnapshotRefresh() {
-        GhosttyLog.debug("Forcing full Ghostty snapshot refresh session=" + mSession.mHandle);
-        requestFullSnapshotRefreshAndPublish();
+    private void handleRequestFullFrameRefresh() {
+        GhosttyLog.debug("Forcing full Ghostty scene refresh session=" + mSession.mHandle);
+        requestFullFrameRefreshAndPublish();
     }
 
-    private void requestFullSnapshotRefreshAndPublish() {
-        mContent.requestFullSnapshotRefresh();
-        markSnapshotDirtyAndPublish();
+    private void requestFullFrameRefreshAndPublish() {
+        mContent.requestFullFrameRefresh();
+        buildAndPublishSceneFrame();
+    }
+
+    private void handleSceneDropRetry() {
+        if (!isRendererVisible()) {
+            return;
+        }
+        GhosttyLog.debug("Retrying full Ghostty scene after drop session=" + mSession.mHandle);
+        mContent.requestFullFrameRefresh();
+        buildAndPublishSceneFrame();
     }
 
     private void handleInvalidateImagePayload(int imageId, long generation) {
         mContent.invalidateImagePayload(imageId, generation);
-        markSnapshotDirtyAndScheduleBuild();
+        scheduleFrameBuild();
     }
 
     private void handleResetImagePayloads() {
         mContent.resetImagePayloads();
-        markSnapshotDirtyAndScheduleBuild();
+        scheduleFrameBuild();
     }
 
     private void handleSetImageAnimationEnabled(boolean enabled) {
@@ -1467,6 +1733,9 @@ final class GhosttySessionWorker extends Thread {
             cancelAnimationTick();
             return;
         }
+        if (!isRendererVisible()) {
+            return;
+        }
         scheduleAnimationTick(0L);
     }
 
@@ -1474,24 +1743,24 @@ final class GhosttySessionWorker extends Thread {
      * Advance the native Kitty animation clock and schedule the next tick from the delay Ghostty
      * returns. Only one tick message is ever pending: animation frames change image generations,
      * the payload path resends the new frame, and the normal publication gate decides whether a
-     * snapshot goes out (synchronized output keeps intermediate frames back).
+     * scene goes out (synchronized output keeps intermediate frames back).
      */
     private void handleAnimationTick() {
         mAnimationTickScheduled = false;
-        if (!mImageAnimationEnabled) {
+        if (!mImageAnimationEnabled || !isRendererVisible()) {
             return;
         }
         final long delay = mContent.animationTick(SystemClock.uptimeMillis());
         if (delay < 0L) {
             return;
         }
-        markSnapshotDirtyAndScheduleBuild();
+        scheduleFrameBuild();
         scheduleAnimationTick(Math.max(MIN_ANIMATION_TICK_DELAY_MILLIS,
             Math.min(delay, MAX_ANIMATION_TICK_DELAY_MILLIS)));
     }
 
     private void scheduleAnimationTick(long delayMillis) {
-        if (!mImageAnimationEnabled) {
+        if (!mImageAnimationEnabled || !isRendererVisible()) {
             return;
         }
         if (replaceWorkerMessageDelayed(MSG_ANIMATION_TICK, Math.max(0L, delayMillis))) {
@@ -1573,11 +1842,11 @@ final class GhosttySessionWorker extends Thread {
             updateCachedState();
             invalidatePromptMarks(true);
             mPendingFrameReasonFlags.set(0);
-            addPendingFrameReason(FrameDelta.REASON_STATE_RESTORE);
+            addPendingFrameReason(REASON_STATE_RESTORE);
             if (mContent.selectionRevision() != previousSelectionRevision) {
-                addPendingFrameReason(FrameDelta.REASON_SELECTION);
+                addPendingFrameReason(REASON_SELECTION);
             }
-            requestFullSnapshotRefreshAndPublish();
+            requestFullFrameRefreshAndPublish();
             mMainThreadHandler.post(() -> request.future.complete(null));
         } catch (RuntimeException error) {
             mMainThreadHandler.post(() -> request.future.completeExceptionally(error));
@@ -1594,37 +1863,32 @@ final class GhosttySessionWorker extends Thread {
         }
     }
 
-    private void markSnapshotDirtyAndScheduleBuild() {
-        mFramePublicationGate.markSnapshotDirty();
-        scheduleSnapshotBuild();
-    }
-
-    private void markSnapshotDirtyAndPublish() {
-        mFramePublicationGate.markSnapshotDirty();
-        buildAndPublishSnapshot();
-    }
-
-    private void scheduleSnapshotBuild() {
-        if (!mFramePublicationGate.isSnapshotDirty()) {
-            return;
-        }
-
+    private void scheduleFrameBuild() {
         long now = SystemClock.uptimeMillis();
-        long delay = Math.max(0, (mLastSnapshotTime + SNAPSHOT_INTERVAL_MILLIS) - now);
+        long delay = Math.max(0, (mLastFrameTime + FRAME_INTERVAL_MILLIS) - now);
 
         Handler handler = getWorkerHandler();
         if (handler == null) {
             return;
         }
-        if (handler.hasMessages(MSG_BUILD_SNAPSHOT)) {
+        if (handler.hasMessages(MSG_BUILD_FRAME)) {
             mCoalescedBuildRequestCount++;
-            handler.removeMessages(MSG_BUILD_SNAPSHOT);
+            handler.removeMessages(MSG_BUILD_FRAME);
         }
         if (delay == 0) {
-            handler.sendEmptyMessage(MSG_BUILD_SNAPSHOT);
+            handler.sendEmptyMessage(MSG_BUILD_FRAME);
             return;
         }
-        handler.sendEmptyMessageDelayed(MSG_BUILD_SNAPSHOT, delay);
+        handler.sendEmptyMessageDelayed(MSG_BUILD_FRAME, delay);
+    }
+
+    private void scheduleFrameBuildDelayed(long delayMillis) {
+        Handler handler = getWorkerHandler();
+        if (handler == null) {
+            return;
+        }
+        handler.removeMessages(MSG_BUILD_FRAME);
+        handler.sendEmptyMessageDelayed(MSG_BUILD_FRAME, Math.max(1L, delayMillis));
     }
 
     private void resetPromptMarkedRange() {
@@ -1701,7 +1965,7 @@ final class GhosttySessionWorker extends Thread {
     }
 
     /**
-     * Refills the native prompt list at most once per snapshot build. Several
+     * Refills the native prompt list at most once per frame build. Several
      * append chunks in one frame set the dirty flag, but the full iterator walk
      * happens only here.
      */
@@ -1762,19 +2026,17 @@ final class GhosttySessionWorker extends Thread {
         return mPromptMarksSnapshot;
     }
 
-    private void buildAndPublishSnapshot() {
-        // DECSET 2026: the renderer keeps the last published frame while the
-        // program redraws. Dirty stays set, so `l` (or the safety timeout)
-        // publishes one final frame instead of a series of partial ones.
-        if (isSynchronizedOutputHeld()) {
+    /**
+     * Prepare the native scene frame and publish only lightweight state for overlays and
+     * selection handles. After P8 there is no Java snapshot fallback: a scene failure is
+     * logged and retried on a bounded worker delay, never by a second renderer.
+     */
+    private void buildAndPublishSceneFrame() {
+        if (!isRendererVisible()) {
             return;
         }
-
-        if (!mFramePublicationGate.tryStartSnapshotBuild()) {
-            if (mFramePublicationGate.isUIUpdatePending()
-                && mFramePublicationGate.isSnapshotDirty()) {
-                mCoalescedBuildRequestCount++;
-            }
+        // DECSET 2026: the renderer keeps the last published frame while the program redraws.
+        if (isSynchronizedOutputHeld()) {
             return;
         }
 
@@ -1783,238 +2045,94 @@ final class GhosttySessionWorker extends Thread {
             contentRevision = mContentRevision;
         }
 
-        ScreenSnapshot stagingSnapshot = mCurrentStaging;
-        ViewportLinkSnapshot stagingViewportLinks = mCurrentViewportLinkStaging;
-        ScreenSnapshot publishedSnapshot = mPublishedSnapshot.get();
-        FrameDelta publishedFrame = mPublishedFrameDelta.get();
-        int pendingReasonFlags = mPendingFrameReasonFlags.get();
-        if (publishedSnapshot != null && publishedSnapshot != stagingSnapshot) {
-            stagingSnapshot.copyPersistentMetadataFrom(publishedSnapshot);
+        if (!mSceneAttached) {
+            GhosttyLog.warn("scene not attached; retrying session=" + mSession.mHandle);
+            maybeAttachScene();
+            scheduleFrameBuildDelayed(FRAME_INTERVAL_MILLIS);
+            return;
         }
 
+        int scenePrepareResult;
+        try {
+            scenePrepareResult = mContent.prepareSceneFrame();
+        } catch (RuntimeException | UnsatisfiedLinkError error) {
+            GhosttyLog.warn("scene prepare failed; retrying session=" + mSession.mHandle, error);
+            scheduleFrameBuildDelayed(FRAME_INTERVAL_MILLIS);
+            return;
+        }
+        if (scenePrepareResult == 1) {
+            // The presenter still holds the previous frame. Wake it and retry after a frame
+            // interval instead of busy-looping the worker.
+            mContent.requestSceneFrame();
+            scheduleFrameBuildDelayed(FRAME_INTERVAL_MILLIS);
+            return;
+        }
+        if (scenePrepareResult < 0) {
+            GhosttyLog.warn("scene prepare error result=" + scenePrepareResult
+                + " session=" + mSession.mHandle + "; retrying");
+            mContent.requestFullFrameRefresh();
+            scheduleFrameBuildDelayed(FRAME_INTERVAL_MILLIS);
+            return;
+        }
         long buildStartNanos = SystemClock.elapsedRealtimeNanos();
-        mContent.fillSnapshot(stagingSnapshot);
-        if (publishedFrame != null && pendingReasonFlags == FrameDelta.REASON_CURSOR_BLINK) {
-            stagingViewportLinks.copyContentFrom(publishedFrame.getViewportLinkSnapshot());
+        int liveBytes = mContent.fillLiveState(mLiveStateBuffer);
+        TerminalLiveState liveState = TerminalLiveState.parse(mLiveStateBuffer, liveBytes);
+        if (liveState == null) {
+            GhosttyLog.warn("live state fill failed result=" + liveBytes
+                + " session=" + mSession.mHandle + "; retrying");
+            mContent.requestSceneFrame();
+            scheduleFrameBuildDelayed(FRAME_INTERVAL_MILLIS);
+            return;
+        }
+        ViewportLinkSnapshot links;
+        if (mPendingFrameReasonFlags.get() == REASON_CURSOR_BLINK) {
+            links = mPublishedViewportLinks;
         } else {
-            mContent.fillViewportLinks(stagingViewportLinks);
+            int linkBytes = mContent.fillViewportLinks(mViewportLinkBuffer);
+            ViewportLinkSnapshot parsed = ViewportLinkSnapshot.parse(mViewportLinkBuffer, linkBytes);
+            if (parsed == null) {
+                GhosttyLog.warn("viewport links fill failed result=" + linkBytes
+                    + " session=" + mSession.mHandle);
+                links = mPublishedViewportLinks;
+            } else if (mPublishedViewportLinks.hasSameContent(parsed)) {
+                links = mPublishedViewportLinks;
+            } else {
+                links = parsed;
+            }
         }
         updatePromptMarksIfNeeded();
-        PromptMarksSnapshot stagingPromptMarks = currentPromptMarksSnapshot();
-        long buildDurationNanos = SystemClock.elapsedRealtimeNanos() - buildStartNanos;
+        PromptMarksSnapshot promptMarks = currentPromptMarksSnapshot();
 
-        mLastSnapshotTime = SystemClock.uptimeMillis();
-        if (!FramePublicationDecision.shouldPublish(
-            stagingSnapshot, stagingViewportLinks, stagingPromptMarks, publishedFrame)) {
-            mPendingFrameReasonFlags.set(0);
-            return;
-        }
-
-        FrameDelta publishedDelta;
         synchronized (mContentRevisionLock) {
             if (contentRevision != mContentRevision) {
-                // A synchronous UI mutation replaced the backend content while this snapshot was
-                // being built. Publishing it now would overwrite the newer frame with the old
-                // grid; keep the pending reasons and rebuild from the current content instead.
-                markSnapshotDirtyAndScheduleBuild();
+                // A synchronous UI mutation replaced the backend content while this publication
+                // was being built; release the prepared frame and rebuild from current content.
+                mContent.requestSceneFrame();
+                scheduleFrameBuild();
                 return;
             }
-
-            mPublishedFrameCount++;
-            stagingSnapshot.setFrameSequence(mPublishedFrameCount);
-            stagingViewportLinks.setFrameSequence(mPublishedFrameCount);
-            mLastPublishedBackgroundColor = stagingSnapshot.getPaletteColor(TextStyle.COLOR_INDEX_BACKGROUND);
-            mPublishedSnapshot.set(stagingSnapshot);
-            publishedDelta = new FrameDelta(
-                mPublishedFrameCount,
-                mPendingFrameReasonFlags.getAndSet(0),
-                stagingSnapshot,
-                stagingViewportLinks,
-                stagingPromptMarks
-            );
-            mPublishedFrameDelta.set(publishedDelta);
+            final long sequence = ++mPublishedFrameCount;
+            liveState.frameSequence = sequence;
+            links.setFrameSequence(sequence);
+            mPublishedLiveState = liveState;
+            mPublishedViewportLinks = links;
+            mPublishedPromptMarks = promptMarks;
+            mPendingFrameReasonFlags.set(0);
         }
 
-        // A published images section can be the first frame of an animation (or the sign that
-        // every image left). Keep exactly one tick pending while placements exist.
-        if (stagingSnapshot.hasImageSection()) {
-            if (stagingSnapshot.getImageCount() > 0) {
-                if (!mAnimationTickScheduled) {
-                    scheduleAnimationTick(0L);
-                }
-            } else {
-                cancelAnimationTick();
-            }
+        // Wake the native presenter only after the lightweight state belongs to this publication.
+        mContent.requestSceneFrame();
+        mLastFrameTime = SystemClock.uptimeMillis();
+        if (mImageAnimationEnabled && !mAnimationTickScheduled) {
+            scheduleAnimationTick(0L);
         }
-
-        mSnapshotBuildTotalNanos += buildDurationNanos;
-        logSnapshotBuildPerfIfNeeded(stagingSnapshot, buildDurationNanos);
-
-        // Tracing only. Checked once per published frame, so the disabled path costs one isLoggable call.
-        if (Log.isLoggable(TRACE_TAG, Log.DEBUG)) {
-            verifyPublishedFrame(publishedDelta);
+        long buildDurationNanos = SystemClock.elapsedRealtimeNanos() - buildStartNanos;
+        if (GhosttyLog.isEnabled() && buildDurationNanos >= SLOW_FRAME_BUILD_NANOS) {
+            GhosttyLog.warn("Worker frame perf session=" + mSession.mHandle
+                + " frame=" + mPublishedFrameCount
+                + " buildMs=" + formatDurationMillis(buildDurationNanos));
         }
-
-        // Swap staging buffers.
-        mCurrentStaging = (stagingSnapshot == mSnapshotA) ? mSnapshotB : mSnapshotA;
-        mCurrentViewportLinkStaging = (stagingViewportLinks == mViewportLinksA)
-            ? mViewportLinksB : mViewportLinksA;
-
-        if (mFramePublicationGate.tryScheduleUIUpdate()) {
-            postFrameAvailableToMainThread();
-            return;
-        }
-
-        mCoalescedUiWakeupCount++;
-    }
-
-    /**
-     * Tracing-only check that the partial frame chain rebuilds the same rows as a full native fill.
-     *
-     * <p>Every published delta is applied to a private {@link RenderFrameCache}, the way the UI applies
-     * them. A shadow with no state is seeded from a full fill of the same native state, so checking never
-     * waits for a real full frame. At most every 100 ms the shadow rows are compared with a full fill.
-     * A mismatch means a partial publication dropped a changed row.</p>
-     */
-    private void verifyPublishedFrame(FrameDelta delta) {
-        if (mVerifyShadow == null) {
-            mVerifyShadow = new RenderFrameCache();
-            mVerifyFull = new ScreenSnapshot();
-            mVerifyStatsMillis = SystemClock.uptimeMillis();
-        }
-
-        long now = SystemClock.uptimeMillis();
-        if (now - mVerifyStatsMillis >= VERIFY_STATS_INTERVAL_MILLIS) {
-            mVerifyStatsMillis = now;
-            Log.d(TRACE_TAG, "verify stats checks=" + mVerifyChecks
-                + " mismatches=" + mVerifyMismatches + " resets=" + mVerifyResets);
-        }
-
-        // An uninitialized shadow (first use, or dropped by a mismatch) is seeded from this frame now. Seeding
-        // does not wait for the compare throttle, and it only runs on (re)initialization.
-        if (!mVerifyShadow.isInitialized()) {
-            seedShadow(delta);
-            return;
-        }
-        // Every delta must reach the shadow, not only sampled ones, or the next one looks like a sequence gap.
-        if (mVerifyShadow.apply(delta) != RenderFrameCache.ApplyResult.APPLIED) {
-            // A rejected delta drops the live shadow and re-seeds it from this frame.
-            dropShadow();
-            seedShadow(delta);
-            return;
-        }
-        if (now - mVerifyLastMillis < VERIFY_INTERVAL_MILLIS) {
-            return;
-        }
-        mVerifyLastMillis = now;
-
-        // Truth is a full fill of the same native state. The real fill just cleared the dirty flags and nothing
-        // has changed since, so this fill consumes no pending changes.
-        fillTruth();
-        ScreenSnapshot shadow = mVerifyShadow.getSnapshotForRender(false, false);
-        mVerifyChecks++;
-
-        if (shadow.getTopRow() != mVerifyFull.getTopRow()
-            || shadow.getRows() != mVerifyFull.getRows()
-            || shadow.getColumns() != mVerifyFull.getColumns()) {
-            mVerifyMismatches++;
-            Log.d(TRACE_TAG, "verify SHAPE_MISMATCH seq=" + delta.getFrameSequence()
-                + " shadowTopRow=" + shadow.getTopRow() + " shadowRows=" + shadow.getRows()
-                + " shadowColumns=" + shadow.getColumns() + " truthTopRow=" + mVerifyFull.getTopRow()
-                + " truthRows=" + mVerifyFull.getRows() + " truthColumns=" + mVerifyFull.getColumns());
-            dropShadow();
-            seedFromTruth(delta);
-            return;
-        }
-
-        StringBuilder mismatchRows = new StringBuilder();
-        int mismatchCount = 0;
-        int firstMismatchRow = -1;
-        for (int row = 0; row < shadow.getRows(); row++) {
-            if (shadow.getRow(row).getContentHash() == mVerifyFull.getRow(row).getContentHash()) {
-                continue;
-            }
-            if (mismatchCount == 0) {
-                firstMismatchRow = row;
-            }
-            if (mismatchCount < VERIFY_MAX_LOGGED_ROWS) {
-                if (mismatchCount > 0) {
-                    mismatchRows.append(',');
-                }
-                mismatchRows.append(row);
-            }
-            mismatchCount++;
-        }
-        if (mismatchCount == 0) {
-            return;
-        }
-
-        // Every mismatch is counted. Only the log line is rate limited.
-        mVerifyMismatches++;
-        if (now - mVerifyMismatchLogMillis >= VERIFY_MISMATCH_LOG_INTERVAL_MILLIS) {
-            mVerifyMismatchLogMillis = now;
-            StringBuilder dirtyRows = new StringBuilder();
-            int dirtyCount = Math.min(delta.getDirtyRowCount(), VERIFY_MAX_LOGGED_DIRTY_ROWS);
-            for (int index = 0; index < dirtyCount; index++) {
-                if (index > 0) {
-                    dirtyRows.append(',');
-                }
-                dirtyRows.append(delta.getDirtyRow(index));
-            }
-            Log.d(TRACE_TAG, "verify MISMATCH seq=" + delta.getFrameSequence()
-                + " topRow=" + delta.getTopRow()
-                + " rows=" + mismatchRows
-                + " total=" + mismatchCount
-                + " reason=" + delta.getReasonFlags()
-                + " dirty=" + dirtyRows
-                + " cursorRow=" + mVerifyFull.getCursorRow()
-                + " cursorCol=" + mVerifyFull.getCursorCol());
-            Log.d(TRACE_TAG, "verify MISMATCH row=" + firstMismatchRow
-                + " shadow=\"" + excerpt(shadow.getRow(firstMismatchRow)) + "\""
-                + " truth=\"" + excerpt(mVerifyFull.getRow(firstMismatchRow)) + "\"");
-        }
-
-        // Re-seed from this frame's truth, so later divergences are caught instead of this one repeating.
-        // Nothing is requested from the real pipeline.
-        dropShadow();
-        seedFromTruth(delta);
-    }
-
-    /** Drops a live shadow. Only called while it is initialized, so the resets count matches real drops. */
-    private void dropShadow() {
-        mVerifyShadow.reset();
-        mVerifyResets++;
-    }
-
-    /** Seeds an uninitialized shadow from a fresh full fill of this frame's native state. */
-    private void seedShadow(FrameDelta delta) {
-        fillTruth();
-        seedFromTruth(delta);
-    }
-
-    /**
-     * Applies mVerifyFull, which must hold a full fill of this frame's native state, as a full rebuild with
-     * the same sequence. The next real partial frame is then contiguous with the shadow.
-     */
-    private void seedFromTruth(FrameDelta delta) {
-        FrameDelta seed = new FrameDelta(delta.getFrameSequence(), delta.getReasonFlags(),
-            mVerifyFull, delta.getViewportLinkSnapshot());
-        RenderFrameCache.ApplyResult result = mVerifyShadow.apply(seed);
-        if (result != RenderFrameCache.ApplyResult.APPLIED) {
-            // A forced fill is always a full rebuild, so this would be an invariant violation. Logged, not silent.
-            Log.d(TRACE_TAG, "verify SEED_REJECTED seq=" + delta.getFrameSequence() + " result=" + result);
-        }
-    }
-
-    /** Forces a full fill of the current native state into mVerifyFull, the truth for this frame. */
-    private void fillTruth() {
-        mContent.requestFullSnapshotRefresh();
-        mContent.fillSnapshot(mVerifyFull);
-    }
-
-    private static String excerpt(ScreenSnapshot.RowSnapshot row) {
-        int length = Math.min(Math.min(row.getCharsUsed(), row.getText().length), VERIFY_MAX_TEXT_CHARS);
-        return new String(row.getText(), 0, length);
+        postFrameAvailableToMainThread();
     }
 
     void setTopRow(int topRow) {
@@ -2031,33 +2149,6 @@ final class GhosttySessionWorker extends Thread {
         }
     }
 
-    private void logSnapshotBuildPerfIfNeeded(ScreenSnapshot snapshot, long buildDurationNanos) {
-        boolean slowFrame = buildDurationNanos >= SLOW_SNAPSHOT_BUILD_NANOS;
-        boolean periodic = GhosttyLog.isEnabled() && (mPublishedFrameCount % PERF_LOG_INTERVAL_FRAMES) == 0;
-        if (!slowFrame && !periodic) {
-            return;
-        }
-
-        long averageBuildNanos = mPublishedFrameCount == 0 ? 0 : mSnapshotBuildTotalNanos / mPublishedFrameCount;
-        String message = "Worker frame perf session=" + mSession.mHandle
-            + " frame=" + mPublishedFrameCount
-            + " topRow=" + snapshot.getTopRow()
-            + " rows=" + snapshot.getRows()
-            + " columns=" + snapshot.getColumns()
-            + " requiredBytes=" + snapshot.getRequiredBytes()
-            + " buildMs=" + formatDurationMillis(buildDurationNanos)
-            + " avgBuildMs=" + formatDurationMillis(averageBuildNanos)
-
-            + " coalescedBuilds=" + mCoalescedBuildRequestCount
-            + " coalescedUiWakeups=" + mCoalescedUiWakeupCount;
-
-        if (slowFrame) {
-            GhosttyLog.warn(message);
-            return;
-        }
-
-        GhosttyLog.debug(message);
-    }
     // --- Selection handlers (worker thread only) ---
 
     private boolean selectionGenerationMatches(long generation) {
@@ -2067,18 +2158,18 @@ final class GhosttySessionWorker extends Thread {
     private void publishSelectionUpdate(boolean selectionChanged, boolean viewportChanged,
                                         boolean appendedOutput) {
         if (appendedOutput) {
-            addPendingFrameReason(FrameDelta.REASON_APPEND);
+            addPendingFrameReason(REASON_APPEND);
         }
         if (viewportChanged) {
-            addPendingFrameReason(FrameDelta.REASON_VIEWPORT_SCROLL);
+            addPendingFrameReason(REASON_VIEWPORT_SCROLL);
         }
         if (selectionChanged) {
-            addPendingFrameReason(FrameDelta.REASON_SELECTION);
+            addPendingFrameReason(REASON_SELECTION);
         }
         if (mPendingFrameReasonFlags.get() == 0) {
             return;
         }
-        markSnapshotDirtyAndPublish();
+        buildAndPublishSceneFrame();
     }
 
     /** A native selection mutation run by one of the worker-thread request helpers. */
@@ -2214,22 +2305,26 @@ final class GhosttySessionWorker extends Thread {
     }
 
     private void publishCursorBlinkChange() {
-        addPendingFrameReason(FrameDelta.REASON_CURSOR_BLINK);
-        markSnapshotDirtyAndScheduleBuild();
+        addPendingFrameReason(REASON_CURSOR_BLINK);
+        scheduleFrameBuild();
     }
 
     private void handleSetDefaultCursorStyle(int style) {
         mContent.setDefaultCursorStyle(style);
         updateCachedState();
-        mContent.requestFullSnapshotRefresh();
-        markSnapshotDirtyAndPublish();
+        mContent.requestFullFrameRefresh();
+        buildAndPublishSceneFrame();
     }
 
     private void handleSetDefaultCursorBlink(boolean enabled) {
         mContent.setDefaultCursorBlink(enabled);
         updateCachedState();
-        mContent.requestFullSnapshotRefresh();
-        markSnapshotDirtyAndPublish();
+        mContent.requestFullFrameRefresh();
+        buildAndPublishSceneFrame();
+    }
+
+    private synchronized boolean isRendererVisible() {
+        return mRendererVisible;
     }
 
     private boolean isSynchronizedOutputHeld() {
@@ -2274,7 +2369,7 @@ final class GhosttySessionWorker extends Thread {
 
         mContent.clearSynchronizedOutput();
         updateCachedState();
-        markSnapshotDirtyAndPublish();
+        buildAndPublishSceneFrame();
     }
 
     private static String formatDurationMillis(long durationNanos) {
@@ -2418,11 +2513,11 @@ final class GhosttySessionWorker extends Thread {
                 case MSG_APPEND_DIRECT:
                     byte[] data = (byte[]) msg.obj;
                     appendToNative(data, 0, data.length);
-                    addPendingFrameReason(FrameDelta.REASON_APPEND_DIRECT);
-                    markSnapshotDirtyAndScheduleBuild();
+                    addPendingFrameReason(REASON_APPEND_DIRECT);
+                    scheduleFrameBuild();
                     break;
-                case MSG_BUILD_SNAPSHOT:
-                    buildAndPublishSnapshot();
+                case MSG_BUILD_FRAME:
+                    buildAndPublishSceneFrame();
                     break;
                 case MSG_RESIZE:
                     handleResize();
@@ -2433,8 +2528,11 @@ final class GhosttySessionWorker extends Thread {
                 case MSG_VIEWPORT_SCROLL:
                     handleViewportScroll(msg.arg1);
                     break;
-                case MSG_REQUEST_FULL_SNAPSHOT_REFRESH:
-                    handleRequestFullSnapshotRefresh();
+                case MSG_REQUEST_FULL_FRAME_REFRESH:
+                    handleRequestFullFrameRefresh();
+                    break;
+                case MSG_SCENE_DROP_RETRY:
+                    handleSceneDropRetry();
                     break;
                 case MSG_MOUSE_EVENT:
                     handleMouseEvent((GhosttyMouseEvent) msg.obj);
@@ -2468,6 +2566,18 @@ final class GhosttySessionWorker extends Thread {
                     break;
                 case MSG_APPLY_COLOR_SCHEME:
                     handleApplyColorScheme((int[]) msg.obj);
+                    break;
+                case MSG_SET_RENDERER_LAYOUT:
+                    handleRendererLayout((TerminalLayout) msg.obj);
+                    break;
+                case MSG_SET_RENDERER_FONTS:
+                    handleRendererFonts((TerminalFontSet) msg.obj);
+                    break;
+                case MSG_SET_RENDERER_CONFIG:
+                    handleRendererConfig((TerminalRendererConfig) msg.obj);
+                    break;
+                case MSG_SET_RENDERER_VISIBLE:
+                    handleRendererVisible(msg.arg1 != 0);
                     break;
                 case MSG_SET_CURSOR_BLINKING_ENABLED:
                     mContent.setCursorBlinkingEnabled(msg.arg1 != 0);
@@ -2529,6 +2639,14 @@ final class GhosttySessionWorker extends Thread {
                     removeMessages(MSG_SYNC_OUTPUT_TIMEOUT);
                     removeMessages(MSG_COMPRESS_SCROLLBACK);
                     removeMessages(MSG_ANIMATION_TICK);
+                    if (mSceneAttached) {
+                        mSceneAttached = false;
+                        try {
+                            mContent.detachScene();
+                        } catch (RuntimeException | UnsatisfiedLinkError error) {
+                            GhosttyLog.warn("scene detach failed during shutdown", error);
+                        }
+                    }
                     removeCallbacksAndMessages(null);
                     getLooper().quit();
                     return;

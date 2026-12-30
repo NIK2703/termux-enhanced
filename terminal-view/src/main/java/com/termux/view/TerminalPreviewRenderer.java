@@ -9,8 +9,13 @@ import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 import com.termux.terminal.TerminalEmulator;
-import com.termux.terminal.TerminalRenderSource;
+import com.termux.terminal.TerminalFontSet;
+import com.termux.terminal.TerminalLayout;
+import com.termux.terminal.TerminalEmulator;
+import com.termux.terminal.TerminalRendererConfig;
+import com.termux.terminal.TerminalSession;
 
+import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -242,7 +247,7 @@ public final class TerminalPreviewRenderer {
     }
 
     @Nullable
-    public static ViewportGrid emulatorGrid(@NonNull TerminalRenderSource source,
+    public static ViewportGrid emulatorGrid(@NonNull TerminalEmulator source,
                                             int textSizePx, @NonNull Typeface typeface) {
         if (source.getColumns() <= 0 || source.getRows() <= 0) {
             return null;
@@ -251,9 +256,9 @@ public final class TerminalPreviewRenderer {
                 TerminalMetrics.fromPx(textSizePx, typeface));
     }
 
-    /** Density-independent variant of {@link #emulatorGrid(TerminalRenderSource, int, Typeface)}. */
+    /** Density-independent variant of {@link #emulatorGrid(TerminalEmulator, int, Typeface)}. */
     @Nullable
-    public static ViewportGrid emulatorGridDp(@NonNull TerminalRenderSource source,
+    public static ViewportGrid emulatorGridDp(@NonNull TerminalEmulator source,
                                               int textSizeDp, float density,
                                               @NonNull Typeface typeface) {
         if (source.getColumns() <= 0 || source.getRows() <= 0) {
@@ -315,7 +320,7 @@ public final class TerminalPreviewRenderer {
      * <p>The row pitch is derived from the live grid, not from the fitted font's raw spacing:
      * the live renderer uses {@code ceil(getFontSpacing())}, so a card built from the raw spacing
      * would be slightly wider than the terminal it animates into. {@code referenceAdvance} and
-     * {@code referenceLineSpacing} are the metrics the live {@link TerminalRenderer} uses at
+     * {@code referenceLineSpacing} are the metrics the live {@link TerminalView} uses at
      * {@code preferredTextSizePx}; their ratio fixes the cell aspect for every fitted size.</p>
      *
      * @return the raster, or null when the inputs or the minimum font size are unusable
@@ -544,48 +549,47 @@ public final class TerminalPreviewRenderer {
     }
 
     /**
-     * One renderer pool and one shared cache set per thread. {@link TerminalRenderer} and its
-     * shared caches are stateful, so the UI renderer and the background overview rasterizer must
-     * never share an instance.
      */
-    private static final class PreviewThreadCache {
-        final RendererCacheSet caches = new RendererCacheSet();
-        final Map<RendererKey, TerminalRenderer> renderers =
-                new LinkedHashMap<RendererKey, TerminalRenderer>(
-                        RENDERER_CACHE_SIZE, 0.75f, true) {
-                    @Override
-                    protected boolean removeEldestEntry(
-                            Map.Entry<RendererKey, TerminalRenderer> eldest) {
-                        return size() > RENDERER_CACHE_SIZE;
-                    }
-                };
+    /** Per-thread replayer and bitmap source for native preview scenes. */
+    private static final class PreviewThreadState {
+        final CanvasSceneRenderer sceneRenderer = new CanvasSceneRenderer();
+        final PreviewBitmapSource bitmapSource = new PreviewBitmapSource();
+        final ByteBuffer[] buffers = new ByteBuffer[3];
+        final long[] token = new long[1];
+        long lastLayoutGen = -1L;
+        long lastFontRev = -1L;
+        long lastConfigGen = -1L;
     }
 
-    private static final ThreadLocal<PreviewThreadCache> RENDERER_CACHE =
-            new ThreadLocal<PreviewThreadCache>();
+    /** Routes preview atlas/tile/Kitty cold loads to the session's preview context. */
+    private static final class PreviewBitmapSource implements CanvasSceneRenderer.SceneBitmapSource {
+        TerminalSession session;
+
+        @Override
+        public long bitmapInfo(int kind, long id, int generation) {
+            return session == null ? 0L : session.previewBitmapInfo(kind, id, generation);
+        }
+
+        @Override
+        public long copyBitmap(int kind, long id, int generation, ByteBuffer dst) {
+            return session == null ? 0L : session.previewCopyBitmap(kind, id, generation, dst);
+        }
+    }
+
+    private static final ThreadLocal<PreviewThreadState> PREVIEW_STATE = new ThreadLocal<>();
 
     /**
-     * Release this thread's preview renderers and their shared caches. Called when the overview
+     * Release this thread's preview replayer and its cached bitmaps. Called when the overview
      * closes or stops and on memory pressure, so the long-lived UI and raster threads do not keep
-     * preview-only state between overview sessions. Dropping the thread-local value makes every
-     * renderer, table and pooled paint reachable only from this cache unreclaimable as one graph.
+     * preview-only state between overview sessions.
      */
     public static void trimCurrentThreadRendererCache() {
-        RENDERER_CACHE.remove();
-        IMAGE_LAYER.remove();
+        final PreviewThreadState state = PREVIEW_STATE.get();
+        if (state != null) {
+            state.sceneRenderer.clearCaches();
+        }
+        PREVIEW_STATE.remove();
     }
-
-    /**
-     * One reusable image layer per thread, matching {@link #RENDERER_CACHE}: the live view and the
-     * background preview rasterizer never share Paint/rect scratch state.
-     */
-    private static final ThreadLocal<KittyImageLayer> IMAGE_LAYER =
-            new ThreadLocal<KittyImageLayer>() {
-                @Override
-                protected KittyImageLayer initialValue() {
-                    return new KittyImageLayer();
-                }
-            };
 
     /**
      * Density-independent variant of
@@ -601,31 +605,7 @@ public final class TerminalPreviewRenderer {
                                              int preferredTextSizeDp, float density,
                                              @NonNull Typeface typeface) {
         return fitGridRasterLocked(columns, rows, maxCardWidth, maxCardHeight,
-                TerminalRenderer.pxFromDp(preferredTextSizeDp, density), typeface);
-    }
-
-    /**
-     * Get a full-size renderer for this font on the calling thread. {@link TerminalRenderer#render}
-     * resets its transient paint state on entry, so instances are safe to reuse across consecutive
-     * preview passes on that thread. The implicit constructor keeps subpixel text off, which is
-     * what avoids hairline gaps in the downscaled preview.
-     */
-    @NonNull
-    private static TerminalRenderer rendererFor(int textSizePx, @NonNull Typeface typeface) {
-        final RendererKey key = new RendererKey(textSizePx, typeface);
-        PreviewThreadCache threadCache = RENDERER_CACHE.get();
-        if (threadCache == null) {
-            threadCache = new PreviewThreadCache();
-            RENDERER_CACHE.set(threadCache);
-        }
-        final TerminalRenderer cached = threadCache.renderers.get(key);
-        if (cached != null) {
-            return cached;
-        }
-        final TerminalRenderer renderer =
-                new TerminalRenderer(textSizePx, typeface, threadCache.caches);
-        threadCache.renderers.put(key, renderer);
-        return renderer;
+                TerminalRenderMetrics.pxFromDp(preferredTextSizeDp, density), typeface);
     }
 
     private static boolean isUsable(@Nullable RasterMetrics metrics) {
@@ -784,7 +764,7 @@ public final class TerminalPreviewRenderer {
      */
     private static int nextPreviewTextSize(int textSizePx, int columns, int rows,
                                            int targetWidth, int targetHeight, Typeface typeface) {
-        final TerminalRenderer.Metrics metrics = TerminalRenderer.metrics(textSizePx, typeface);
+        final TerminalRenderMetrics.Metrics metrics = TerminalRenderMetrics.metrics(textSizePx, typeface);
         if (metrics == null || !hasPositiveGrid(metrics, columns, rows)) {
             return 0;
         }
@@ -800,18 +780,18 @@ public final class TerminalPreviewRenderer {
         return next >= textSizePx ? textSizePx : next;
     }
 
-    private static boolean hasPositiveGrid(TerminalRenderer.Metrics metrics, int columns, int rows) {
+    private static boolean hasPositiveGrid(TerminalRenderMetrics.Metrics metrics, int columns, int rows) {
         return (double) columns * metrics.fontWidth > 0d
                 && (double) rows * metrics.lineSpacing > 0d;
     }
 
-    private static boolean gridFits(TerminalRenderer.Metrics metrics, int columns, int rows,
+    private static boolean gridFits(TerminalRenderMetrics.Metrics metrics, int columns, int rows,
                                     int targetWidth, int targetHeight) {
         return (double) columns * metrics.fontWidth <= targetWidth
                 && (double) rows * metrics.lineSpacing <= targetHeight;
     }
 
-    private static double previewFit(TerminalRenderer.Metrics metrics, int columns, int rows,
+    private static double previewFit(TerminalRenderMetrics.Metrics metrics, int columns, int rows,
                                      int targetWidth, int targetHeight) {
         final double gridWidth = (double) columns * metrics.fontWidth;
         final double gridHeight = (double) rows * metrics.lineSpacing;
@@ -824,51 +804,25 @@ public final class TerminalPreviewRenderer {
     }
 
     /**
-     * Paint an emulator into a thumbnail bitmap with one uniform scale.
+     * Paint a session into a thumbnail bitmap with one uniform scale.
      *
-     * <p>This is the resting-card rasterisation path. The bitmap is normally the exact size from
-     * {@link GridRaster}; because the grid aspect and the raster aspect are the same, the uniform
-     * scale fills it without stretching a single axis. Painting at the user's integer ppem and
-     * scaling the finished raster keeps glyph edges clean: a fractional text size with subpixel
-     * positioning leaves hairline gaps between cells.</p>
+     * <p>Preview frames are built by the session's independent native preview context and
+     * replayed from its CanvasScene through {@link CanvasSceneRenderer}. The native preview
+     * never mutates the live viewport, live dirty flags or live presenter.</p>
      */
-    public static void render(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
+    public static void render(@NonNull TerminalSession session, @NonNull Bitmap target,
                               int textSizePx, @NonNull Typeface typeface, int topRow,
                               int backgroundTransparencyPercent) {
-        render(source, target, textSizePx, typeface, topRow,
-                backgroundTransparencyPercent, null);
+        renderLocked(session, target, textSizePx, 1f, typeface, topRow,
+                backgroundTransparencyPercent, false, false, 0, 0);
     }
 
-    /** Render a bitmap with an optional immutable Kitty image frame. */
-    public static void render(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
-                              int textSizePx, @NonNull Typeface typeface, int topRow,
-                              int backgroundTransparencyPercent,
-                              @Nullable KittyImageFrame images) {
-        renderLocked(source, target, textSizePx, typeface, topRow,
-                backgroundTransparencyPercent, false, false, 0, 0, images);
-    }
-
-    /**
-     * Density-independent variant of
-     * {@link #render(TerminalRenderSource, Bitmap, int, Typeface, int, int)}.
-     *
-     * <p>The bitmap is a pixel surface by definition; the font size passed here is dp and is
-     * converted exactly once before the renderer measures and paints glyphs.</p>
-     */
-    public static void renderDp(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
+    /** Density-independent variant of {@link #render}. */
+    public static void renderDp(@NonNull TerminalSession session, @NonNull Bitmap target,
                                 int textSizeDp, float density, @NonNull Typeface typeface,
                                 int topRow, int backgroundTransparencyPercent) {
-        renderDp(source, target, textSizeDp, density, typeface, topRow,
-                backgroundTransparencyPercent, null);
-    }
-
-    /** Density-independent variant with an optional immutable Kitty image frame. */
-    public static void renderDp(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
-                                int textSizeDp, float density, @NonNull Typeface typeface,
-                                int topRow, int backgroundTransparencyPercent,
-                                @Nullable KittyImageFrame images) {
-        renderDpPreview(source, target, textSizeDp, density, typeface, topRow,
-                backgroundTransparencyPercent, false, images);
+        renderDpPreview(session, target, textSizeDp, density, typeface, topRow,
+                backgroundTransparencyPercent, false);
     }
 
     /**
@@ -878,73 +832,32 @@ public final class TerminalPreviewRenderer {
      * transition hand-off both use it, so the option that stretches the glyph grid cannot be
      * interpreted differently by the two callers.</p>
      */
-    public static void renderDpPreview(@NonNull TerminalRenderSource source,
+    public static void renderDpPreview(@NonNull TerminalSession session,
                                        @NonNull Bitmap target, int textSizeDp, float density,
                                        @NonNull Typeface typeface, int topRow,
-                                       int backgroundTransparencyPercent, boolean stretchToFill,
-                                       @Nullable KittyImageFrame images) {
-        renderLocked(source, target, TerminalRenderer.pxFromDp(textSizeDp, density),
+                                       int backgroundTransparencyPercent, boolean stretchToFill) {
+        renderLocked(session, target, TerminalRenderMetrics.pxFromDp(textSizeDp, density), density,
                 typeface, topRow, backgroundTransparencyPercent, false, stretchToFill,
-                0, 0, images);
+                0, 0);
     }
 
-    /**
-     * Paint a resting card with the same independent-axis mapping as the live stretched
-     * terminal.
-     *
-     * <p>The target is the card preview rectangle, not the natural grid rectangle. Both axes are
-     * scaled independently so the integer grid covers the whole bitmap. The preferred overview
-     * font is reduced first when its natural grid is larger than the card, so the text layer
-     * never scales glyph outlines. This is a visual mapping only: the emulator's columns, rows
-     * and cell metrics are unchanged.</p>
-     */
-    public static void renderDpStretched(@NonNull TerminalRenderSource source,
+    /** Resting preview with the visual stretched-grid mapping. */
+    public static void renderDpStretched(@NonNull TerminalSession session,
                                          @NonNull Bitmap target, int textSizeDp, float density,
                                          @NonNull Typeface typeface, int topRow,
                                          int backgroundTransparencyPercent) {
-        renderDpStretched(source, target, textSizeDp, density, typeface, topRow,
-                backgroundTransparencyPercent, null);
+        renderDpPreview(session, target, textSizeDp, density, typeface, topRow,
+                backgroundTransparencyPercent, true);
     }
 
-    /** Stretched preview with an optional immutable Kitty image frame. */
-    public static void renderDpStretched(@NonNull TerminalRenderSource source,
-                                         @NonNull Bitmap target, int textSizeDp, float density,
-                                         @NonNull Typeface typeface, int topRow,
-                                         int backgroundTransparencyPercent,
-                                         @Nullable KittyImageFrame images) {
-        renderDpPreview(source, target, textSizeDp, density, typeface, topRow,
-                backgroundTransparencyPercent, true, images);
-    }
-
-    /**
-     * Paint a flight frame into a bitmap that spans the whole terminal view.
-     *
-     * <p>{@code stretchToFill} selects the fill mapping: both axes are scaled independently so
-     * the integer grid covers the bitmap exactly, matching the stretched terminal view. When
-     * false, the frame is width-filled and pinned to the top, matching the option-off resting
-     * card. The option-on flight keeps fill mode on both ends; the option-off flight switches
-     * from width-fit on the card side to fill on the live-terminal side at the font hand-off.
-     * Both rules keep the bitmap on screen untouched and only change how the next raster is
-     * painted.</p>
-     */
-    public static void renderDpForFlight(@NonNull TerminalRenderSource source,
+    /** Flight raster into a bitmap that spans the whole terminal view. */
+    public static void renderDpForFlight(@NonNull TerminalSession session,
                                          @NonNull Bitmap target, int textSizeDp, float density,
                                          @NonNull Typeface typeface, int topRow,
                                          int backgroundTransparencyPercent,
                                          boolean stretchToFill) {
-        renderDpForFlight(source, target, textSizeDp, density, typeface, topRow,
-                backgroundTransparencyPercent, stretchToFill, 0, 0, null);
-    }
-
-    /** Flight raster with an optional immutable Kitty image frame. */
-    public static void renderDpForFlight(@NonNull TerminalRenderSource source,
-                                         @NonNull Bitmap target, int textSizeDp, float density,
-                                         @NonNull Typeface typeface, int topRow,
-                                         int backgroundTransparencyPercent,
-                                         boolean stretchToFill,
-                                         @Nullable KittyImageFrame images) {
-        renderDpForFlight(source, target, textSizeDp, density, typeface, topRow,
-                backgroundTransparencyPercent, stretchToFill, 0, 0, images);
+        renderDpForFlight(session, target, textSizeDp, density, typeface, topRow,
+                backgroundTransparencyPercent, stretchToFill, 0, 0);
     }
 
     /**
@@ -957,27 +870,38 @@ public final class TerminalPreviewRenderer {
      * matches the resting card preview pixel for pixel. Passing zero paints the whole target with
      * the requested terminal size, which is the live-terminal side of the flight.</p>
      */
-    public static void renderDpForFlight(@NonNull TerminalRenderSource source,
+    public static void renderDpForFlight(@NonNull TerminalSession session,
                                          @NonNull Bitmap target, int textSizeDp, float density,
                                          @NonNull Typeface typeface, int topRow,
                                          int backgroundTransparencyPercent,
                                          boolean stretchToFill,
                                          int cardPreviewWidth,
-                                         int cardPreviewHeight,
-                                         @Nullable KittyImageFrame images) {
-        renderLocked(source, target, TerminalRenderer.pxFromDp(textSizeDp, density),
+                                         int cardPreviewHeight) {
+        renderLocked(session, target, TerminalRenderMetrics.pxFromDp(textSizeDp, density), density,
                 typeface, topRow, backgroundTransparencyPercent, true, stretchToFill,
-                cardPreviewWidth, cardPreviewHeight, images);
+                cardPreviewWidth, cardPreviewHeight);
     }
 
-    private static void renderLocked(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
-                                     int textSizePx, @NonNull Typeface typeface, int topRow,
+    /** Pixel-size variant of {@link #renderDpForFlight} in card-side width-fit mode. */
+    public static void renderForFlight(@NonNull TerminalSession session, @NonNull Bitmap target,
+                                       int textSizePx, @NonNull Typeface typeface, int topRow,
+                                       int backgroundTransparencyPercent) {
+        renderLocked(session, target, textSizePx, 1f, typeface, topRow,
+                backgroundTransparencyPercent, true, false, 0, 0);
+    }
+
+    private static void renderLocked(@NonNull TerminalSession session, @NonNull Bitmap target,
+                                     int textSizePx, float density, @NonNull Typeface typeface, int topRow,
                                      int backgroundTransparencyPercent, boolean flight,
                                      boolean stretchToFill,
                                      int cardPreviewWidth,
-                                     int cardPreviewHeight,
-                                     @Nullable KittyImageFrame images) {
-        if (!isPreviewTargetUsable(target, source)) {
+                                     int cardPreviewHeight) {
+        final TerminalEmulator emulator = session.getEmulator();
+        if (!isPreviewTargetUsable(target, emulator)) {
+            return;
+        }
+        final TerminalFontSet fontSet = session.getTerminalFontSet();
+        if (fontSet == null) {
             return;
         }
         // A stretched card frame is a resting preview fitted to the card rectangle. On a flight
@@ -987,112 +911,150 @@ public final class TerminalPreviewRenderer {
                 && cardPreviewWidth > 0 && cardPreviewHeight > 0;
         final int viewWidth = cardFrame ? cardPreviewWidth : target.getWidth();
         final int viewHeight = cardFrame ? cardPreviewHeight : target.getHeight();
+        final int columns = emulator.mColumns;
+        final int rows = emulator.mRows;
         final int renderTextSizePx = (stretchToFill && (!flight || cardFrame))
-                ? fitTextSizeForStretchedPreview(textSizePx, source.getColumns(),
-                        source.getRows(), viewWidth, viewHeight, typeface)
+                ? fitTextSizeForStretchedPreview(textSizePx, columns, rows,
+                        viewWidth, viewHeight, typeface)
                 : textSizePx;
-        final TerminalRenderer renderer = rendererFor(renderTextSizePx, typeface);
-        renderer.setBackgroundTransparencyPercent(backgroundTransparencyPercent);
-        final float gridWidth = source.getColumns() * renderer.mFontWidth;
-        final float gridHeight = source.getRows() * renderer.mFontLineSpacing;
+        final TerminalMetrics metrics = TerminalMetrics.fromPx(renderTextSizePx, typeface);
+        if (metrics == null) {
+            return;
+        }
+        final float gridWidth = columns * metrics.fontWidthPx;
+        final float gridHeight = rows * metrics.lineSpacingPx;
         if (gridWidth <= 0f || gridHeight <= 0f) {
             return;
         }
-        final PreviewScale scale = computePreviewScale(source, renderer,
-                gridWidth, gridHeight, flight, stretchToFill, viewWidth, viewHeight);
+        final PreviewScale scale = computePreviewScale(columns, rows,
+                metrics.fontWidthPx, metrics.lineSpacingPx, gridWidth, gridHeight,
+                flight, stretchToFill, viewWidth, viewHeight);
         if (scale == null) {
             return;
         }
         final float scaleX = scale.x;
         final float scaleY = scale.y;
-
+        final float ascent = metrics.ascentPx();
+        final float xOffset;
+        final float yOffset;
+        if (stretchToFill || flight) {
+            xOffset = 0f;
+            yOffset = -metrics.lineSpacingAndAscentPx;
+        } else {
+            xOffset = (viewWidth / scaleX - gridWidth) / 2f;
+            yOffset = (viewHeight / scaleY - gridHeight) / 2f
+                    - metrics.lineSpacingAndAscentPx;
+        }
+        final float visualCellWidth;
+        final float visualRowHeight;
+        final float gridOriginX;
+        final float gridOriginY;
+        final float baselineOffset;
+        if (stretchToFill) {
+            visualCellWidth = metrics.fontWidthPx * scaleX;
+            visualRowHeight = metrics.lineSpacingPx * scaleY;
+            gridOriginX = 0f;
+            gridOriginY = 0f;
+            baselineOffset = (visualRowHeight - metrics.lineSpacingPx) * 0.5f - ascent;
+        } else {
+            visualCellWidth = metrics.fontWidthPx * scaleX;
+            visualRowHeight = metrics.lineSpacingPx * scaleY;
+            gridOriginX = xOffset * scaleX;
+            gridOriginY = (metrics.lineSpacingAndAscentPx + yOffset) * scaleY;
+            baselineOffset = -ascent * scaleY;
+        }
         final int clampedTopRow = Math.min(0, Math.max(topRow,
-                -source.getActiveTranscriptRows()));
+                -emulator.getActiveTranscriptRows()));
+        final int backgroundAlpha = TerminalRendererConfig.alphaFromTransparencyPercent(
+                backgroundTransparencyPercent);
+        final TerminalLayout candidate = new TerminalLayout(
+                0L,
+                columns,
+                rows,
+                renderTextSizePx,
+                density > 0f && FiniteMath.isFinite(density) ? density : 1f,
+                metrics.fontWidthPx,
+                metrics.lineSpacingPx,
+                (int) ascent,
+                metrics.lineSpacingAndAscentPx,
+                viewWidth,
+                viewHeight,
+                visualCellWidth,
+                visualRowHeight,
+                gridOriginX,
+                gridOriginY,
+                scaleX,
+                scaleY,
+                baselineOffset,
+                stretchToFill);
         final Canvas canvas = new Canvas(target);
         final boolean clipped = viewWidth != target.getWidth() || viewHeight != target.getHeight();
         if (clipped) {
             canvas.save();
             canvas.clipRect(0, 0, viewWidth, viewHeight);
         }
-        final float xOffset;
-        final float yOffset;
-        if (stretchToFill || flight) {
-            xOffset = 0f;
-            yOffset = -renderer.mFontLineSpacingAndAscent;
-        } else {
-            xOffset = (viewWidth / scaleX - gridWidth) / 2f;
-            yOffset = (viewHeight / scaleY - gridHeight) / 2f
-                    - renderer.mFontLineSpacingAndAscent;
-        }
-        // The renderer owns the scale now: passing contentScale and letting it transform the
-        // canvas once keeps the natural-coordinate row cache/geometry and the visual-coordinate
-        // minifont pass consistent. Scaling here as well would apply the factor twice.
-        // The stretched visual grid is used by the live terminal, the resting stretched preview,
-        // and both ends of an option-on flight. The option-off card-side flight keeps the natural
-        // grid so it matches the resting preview and the option-off layout.
-        KittyImageLayer imageLayer = null;
-        if (images != null && images.getImageCount() > 0) {
-            imageLayer = IMAGE_LAYER.get();
-            imageLayer.bind(images);
-        }
         try {
-            renderer.render(source, canvas, clampedTopRow,
-                    xOffset, yOffset, Math.max(1, (int) Math.ceil(viewWidth / scaleX)),
-                    null, false, false, scaleX, scaleY, stretchToFill, imageLayer, false);
+            session.withPreviewLock(() -> {
+                if (!session.preparePreviewScene(candidate, fontSet, backgroundAlpha)) {
+                    return;
+                }
+                final PreviewThreadState state = previewState();
+                state.bitmapSource.session = session;
+                final int slot = session.previewRender(clampedTopRow, state.buffers, state.token);
+                if (slot < 0 || slot >= state.buffers.length || state.buffers[slot] == null) {
+                    return;
+                }
+                final long layoutGen = session.getPreviewLayoutGeneration();
+                final long fontRev = session.getPreviewFontRevision();
+                final long configGen = session.getPreviewConfigGeneration();
+                if (state.lastLayoutGen != layoutGen || state.lastFontRev != fontRev
+                        || state.lastConfigGen != configGen) {
+                    state.sceneRenderer.clearCaches();
+                    state.lastLayoutGen = layoutGen;
+                    state.lastFontRev = fontRev;
+                    state.lastConfigGen = configGen;
+                }
+                state.sceneRenderer.render(canvas, state.buffers[slot],
+                        viewWidth, viewHeight,
+                        layoutGen, fontRev, configGen, -1L, clampedTopRow,
+                        state.bitmapSource, 0f);
+            });
         } finally {
-            if (imageLayer != null) {
-                imageLayer.unbind();
-            }
             if (clipped) {
                 canvas.restore();
             }
         }
     }
 
-    /**
-     * Pixel-size variant of {@link #renderDpForFlight} for callers that already hold px metrics.
-     * The frame is painted in card-side width-fit mode; callers switch it to fill mode at the
-     * font hand-off through {@code TerminalFrameSource#setStretchToFill}.
-     */
-    public static void renderForFlight(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
-                                       int textSizePx, @NonNull Typeface typeface, int topRow,
-                                       int backgroundTransparencyPercent) {
-        renderForFlight(source, target, textSizePx, typeface, topRow,
-                backgroundTransparencyPercent, null);
+    @NonNull
+    private static PreviewThreadState previewState() {
+        PreviewThreadState state = PREVIEW_STATE.get();
+        if (state == null) {
+            state = new PreviewThreadState();
+            PREVIEW_STATE.set(state);
+        }
+        return state;
     }
 
-    /** Pixel-size flight raster with an optional immutable Kitty image frame. */
-    public static void renderForFlight(@NonNull TerminalRenderSource source, @NonNull Bitmap target,
-                                       int textSizePx, @NonNull Typeface typeface, int topRow,
-                                       int backgroundTransparencyPercent,
-                                       @Nullable KittyImageFrame images) {
-        renderLocked(source, target, textSizePx, typeface, topRow,
-                backgroundTransparencyPercent, true, false, 0, 0, images);
-    }
-
-    private static boolean isPreviewTargetUsable(Bitmap target, TerminalRenderSource source) {
-        return !target.isRecycled() && target.getWidth() > 0 && target.getHeight() > 0
-                && source.getColumns() > 0 && source.getRows() > 0;
+    private static boolean isPreviewTargetUsable(Bitmap target, TerminalEmulator emulator) {
+        return emulator != null && !target.isRecycled() && target.getWidth() > 0
+                && target.getHeight() > 0 && emulator.mColumns > 0 && emulator.mRows > 0;
     }
 
     @Nullable
-    private static PreviewScale computePreviewScale(TerminalRenderSource source,
-                                                    TerminalRenderer renderer, float gridWidth,
-                                                    float gridHeight, boolean flight,
-                                                    boolean stretchToFill,
+    private static PreviewScale computePreviewScale(int columns, int rows,
+                                                    float fontWidth, int lineSpacing,
+                                                    float gridWidth, float gridHeight,
+                                                    boolean flight, boolean stretchToFill,
                                                     int viewWidth, int viewHeight) {
         if (stretchToFill) {
             // Same fill mapping as TerminalView.updateSize(); keeping one implementation stops
             // the resting card and the terminal it expands into from drifting apart.
             final TerminalGridGeometry.FillGeometry fill = TerminalGridGeometry.fill(
-                viewWidth, viewHeight, source.getColumns(), source.getRows(),
-                renderer.mFontWidth, renderer.mFontLineSpacing);
+                viewWidth, viewHeight, columns, rows, fontWidth, lineSpacing);
             return fill == null ? null : validatedScale(fill.scaleX, fill.scaleY);
         }
         if (flight) {
-            // A flight bitmap is wider than the glyph grid. Width-fill + top-pin is the same
-            // mapping TopCropImageView applies to the bitmap, so the card-side endpoint is
-            // identical to the resting preview.
             return validatedScale(viewWidth / gridWidth, viewWidth / gridWidth);
         }
         final float uniform = Math.min(viewWidth / gridWidth, viewHeight / gridHeight);

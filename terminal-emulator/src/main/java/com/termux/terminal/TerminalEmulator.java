@@ -1,16 +1,17 @@
 package com.termux.terminal;
 
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
 /**
  * Compatibility facade for the Ghostty terminal backend.
  *
  * <p>The VT parser, screen buffer, modes and colours all live in native Ghostty state owned by
- * {@link GhosttySessionWorker}. This class keeps the public surface the existing view, renderer
- * and app were written against: it applies the worker's published {@link FrameDelta} on the main
- * thread and exposes the latest visible viewport as {@link TerminalRow}s.</p>
+ * {@link GhosttySessionWorker}. This class keeps the public surface the view and app were written
+ * against, backed by the lightweight {@link TerminalLiveState} publication instead of a Java
+ * screen snapshot.</p>
  */
-public final class TerminalEmulator implements TerminalRenderSource {
+public final class TerminalEmulator {
 
     public static final int MOUSE_LEFT_BUTTON = 0;
     public static final int MOUSE_LEFT_BUTTON_MOVED = 32;
@@ -39,38 +40,19 @@ public final class TerminalEmulator implements TerminalRenderSource {
     public static final int SELECTION_FORMAT_TRIM = GhosttyNative.SELECTION_FORMAT_TRIM;
     public static final int SELECTION_FORMAT_UNWRAP = GhosttyNative.SELECTION_FORMAT_UNWRAP;
 
-    private static final int WHOLE_SURFACE_REASON_FLAGS = FrameDelta.REASON_VIEWPORT_SCROLL
-        | FrameDelta.REASON_RESIZE
-        | FrameDelta.REASON_RESET
-        | FrameDelta.REASON_COLOR_SCHEME
-        | FrameDelta.REASON_STATE_RESTORE
-        | FrameDelta.REASON_SELECTION;
-
     public final TerminalColors mColors = new TerminalColors();
 
-    /** Visible rows and columns, kept in sync with the published frame. */
+    /** Visible rows and columns, kept in sync with the published state. */
     public int mRows;
     public int mColumns;
 
     private final TerminalSession mSession;
     private final TerminalBuffer mScreen;
-    private final RenderFrameCache mFrameCache = new RenderFrameCache();
-
-    @Nullable
-    private ScreenSnapshot mSnapshot;
-    private TerminalRow[] mRowsCache = new TerminalRow[0];
-    private long[] mRowGenerations = new long[0];
-    private boolean[] mDirtyRows = new boolean[0];
-    private TerminalRow mBlankRow;
-    private boolean mAllDirty = true;
-    private int mLastPublishedCursorStyle = -1;
-    private boolean mLastPublishedCursorEnabled;
+    private volatile TerminalLiveState mLiveState = TerminalLiveState.empty();
     private long mCachedPaletteVersion = -1;
     private long mCachedPaletteHash;
 
     private boolean mAutoScrollDisabled;
-    private long mAppliedImageStateEpoch;
-    private int mViewportTopRow = Integer.MIN_VALUE;
 
     TerminalEmulator(TerminalSession session, int columns, int rows) {
         mSession = session;
@@ -78,410 +60,160 @@ public final class TerminalEmulator implements TerminalRenderSource {
         mRows = rows;
         mScreen = new TerminalBuffer(this);
         mColors.setChangeListener(session::reloadColorScheme);
-        allocateRowState(columns, rows);
     }
 
-    /**
-     * Release session-sized caches and detach the palette listener. The emulator object may
-     * still be referenced by a not-yet-recycled view; after disposal its published snapshot is
-     * null, which renders as a blank/placeholder frame instead of touching freed buffers.
-     */
+    /** Detach the palette listener; the emulator object may still be referenced briefly on recycle. */
     void dispose() {
         mColors.setChangeListener(null);
-        mFrameCache.dispose();
-        mSnapshot = null;
-        mRowsCache = new TerminalRow[0];
-        mRowGenerations = new long[0];
-        mDirtyRows = new boolean[0];
-        mBlankRow = new TerminalRow(1, 0);
-        mAllDirty = false;
-        mLastPublishedCursorStyle = -1;
-        mLastPublishedCursorEnabled = false;
+        mLiveState = TerminalLiveState.empty();
         mCachedPaletteVersion = -1;
-        mAppliedImageStateEpoch = 0;
-        mViewportTopRow = Integer.MIN_VALUE;
     }
 
     public TerminalBuffer getScreen() {
         return mScreen;
     }
 
-    /** The top external row of the currently published snapshot, or {@link Integer#MIN_VALUE}. */
-    public int getPublishedTopRow() {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot == null ? Integer.MIN_VALUE : snapshot.getTopRow();
+    /** Last published live state; never null. */
+    public TerminalLiveState getPublishedLiveState() {
+        return mLiveState;
     }
 
-    /**
-     * The snapshot the renderer is currently reading, including its image placements and pixel
-     * buffer. Main-thread only: a new publication replaces it in {@link #applyFrameDelta}.
-     */
-    @Nullable
-    public ScreenSnapshot getPublishedSnapshot() {
-        return mSnapshot;
-    }
-
-    /**
-     * Whether the published snapshot starts exactly at {@code topRow}. A renderer must not read
-     * rows outside that snapshot: external rows newly exposed by a scroll are not in the old
-     * frame and would be drawn as blank until the worker publishes the matching viewport.
-     */
-    public boolean hasCurrentPublishedViewport(int topRow) {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot != null && snapshot.getTopRow() == topRow;
-    }
-
-    /**
-     * Apply a worker publication on the main thread. A rejected partial publication requests a
-     * full native snapshot instead of guessing the missing rows.
-     */
-    void applyFrameDelta(@Nullable FrameDelta delta) {
-        if (delta == null) {
-            return;
+    /** Adopt one lightweight native publication on the main thread. */
+    void publishLiveState(@NonNull TerminalLiveState state) {
+        mLiveState = state;
+        if (state.rows > 0 && state.columns > 0) {
+            mRows = state.rows;
+            mColumns = state.columns;
         }
-
-        final long imageStateEpoch = mSession.getGhosttyImageStateEpoch();
-        if (imageStateEpoch != mAppliedImageStateEpoch) {
-            mAppliedImageStateEpoch = imageStateEpoch;
-            mFrameCache.getPayloadStore().clear();
-        }
-        RenderFrameCache.ApplyResult result = mFrameCache.apply(delta);
-        if (result.requiresFullRefresh()) {
-            mSession.requestGhosttyFullSnapshotRefresh();
-            return;
-        }
-        if (result != RenderFrameCache.ApplyResult.APPLIED) {
-            return;
-        }
-
-        ScreenSnapshot snapshot = mFrameCache.getSnapshotForRender(
-            mSession.isGhosttyCursorBlinkingEnabled(), mSession.getGhosttyCursorBlinkState());
-        if (snapshot == null) {
-            return;
-        }
-
-        mSnapshot = snapshot;
-        if (applyGridSize(snapshot.getColumns(), snapshot.getRows())) {
-            mAllDirty = true;
-        }
-
-        if (snapshot.hasPaletteUpdate() || mAllDirty) {
-            for (int i = 0; i < TextStyle.NUM_INDEXED_COLORS; i++) {
-                mColors.mCurrentColors[i] = snapshot.getPaletteColor(i);
-            }
-            mColors.markPaletteChanged();
-        }
-
-        final int reasonFlags = delta.getReasonFlags();
-        final boolean wholeSurfaceChanged = delta.isFullRebuild()
-            || (reasonFlags & WHOLE_SURFACE_REASON_FLAGS) != 0;
-        // Cursor shape or visibility can change without any cell becoming dirty (DECSCUSR,
-        // DECSET 25, native default updates). Mark the cursor's row so the view repaints it.
-        final int cursorStyle = mSession.getCursorStyle();
-        final boolean cursorEnabled = mSession.isCursorEnabled();
-        final boolean cursorAppearanceChanged = cursorStyle != mLastPublishedCursorStyle
-            || cursorEnabled != mLastPublishedCursorEnabled;
-        mLastPublishedCursorStyle = cursorStyle;
-        mLastPublishedCursorEnabled = cursorEnabled;
-        if (wholeSurfaceChanged) {
-            mAllDirty = true;
-            for (int i = 0; i < mDirtyRows.length; i++) {
-                mDirtyRows[i] = true;
-            }
-            return;
-        }
-
-        for (int i = 0; i < delta.getDirtyRowCount(); i++) {
-            final int row = delta.getDirtyRow(i);
-            if (row >= 0 && row < mDirtyRows.length) {
-                mDirtyRows[row] = true;
-            }
-        }
-        if (cursorAppearanceChanged) {
-            markRowDirty(mSession.getCursorRow());
-        }
-    }
-
-    /**
-     * Adopt a complete frame produced synchronously by {@link TerminalSession#updateSize}.
-     *
-     * <p>This is the Ghostty equivalent of the Java emulator's synchronous {@code resize()}: the
-     * new grid is visible before {@code updateSize()} computes geometry, so the painted rows and
-     * the cell pitch cannot disagree for a frame.</p>
-     */
-    boolean applySynchronousResizeFrame(@Nullable ScreenSnapshot snapshot,
-                                        long appliedFrameSequence) {
-        if (snapshot == null) {
-            return false;
-        }
-        if (!mFrameCache.replaceWithFullSnapshot(snapshot, appliedFrameSequence)) {
-            return false;
-        }
-        ScreenSnapshot display = mFrameCache.getSnapshotForRender(
-            mSession.isGhosttyCursorBlinkingEnabled(), mSession.getGhosttyCursorBlinkState());
-        if (display == null) {
-            return false;
-        }
-        mSnapshot = display;
-        applyGridSize(display.getColumns(), display.getRows());
-        mLastPublishedCursorStyle = mSession.getCursorStyle();
-        mLastPublishedCursorEnabled = mSession.isCursorEnabled();
+        boolean paletteChanged = false;
+        final int[] palette = state.palette;
         for (int i = 0; i < TextStyle.NUM_INDEXED_COLORS; i++) {
-            mColors.mCurrentColors[i] = display.getPaletteColor(i);
-        }
-        mColors.markPaletteChanged();
-        mAllDirty = true;
-        for (int i = 0; i < mDirtyRows.length; i++) {
-            mDirtyRows[i] = true;
-        }
-        return true;
-    }
-
-    private boolean applyGridSize(int columns, int rows) {
-        if (columns == mColumns && rows == mRows) {
-            return false;
-        }
-        mColumns = columns;
-        mRows = rows;
-        allocateRowState(columns, rows);
-        return true;
-    }
-
-    private void allocateRowState(int columns, int rows) {
-        if (mRowsCache.length != rows) {
-            mRowsCache = new TerminalRow[rows];
-            mRowGenerations = new long[rows];
-            mDirtyRows = new boolean[rows];
-        } else {
-            for (int i = 0; i < rows; i++) {
-                TerminalRow row = mRowsCache[i];
-                if (row != null && row.getColumns() != columns) {
-                    mRowsCache[i] = null;
-                }
+            if (mColors.mCurrentColors[i] != palette[i]) {
+                paletteChanged = true;
+                mColors.mCurrentColors[i] = palette[i];
             }
         }
-        mBlankRow = new TerminalRow(columns, 0);
-        mViewportTopRow = Integer.MIN_VALUE;
+        if (paletteChanged) {
+            mColors.markPaletteChanged();
+            mSession.onColorsChanged();
+        }
+    }
+
+    /** The top external row of the currently published state, or {@link Integer#MIN_VALUE}. */
+    public int getPublishedTopRow() {
+        TerminalLiveState state = mLiveState;
+        return state.frameSequence == 0L ? Integer.MIN_VALUE : state.topRow;
+    }
+
+    /** Whether the published viewport starts exactly at {@code topRow}. */
+    public boolean hasCurrentPublishedViewport(int topRow) {
+        TerminalLiveState state = mLiveState;
+        return state.frameSequence != 0L && state.topRow == topRow;
     }
 
     /**
      * Ask the worker to publish the viewport at {@code topRow}. Called before rendering so the
-     * renderer's external row coordinates always match the published snapshot.
+     * native scene's external row coordinates always match the view's scroll position.
      */
     public void ensureViewportTopRow(int topRow) {
-        if (topRow == mViewportTopRow) {
+        if (topRow == mLiveState.topRow && mLiveState.frameSequence != 0L) {
             return;
         }
-        mViewportTopRow = topRow;
         mSession.setGhosttyTopRow(topRow);
     }
 
-    @Override
     public int getColumns() {
         return mColumns;
     }
 
-    @Override
     public int getRows() {
         return mRows;
     }
 
-    @Override
     public int getCursorCol() {
         return mSession.getCursorCol();
     }
 
-    @Override
     public int getCursorRow() {
         return mSession.getCursorRow();
     }
 
-    @Override
     public boolean shouldCursorBeVisible() {
         return mSession.shouldCursorBeVisible();
     }
 
-    @Override
     public int getCursorStyle() {
         return mSession.getCursorStyle();
     }
 
-    @Override
     public boolean isReverseVideo() {
         return mSession.isReverseVideo();
     }
 
-    @Override
     public int getCursorOverrideColor() {
         return mSession.getCursorOverrideColor();
     }
 
-    @Override
     public int[] getPalette() {
         return mColors.mCurrentColors;
     }
 
-    @Override
     public long getPaletteHash(int cursorOverrideColor) {
         final long version = mColors.getVersion();
         if (mCachedPaletteVersion != version) {
-            mCachedPaletteHash = TerminalRenderSource.hashPalette(mColors.mCurrentColors);
+            long hash = 1L;
+            for (int color : mColors.mCurrentColors) {
+                hash = 31L * hash + color;
+            }
+            mCachedPaletteHash = hash;
             mCachedPaletteVersion = version;
         }
         return 31L * mCachedPaletteHash + cursorOverrideColor;
     }
 
-    @Override
     public int getActiveTranscriptRows() {
         return mSession.getActiveTranscriptRows();
     }
 
-    @Override
-    public TerminalRow getLineOrBlank(int externalRow) {
-        ScreenSnapshot snapshot = mSnapshot;
-        if (snapshot == null) {
-            return mBlankRow;
-        }
-
-        final int index = externalRow - snapshot.getTopRow();
-        if (index < 0 || index >= snapshot.getRows() || index >= mRowsCache.length) {
-            return mBlankRow;
-        }
-
-        final int columns = snapshot.getColumns();
-        TerminalRow row = mRowsCache[index];
-        if (row == null || row.getColumns() != columns) {
-            row = new TerminalRow(columns, 0);
-            mRowsCache[index] = row;
-            mRowGenerations[index] = 0;
-        }
-
-        ScreenSnapshot.RowSnapshot snapshotRow = snapshot.getRow(index);
-        if (mRowGenerations[index] != snapshotRow.getContentGeneration()) {
-            row.copyFromSnapshot(snapshotRow);
-            mRowGenerations[index] = snapshotRow.getContentGeneration();
-        }
-        return row;
-    }
-
-    @Override
-    public boolean isRowDirty(int externalRow) {
-        final int index = dirtyRowIndex(externalRow);
-        return index >= 0 && mDirtyRows[index];
-    }
-
-    @Override
-    public void clearRowDirty(int externalRow) {
-        final int index = dirtyRowIndex(externalRow);
-        if (index >= 0) {
-            mDirtyRows[index] = false;
-        }
-    }
-
-    private int dirtyRowIndex(int externalRow) {
-        ScreenSnapshot snapshot = mSnapshot;
-        if (snapshot == null) {
-            return -1;
-        }
-        final int index = externalRow - snapshot.getTopRow();
-        return index >= 0 && index < mDirtyRows.length ? index : -1;
-    }
-
-    @Override
+    /** Selection state is cached in the lightweight publication, keyed by its native revision. */
     public long getSelectionRevision() {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot == null ? 0L : snapshot.getSelectionRevision();
+        return mLiveState.selectionRevision;
     }
 
-    @Override
     public boolean hasSelection() {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot != null && snapshot.hasSelection();
+        return mLiveState.hasSelection();
     }
 
-    @Override
     public boolean hasSelectionEndpoints() {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot != null && snapshot.hasSelectionEndpoints();
+        return mLiveState.hasSelectionEndpoints();
     }
 
-    @Override
     public boolean isSelectionRectangle() {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot != null && snapshot.isSelectionRectangle();
+        return mLiveState.isSelectionRectangle();
     }
 
-    @Override
     public boolean isSelectionReversed() {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot != null && snapshot.isSelectionReversed();
+        return mLiveState.isSelectionReversed();
     }
 
-    @Override
     public int getSelectionAnchorRow() {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot == null ? -1 : snapshot.getSelectionAnchorRow();
+        return mLiveState.anchorRow;
     }
 
-    @Override
     public int getSelectionAnchorCol() {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot == null ? -1 : snapshot.getSelectionAnchorCol();
+        return mLiveState.anchorCol;
     }
 
-    @Override
     public int getSelectionFocusRow() {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot == null ? -1 : snapshot.getSelectionFocusRow();
+        return mLiveState.focusRow;
     }
 
-    @Override
     public int getSelectionFocusCol() {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot == null ? -1 : snapshot.getSelectionFocusCol();
+        return mLiveState.focusCol;
     }
 
-    @Override
-    public int getSelectionStartCol(int externalRow) {
-        ScreenSnapshot snapshot = mSnapshot;
-        if (snapshot == null || !snapshot.hasSelection()) {
-            return -1;
-        }
-        return snapshot.getSelectionRangeStart(externalRow - snapshot.getTopRow());
-    }
-
-    @Override
-    public int getSelectionEndCol(int externalRow) {
-        ScreenSnapshot snapshot = mSnapshot;
-        if (snapshot == null || !snapshot.hasSelection()) {
-            return -1;
-        }
-        return snapshot.getSelectionRangeEnd(externalRow - snapshot.getTopRow());
-    }
-
-    @Override
     public int getSelectionAutoscroll() {
-        ScreenSnapshot snapshot = mSnapshot;
-        return snapshot == null ? ScreenSnapshot.SELECTION_AUTOSCROLL_NONE
-            : snapshot.getSelectionAutoscroll();
-    }
-
-    public void markRowDirty(int externalRow) {
-        final int index = dirtyRowIndex(externalRow);
-        if (index >= 0) {
-            mDirtyRows[index] = true;
-        }
-    }
-
-    public boolean isAllDirty() {
-        return mAllDirty;
-    }
-
-    public void clearDirtyState() {
-        mAllDirty = false;
-        for (int i = 0; i < mDirtyRows.length; i++) {
-            mDirtyRows[i] = false;
-        }
+        return mLiveState.selectionAutoscroll;
     }
 
     public boolean isAlternateBufferActive() {
@@ -520,7 +252,6 @@ public final class TerminalEmulator implements TerminalRenderSource {
         return mSession.isKeypadApplicationMode();
     }
 
-    @Override
     public boolean isCursorEnabled() {
         return mSession.isCursorEnabled();
     }
@@ -691,31 +422,20 @@ public final class TerminalEmulator implements TerminalRenderSource {
         mSession.updateTerminalSessionClient(client);
     }
 
-    @Override
     public int getCellWidthPixels() {
         return Math.max(1, mSession.getCellWidthPixels());
     }
 
-    @Override
     public int getCellHeightPixels() {
         return Math.max(1, mSession.getCellHeightPixels());
     }
 
-    /** Raw Kitty payloads of the last applied frame, shared with the overview card. */
-    public KittyImagePayloadStore getImagePayloadStore() {
-        return mFrameCache.getPayloadStore();
-    }
-
-    /**
-     * Drop every cached raw image payload and ask native to resend the visible images in the next
-     * snapshot. Called from {@code TerminalView.trimImageCache()} on memory pressure.
-     */
+    /** Ask native to refresh Kitty payloads after Java bitmap caches were trimmed. */
     public void trimImagePayloads() {
-        mFrameCache.getPayloadStore().clear();
         mSession.requestGhosttyFullSnapshotRefresh();
     }
 
-    /** Ask the backend to resend one image generation the shared payload store lost. */
+    /** Ask the backend to resend one image generation a bitmap cache lost. */
     public void invalidateImagePayload(int imageId, long generation) {
         mSession.invalidateGhosttyImagePayload(imageId, generation);
     }

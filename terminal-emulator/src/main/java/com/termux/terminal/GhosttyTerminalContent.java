@@ -1,20 +1,11 @@
 package com.termux.terminal;
 
-import android.os.SystemClock;
-
 import androidx.annotation.Nullable;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.locks.ReentrantLock;
 
 public final class GhosttyTerminalContent implements TerminalContent, AutoCloseable {
-
-    private static final int PERF_LOG_INTERVAL_FRAMES = 120;
-    private static final long SLOW_SNAPSHOT_FILL_NANOS = 8_000_000L;
-    private static final long SLOW_SNAPSHOT_PARSE_NANOS = 4_000_000L;
-
-    private interface NativeSnapshotFiller {
-        int fill(long nativeHandle, ByteBuffer buffer, int capacityBytes);
-    }
 
     private interface NativeIntGetter {
         int get(long nativeHandle);
@@ -32,18 +23,30 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         String get(long nativeHandle);
     }
 
-    private static final NativeSnapshotFiller FILL_SCREEN_SNAPSHOT =
-        GhosttyNative::nativeFillSnapshotCurrentViewport;
-    private static final NativeSnapshotFiller FILL_VIEWPORT_LINKS =
-        GhosttyNative::nativeFillViewportLinks;
-
-    private long mNativeHandle;
+    private volatile long mNativeHandle;
     private boolean mCursorBlinkingEnabled;
     private boolean mCursorBlinkState = true;
-    private long mSnapshotFillCount;
-    private long mSnapshotNativeFillTotalNanos;
-    private long mSnapshotParseTotalNanos;
-    private long mSnapshotTotalNanos;
+    /**
+     * Guards scene buffer/token state and native attach/detach. Kept separate from this content
+     * monitor so UI scene reads never wait behind the worker's snapshot serialization; UI callers
+     * use tryLock and fall back to the temporary renderer while a cold attach/detach is running.
+     */
+    private final ReentrantLock mSceneLock = new ReentrantLock();
+    /** S4: direct scene buffers currently attached to the presenter, or null. Guarded by mSceneLock. */
+    @Nullable
+    private ByteBuffer[] mSceneBuffers;
+    /** Incremented on every scene buffer attach/detach; guards stale UI slot releases. Guarded by mSceneLock. */
+    private long mSceneBufferToken;
+    /**
+     * Guards preview scene buffers, preview slot ownership and the full
+     * native-render + Canvas-replay step, so two raster lanes never overwrite a
+     * preview buffer while it is being replayed.
+     */
+    final ReentrantLock mPreviewLock = new ReentrantLock();
+    @Nullable
+    private ByteBuffer[] mPreviewBuffers;
+    private long mPreviewBufferToken;
+    private int mPreviewSlot = -1;
 
     private int nativeInt(NativeIntGetter getter) {
         return mNativeHandle == 0 ? 0 : getter.get(mNativeHandle);
@@ -86,7 +89,26 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
 
         GhosttyLog.info("Destroying Ghostty terminal handle=0x" + Long.toHexString(nativeHandle));
         mNativeHandle = 0;
-        GhosttyNative.nativeDestroy(nativeHandle);
+        // The preview context is owned by the native session and destroyed with it;
+        // do not take mPreviewLock inside this synchronized close() to avoid a lock
+        // order inversion with in-flight preview raster lanes.
+        mPreviewSlot = -1;
+        mPreviewBuffers = null;
+        mPreviewBufferToken++;
+        mSceneLock.lock();
+        try {
+            mSceneBuffers = null;
+            mSceneBufferToken++;
+            try {
+                GhosttyNative.removeScenePublishedListeners(nativeHandle);
+                GhosttyNative.nativeSceneDetach(nativeHandle);
+            } catch (UnsatisfiedLinkError ignored) {
+                // Older libraries without the S4 scene entry points have no presenter to destroy.
+            }
+            GhosttyNative.nativeDestroy(nativeHandle);
+        } finally {
+            mSceneLock.unlock();
+        }
     }
 
     public synchronized void reset() {
@@ -124,6 +146,316 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
             GhosttyLog.debug("Resized Ghostty terminal handle=0x" + Long.toHexString(nativeHandle) + " columns=" + columns + " rows=" + rows + " cellWidth=" + cellWidthPixels + " cellHeight=" + cellHeightPixels);
         }
         return result;
+    }
+
+    /**
+     * S2: publish the Java-authoritative layout snapshot to the native renderer.
+     * Returns 0 on success or a negative result code.
+     */
+    public synchronized int setRendererLayout(TerminalLayout layout) {
+        if (mNativeHandle == 0) {
+            return -1;
+        }
+        if (layout == null) {
+            return -1;
+        }
+        return GhosttyNative.nativeSetLayout(
+            mNativeHandle,
+            layout.generation,
+            layout.columns,
+            layout.rows,
+            layout.textSizePx,
+            layout.density,
+            layout.naturalCellWidthPx,
+            layout.naturalRowHeightPx,
+            layout.ascentPx,
+            layout.lineSpacingAndAscentPx,
+            layout.viewWidthPx,
+            layout.viewHeightPx,
+            layout.visualCellWidthPx,
+            layout.visualRowHeightPx,
+            layout.gridOriginXPx,
+            layout.gridOriginYPx,
+            layout.scaleX,
+            layout.scaleY,
+            layout.baselineOffsetPx,
+            layout.stretched
+        );
+    }
+
+    /**
+     * S2: publish the ordered font descriptor set. Paths stay owned by Java; native
+     * copies them before returning. Cold path only (font change / initial attach).
+     */
+    public synchronized int setRendererFonts(TerminalFontSet fontSet, int pixelSize) {
+        if (mNativeHandle == 0) {
+            return -1;
+        }
+        if (fontSet == null) {
+            return -1;
+        }
+        final int count = fontSet.size();
+        final String[] paths = new String[count];
+        final int[] metadata = new int[count * 7];
+        for (int i = 0; i < count; i++) {
+            final TerminalFontDesc desc = fontSet.get(i);
+            paths[i] = desc.path;
+            final int base = i * 7;
+            metadata[base] = desc.faceIndex;
+            metadata[base + 1] = desc.style;
+            metadata[base + 2] = desc.fallback ? 1 : 0;
+            metadata[base + 3] = desc.order;
+            metadata[base + 4] = desc.weight;
+            metadata[base + 5] = desc.italic ? 1 : 0;
+            metadata[base + 6] = desc.source;
+        }
+        return GhosttyNative.nativeSetFonts(
+            mNativeHandle,
+            fontSet.revision,
+            pixelSize,
+            paths,
+            metadata
+        );
+    }
+
+    /** S2 diagnostics for the native renderer state attached to this session. */
+    @Nullable
+    public synchronized String getRendererDebugInfo() {
+        if (mNativeHandle == 0) {
+            return null;
+        }
+        return GhosttyNative.nativeRendererDebugInfo(mNativeHandle);
+    }
+
+    /** S3: publish view-level renderer config (generation + background alpha). */
+    public synchronized int setRendererConfig(long generation, int backgroundAlpha) {
+        if (mNativeHandle == 0) {
+            return -1;
+        }
+        return GhosttyNative.nativeSetRendererConfig(mNativeHandle, generation, backgroundAlpha);
+    }
+
+    /** S3: pause or resume native frame publication and Kitty animation ticks. */
+    public synchronized void setPaused(boolean paused) {
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle != 0) {
+            GhosttyNative.nativeSetPaused(nativeHandle, paused);
+        }
+    }
+
+    @Nullable
+    public synchronized String getFrameDebugInfo() {
+        if (mNativeHandle == 0) {
+            return null;
+        }
+        return GhosttyNative.nativeFrameDebugInfo(mNativeHandle);
+    }
+
+    /** S4: attach the scene presenter to Java-owned direct scene buffers. */
+    public synchronized int attachScene(ByteBuffer[] buffers) {
+        if (buffers == null) {
+            return -1;
+        }
+        mSceneLock.lock();
+        try {
+            long nativeHandle = mNativeHandle;
+            if (nativeHandle == 0) {
+                return -1;
+            }
+            int result = GhosttyNative.nativeSceneAttach(nativeHandle, buffers);
+            if (result == 0) {
+                mSceneBuffers = buffers;
+                mSceneBufferToken++;
+            }
+            return result;
+        } finally {
+            mSceneLock.unlock();
+        }
+    }
+
+    /** S4: stop the scene presenter and release its buffers. */
+    public synchronized void detachScene() {
+        mSceneLock.lock();
+        try {
+            long nativeHandle = mNativeHandle;
+            if (nativeHandle != 0) {
+                GhosttyNative.nativeSceneDetach(nativeHandle);
+            }
+            mSceneBuffers = null;
+            mSceneBufferToken++;
+        } finally {
+            mSceneLock.unlock();
+        }
+    }
+
+    /** S4: register the native scene-thread publish callback for this handle. */
+    public synchronized void addScenePublishedListener(GhosttyNative.ScenePublishedListener listener) {
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle != 0) {
+            GhosttyNative.addScenePublishedListener(nativeHandle, listener);
+        }
+    }
+
+    /** S4: unregister the native scene-thread publish callback for this handle. */
+    public synchronized void removeScenePublishedListener(GhosttyNative.ScenePublishedListener listener) {
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle != 0) {
+            GhosttyNative.removeScenePublishedListener(nativeHandle, listener);
+        }
+    }
+
+    /** S4: prepare one frame for the scene presenter. Returns 1 when a pending frame is still held. */
+    public synchronized int prepareSceneFrame() {
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle == 0) {
+            return -1;
+        }
+        return GhosttyNative.nativeScenePrepareFrame(nativeHandle);
+    }
+
+    /** S4: wake the scene thread to consume the prepared frame. */
+    public synchronized int requestSceneFrame() {
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle == 0) {
+            return -1;
+        }
+        return GhosttyNative.nativeSceneRequestFrame(nativeHandle);
+    }
+
+    /** S4: one cheap per-draw slot acquisition. */
+    public int acquireScene() {
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle == 0) {
+            return -1;
+        }
+        return GhosttyNative.nativeSceneAcquire(nativeHandle);
+    }
+
+    /**
+     * S4 UI acquisition: promotes the latest scene slot and atomically copies the currently
+     * attached buffer array plus its token so onDraw never parses buffers from another attach.
+     * {@code outToken[0]} receives the buffer token. Never blocks the UI: if a cold attach/detach
+     * holds the scene lock this returns -1 so onDraw falls back to the temporary renderer.
+     */
+    public int acquireSceneFrame(ByteBuffer[] outBuffers, long[] outToken) {
+        if (outBuffers != null) {
+            for (int i = 0; i < outBuffers.length; i++) {
+                outBuffers[i] = null;
+            }
+        }
+        if (!mSceneLock.tryLock()) {
+            return -1;
+        }
+        try {
+            long nativeHandle = mNativeHandle;
+            ByteBuffer[] buffers = mSceneBuffers;
+            if (outToken != null && outToken.length > 0) {
+                outToken[0] = mSceneBufferToken;
+            }
+            if (nativeHandle == 0 || buffers == null || outBuffers == null
+                    || outToken == null || outToken.length == 0) {
+                return -1;
+            }
+            int slot = GhosttyNative.nativeSceneAcquire(nativeHandle);
+            if (slot < 0 || slot >= buffers.length) {
+                return -1;
+            }
+            int copyCount = Math.min(buffers.length, outBuffers.length);
+            for (int i = 0; i < copyCount; i++) {
+                outBuffers[i] = buffers[i];
+            }
+            return slot;
+        } finally {
+            mSceneLock.unlock();
+        }
+    }
+
+    /** S4: release the displayed slot on UI detach/buffer replacement. */
+    public void releaseScene(int slot) {
+        if (!mSceneLock.tryLock()) {
+            return;
+        }
+        try {
+            long nativeHandle = mNativeHandle;
+            if (nativeHandle != 0) {
+                GhosttyNative.nativeSceneRelease(nativeHandle, slot);
+            }
+        } finally {
+            mSceneLock.unlock();
+        }
+    }
+
+    /** S4: token-guarded release; stale tokens belong to a replaced/detached buffer set. */
+    public void releaseScene(int slot, long token) {
+        if (!mSceneLock.tryLock()) {
+            return;
+        }
+        try {
+            long nativeHandle = mNativeHandle;
+            if (nativeHandle != 0 && token == mSceneBufferToken) {
+                GhosttyNative.nativeSceneRelease(nativeHandle, slot);
+            }
+        } finally {
+            mSceneLock.unlock();
+        }
+    }
+
+    /** S4 cold path: packed dimensions of an atlas page or Kitty image generation. */
+    public long sceneBitmapInfo(int kind, long id, int generation) {
+        if (!mSceneLock.tryLock()) {
+            return -1L;
+        }
+        try {
+            long nativeHandle = mNativeHandle;
+            if (nativeHandle == 0) {
+                return 0L;
+            }
+            return GhosttyNative.nativeSceneBitmapInfo(nativeHandle, kind, id, generation);
+        } finally {
+            mSceneLock.unlock();
+        }
+    }
+
+    /** S4 cold path: copy immutable pixels into a direct scratch buffer. */
+    public long sceneCopyBitmap(int kind, long id, int generation, ByteBuffer dst) {
+        if (!mSceneLock.tryLock()) {
+            return -1L;
+        }
+        try {
+            long nativeHandle = mNativeHandle;
+            if (nativeHandle == 0) {
+                return 0L;
+            }
+            return GhosttyNative.nativeSceneCopyBitmap(nativeHandle, kind, id, generation, dst);
+        } finally {
+            mSceneLock.unlock();
+        }
+    }
+
+    @Nullable
+    public synchronized String getSceneDebugInfo() {
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle == 0) {
+            return null;
+        }
+        String nativeInfo = GhosttyNative.nativeSceneDebugInfo(nativeHandle);
+        if (nativeInfo == null) {
+            return null;
+        }
+        ByteBuffer[] buffers = mSceneBuffers;
+        if (buffers == null) {
+            return nativeInfo + " javaBuffers=0 token=" + mSceneBufferToken;
+        }
+        long totalBytes = 0L;
+        int count = 0;
+        for (ByteBuffer buffer : buffers) {
+            if (buffer != null) {
+                totalBytes += buffer.capacity();
+                count++;
+            }
+        }
+        return nativeInfo + " javaBuffers=" + count + "x" + totalBytes
+            + " token=" + mSceneBufferToken;
     }
 
     public synchronized int setViewportTopRow(int topRow) {
@@ -275,17 +607,17 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
 
-    public synchronized void requestFullSnapshotRefresh() {
+    public synchronized void requestFullFrameRefresh() {
         if (mNativeHandle == 0) {
-            GhosttyLog.warn("requestFullSnapshotRefresh called on a closed terminal content");
+            GhosttyLog.warn("requestFullFrameRefresh called on a closed terminal content");
             return;
         }
-        GhosttyNative.nativeRequestFullSnapshotRefresh(mNativeHandle);
+        GhosttyNative.nativeRequestFullFrameRefresh(mNativeHandle);
     }
 
     /**
-     * Mark one image generation as not yet sent. The next snapshot repeats its raw pixels, which
-     * lets the view recover bytes the shared payload store dropped.
+     * Mark one image generation as not yet delivered so the next scene frame carries its
+     * payload again.
      */
     public synchronized void invalidateImagePayload(int imageId, long generation) {
         if (mNativeHandle == 0) {
@@ -294,7 +626,7 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         GhosttyNative.nativeInvalidateImagePayload(mNativeHandle, imageId, generation);
     }
 
-    /** Drop every sent-image record; the next snapshot carries all visible image payloads. */
+    /** Drop every delivered-image record; the next frame carries all visible image payloads. */
     public synchronized void resetImagePayloads() {
         if (mNativeHandle == 0) {
             return;
@@ -478,11 +810,25 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
     }
 
     public synchronized void setCursorBlinkingEnabled(boolean enabled) {
+        if (mCursorBlinkingEnabled == enabled) {
+            return;
+        }
         mCursorBlinkingEnabled = enabled;
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle != 0) {
+            GhosttyNative.nativeSetCursorBlinkingEnabled(nativeHandle, enabled);
+        }
     }
 
     public synchronized void setCursorBlinkState(boolean visible) {
+        if (mCursorBlinkState == visible) {
+            return;
+        }
         mCursorBlinkState = visible;
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle != 0) {
+            GhosttyNative.nativeSetCursorBlinkState(nativeHandle, visible);
+        }
     }
 
     public synchronized boolean isCursorEnabled() {
@@ -712,54 +1058,33 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         return GhosttyNative.nativeGetTranscriptText(mNativeHandle, flags);
     }
 
-    @Override
-    public int fillSnapshot(int topRow, ScreenSnapshot snapshot) {
-        setViewportTopRow(topRow);
-        return fillSnapshot(snapshot);
-    }
-
-    public int fillSnapshot(ScreenSnapshot snapshot) {
-        long snapshotStartNanos = SystemClock.elapsedRealtimeNanos();
-        long nativeHandle;
-        int requiredBytes;
-
+    /** Fill the fixed-size live state buffer; O(1) per publication, worker-thread owned. */
+    public int fillLiveState(ByteBuffer buffer) {
+        if (buffer == null || buffer.capacity() < TerminalLiveState.BUFFER_BYTES) {
+            return -1;
+        }
         synchronized (this) {
-            nativeHandle = nativeHandleOrWarn("fillSnapshot");
+            long nativeHandle = nativeHandleOrWarn("fillLiveState");
             if (nativeHandle == 0) {
-                return 0;
+                return -1;
             }
-            requiredBytes = fillNativeSnapshot(nativeHandle, snapshot, FILL_SCREEN_SNAPSHOT,
-                "nativeFillSnapshotCurrentViewport");
+            int bytes = GhosttyNative.nativeFillLiveState(nativeHandle, buffer, buffer.capacity());
+            return bytes == TerminalLiveState.BUFFER_BYTES ? bytes : -1;
         }
-
-        long nativeFillDurationNanos = SystemClock.elapsedRealtimeNanos() - snapshotStartNanos;
-        markNativeSnapshot(snapshot, requiredBytes, "markNativeSnapshot");
-        snapshot.applyCursorBlinkState(mCursorBlinkingEnabled, mCursorBlinkState);
-
-        long totalDurationNanos = SystemClock.elapsedRealtimeNanos() - snapshotStartNanos;
-        long parseDurationNanos = Math.max(0L, totalDurationNanos - nativeFillDurationNanos);
-        logSnapshotFillPerfIfNeeded(nativeHandle, snapshot.getTopRow(), snapshot.getRows(), snapshot.getColumns(), requiredBytes,
-            nativeFillDurationNanos, parseDurationNanos, totalDurationNanos);
-        return requiredBytes;
     }
 
-    public int fillViewportLinks(ViewportLinkSnapshot snapshot) {
-        if (snapshot == null) {
-            throw new IllegalArgumentException("snapshot must not be null");
+    /** Fill the viewport link buffer directly; O(1) records plus URI bytes. */
+    public int fillViewportLinks(ByteBuffer buffer) {
+        if (buffer == null || buffer.capacity() <= 0) {
+            return -1;
         }
-
-        int requiredBytes;
         synchronized (this) {
             long nativeHandle = nativeHandleOrWarn("fillViewportLinks");
             if (nativeHandle == 0) {
-                return 0;
+                return -1;
             }
-            requiredBytes = fillNativeSnapshot(nativeHandle, snapshot, FILL_VIEWPORT_LINKS,
-                "nativeFillViewportLinks");
+            return GhosttyNative.nativeFillViewportLinks(nativeHandle, buffer, buffer.capacity());
         }
-
-        markNativeSnapshot(snapshot, requiredBytes, "markNativeViewportLinkSnapshot");
-        return requiredBytes;
     }
 
     /** Must be called while holding this instance's lock. */
@@ -770,81 +1095,161 @@ public final class GhosttyTerminalContent implements TerminalContent, AutoClosea
         return mNativeHandle;
     }
 
-    private static void markNativeSnapshot(NativeSnapshotBuffer snapshot, int requiredBytes,
-                                           String errorLabel) {
+    /** Preview: install direct preview scene buffers and invalidate the old slot. */
+    int attachPreviewScene(ByteBuffer[] buffers) {
+        if (buffers == null) {
+            return -1;
+        }
+        mPreviewLock.lock();
         try {
-            snapshot.markNativeSnapshot(requiredBytes);
-        } catch (RuntimeException error) {
-            GhosttyLog.error(errorLabel + " failed required=" + requiredBytes, error);
-            throw error;
-        }
-    }
-
-    private static int fillNativeSnapshot(long nativeHandle, NativeSnapshotBuffer snapshot,
-                                          NativeSnapshotFiller filler, String nativeFunction) {
-        snapshot.getBuffer().clear();
-        int capacity = snapshot.getCapacityBytes();
-        int requiredBytes = filler.fill(nativeHandle, snapshot.getBuffer(), capacity);
-        if (requiredBytes < 0) {
-            GhosttyLog.error(nativeFunction + " failed handle=0x" + Long.toHexString(nativeHandle)
-                + " capacity=" + capacity);
-            throw new IllegalStateException(nativeFunction + " failed");
-        }
-        if (requiredBytes > capacity) {
-            snapshot.ensureCapacity(requiredBytes);
-            snapshot.getBuffer().clear();
-            capacity = snapshot.getCapacityBytes();
-            requiredBytes = filler.fill(nativeHandle, snapshot.getBuffer(), capacity);
-            if (requiredBytes < 0 || requiredBytes > capacity) {
-                GhosttyLog.error(nativeFunction + " buffer too small after resize handle=0x"
-                    + Long.toHexString(nativeHandle) + " required=" + requiredBytes
-                    + " capacity=" + capacity);
-                throw new IllegalStateException(nativeFunction + " buffer too small: required="
-                    + requiredBytes + ", capacity=" + capacity);
+            long nativeHandle = mNativeHandle;
+            if (nativeHandle == 0) {
+                return -1;
             }
+            if (mPreviewSlot >= 0) {
+                GhosttyNative.nativePreviewRelease(nativeHandle, mPreviewSlot);
+                mPreviewSlot = -1;
+            }
+            int result = GhosttyNative.nativePreviewAttach(nativeHandle, buffers);
+            if (result == 0) {
+                mPreviewBuffers = buffers;
+                mPreviewBufferToken++;
+            }
+            return result;
+        } finally {
+            mPreviewLock.unlock();
         }
-        return requiredBytes;
     }
 
-    private void logSnapshotFillPerfIfNeeded(long nativeHandle, int topRow, int rows, int columns, int requiredBytes,
-                                             long nativeFillDurationNanos, long parseDurationNanos, long totalDurationNanos) {
-        mSnapshotFillCount++;
-        mSnapshotNativeFillTotalNanos += nativeFillDurationNanos;
-        mSnapshotParseTotalNanos += parseDurationNanos;
-        mSnapshotTotalNanos += totalDurationNanos;
-
-        boolean slowFill = totalDurationNanos >= SLOW_SNAPSHOT_FILL_NANOS || parseDurationNanos >= SLOW_SNAPSHOT_PARSE_NANOS;
-        boolean periodic = GhosttyLog.isEnabled() && (mSnapshotFillCount % PERF_LOG_INTERVAL_FRAMES) == 0;
-        if (!slowFill && !periodic) {
-            return;
+    int setPreviewLayout(TerminalLayout layout) {
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle == 0 || layout == null) {
+            return -1;
         }
-
-        long averageNativeFillNanos = mSnapshotNativeFillTotalNanos / mSnapshotFillCount;
-        long averageParseNanos = mSnapshotParseTotalNanos / mSnapshotFillCount;
-        long averageTotalNanos = mSnapshotTotalNanos / mSnapshotFillCount;
-        String message = "Snapshot fill perf handle=0x" + Long.toHexString(nativeHandle)
-            + " count=" + mSnapshotFillCount
-            + " topRow=" + topRow
-            + " rows=" + rows
-            + " columns=" + columns
-            + " requiredBytes=" + requiredBytes
-            + " nativeFillMs=" + formatDurationMillis(nativeFillDurationNanos)
-            + " parseMs=" + formatDurationMillis(parseDurationNanos)
-            + " totalMs=" + formatDurationMillis(totalDurationNanos)
-            + " avgNativeFillMs=" + formatDurationMillis(averageNativeFillNanos)
-            + " avgParseMs=" + formatDurationMillis(averageParseNanos)
-            + " avgTotalMs=" + formatDurationMillis(averageTotalNanos);
-
-        if (slowFill) {
-            GhosttyLog.warn(message);
-            return;
-        }
-
-        GhosttyLog.debug(message);
+        return GhosttyNative.nativePreviewSetLayout(
+            nativeHandle,
+            layout.generation,
+            layout.columns,
+            layout.rows,
+            layout.textSizePx,
+            layout.density,
+            layout.naturalCellWidthPx,
+            layout.naturalRowHeightPx,
+            layout.ascentPx,
+            layout.lineSpacingAndAscentPx,
+            layout.viewWidthPx,
+            layout.viewHeightPx,
+            layout.visualCellWidthPx,
+            layout.visualRowHeightPx,
+            layout.gridOriginXPx,
+            layout.gridOriginYPx,
+            layout.scaleX,
+            layout.scaleY,
+            layout.baselineOffsetPx,
+            layout.stretched
+        );
     }
 
-    private static String formatDurationMillis(long durationNanos) {
-        return Double.toString(durationNanos / 1_000_000.0d);
+    int setPreviewFonts(TerminalFontSet fontSet, int pixelSize) {
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle == 0 || fontSet == null) {
+            return -1;
+        }
+        final int count = fontSet.size();
+        final String[] paths = new String[count];
+        final int[] metadata = new int[count * 7];
+        for (int i = 0; i < count; i++) {
+            final TerminalFontDesc desc = fontSet.get(i);
+            paths[i] = desc.path;
+            final int base = i * 7;
+            metadata[base] = desc.faceIndex;
+            metadata[base + 1] = desc.style;
+            metadata[base + 2] = desc.fallback ? 1 : 0;
+            metadata[base + 3] = desc.order;
+            metadata[base + 4] = desc.weight;
+            metadata[base + 5] = desc.italic ? 1 : 0;
+            metadata[base + 6] = desc.source;
+        }
+        return GhosttyNative.nativePreviewSetFonts(nativeHandle, fontSet.revision, pixelSize, paths, metadata);
+    }
+
+    int setPreviewConfig(long generation, int backgroundAlpha) {
+        long nativeHandle = mNativeHandle;
+        return nativeHandle == 0 ? -1
+            : GhosttyNative.nativePreviewSetConfig(nativeHandle, generation, backgroundAlpha);
+    }
+
+    /** Build one full preview scene at {@code topRow} and copy its buffers/token to the caller. */
+    int renderPreview(int topRow, ByteBuffer[] outBuffers, long[] outToken) {
+        if (outBuffers == null || outToken == null || outToken.length == 0) {
+            return -1;
+        }
+        for (int i = 0; i < outBuffers.length; i++) {
+            outBuffers[i] = null;
+        }
+        mPreviewLock.lock();
+        try {
+            long nativeHandle = mNativeHandle;
+            ByteBuffer[] buffers = mPreviewBuffers;
+            if (nativeHandle == 0 || buffers == null) {
+                return -1;
+            }
+            if (mPreviewSlot >= 0) {
+                GhosttyNative.nativePreviewRelease(nativeHandle, mPreviewSlot);
+                mPreviewSlot = -1;
+            }
+            int slot = GhosttyNative.nativePreviewRender(nativeHandle, topRow);
+            if (slot < 0 || slot >= buffers.length) {
+                return -1;
+            }
+            mPreviewSlot = slot;
+            outToken[0] = mPreviewBufferToken;
+            int copyCount = Math.min(buffers.length, outBuffers.length);
+            for (int i = 0; i < copyCount; i++) {
+                outBuffers[i] = buffers[i];
+            }
+            return slot;
+        } finally {
+            mPreviewLock.unlock();
+        }
+    }
+
+    long previewBitmapInfo(int kind, long id, int generation) {
+        if (!mPreviewLock.tryLock()) {
+            return -1L;
+        }
+        try {
+            long nativeHandle = mNativeHandle;
+            return nativeHandle == 0 ? 0L
+                : GhosttyNative.nativePreviewBitmapInfo(nativeHandle, kind, id, generation);
+        } finally {
+            mPreviewLock.unlock();
+        }
+    }
+
+    long previewCopyBitmap(int kind, long id, int generation, ByteBuffer dst) {
+        if (!mPreviewLock.tryLock()) {
+            return -1L;
+        }
+        try {
+            long nativeHandle = mNativeHandle;
+            return nativeHandle == 0 ? 0L
+                : GhosttyNative.nativePreviewCopyBitmap(nativeHandle, kind, id, generation, dst);
+        } finally {
+            mPreviewLock.unlock();
+        }
+    }
+
+    @Nullable
+    String getPreviewDebugInfo() {
+        long nativeHandle = mNativeHandle;
+        if (nativeHandle == 0) {
+            return null;
+        }
+        String nativeInfo = GhosttyNative.nativePreviewDebugInfo(nativeHandle);
+        return nativeInfo == null ? null
+            : nativeInfo + " javaBuffers=" + (mPreviewBuffers == null ? 0 : mPreviewBuffers.length)
+                + " token=" + mPreviewBufferToken;
     }
 
     long requireNativeHandle() {

@@ -67,7 +67,7 @@ int32_t termux_ghostty_session_restore_state_snapshot(termux_ghostty_session* se
 size_t termux_ghostty_session_drain_pending_output(termux_ghostty_session* session, uint8_t* buffer, size_t capacity);
 int32_t termux_ghostty_session_set_viewport_top_row(termux_ghostty_session* session, int32_t top_row);
 int32_t termux_ghostty_session_get_viewport_top_row(const termux_ghostty_session* session);
-void termux_ghostty_session_request_full_snapshot_refresh(termux_ghostty_session* session);
+void termux_ghostty_session_request_full_frame_refresh(termux_ghostty_session* session);
 int32_t termux_ghostty_session_get_prompt_start_row(const termux_ghostty_session* session);
 size_t termux_ghostty_session_fill_prompt_rows(termux_ghostty_session* session, int32_t* out, size_t capacity);
 uint64_t termux_ghostty_session_prompt_rows_generation(const termux_ghostty_session* session);

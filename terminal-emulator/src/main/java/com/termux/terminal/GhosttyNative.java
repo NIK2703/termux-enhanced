@@ -172,6 +172,230 @@ public final class GhosttyNative {
 
     static native void nativeSetCrashLogFilePath(@Nullable String path);
 
+    /**
+     * Diagnostic description of the native renderer backend. Never use this as a UI feature
+     * switch: the scene path is always used and Canvas remains the final output.
+     */
+    public static String getRendererInfo() {
+        return LIBRARY_LOADED
+            ? nativeRendererInfo()
+            : "native-renderer: library not loaded";
+    }
+
+    static native String nativeRendererInfo();
+
+    /** S2: publish the Java-authoritative layout. Returns 0 on success. */
+    static native int nativeSetLayout(
+        long nativeHandle,
+        long generation,
+        int columns,
+        int rows,
+        int textSizePx,
+        float density,
+        float naturalCellWidthPx,
+        int naturalRowHeightPx,
+        int ascentPx,
+        int lineSpacingAndAscentPx,
+        int viewWidthPx,
+        int viewHeightPx,
+        float visualCellWidthPx,
+        float visualRowHeightPx,
+        float gridOriginXPx,
+        float gridOriginYPx,
+        float scaleX,
+        float scaleY,
+        float baselineOffsetPx,
+        boolean stretched
+    );
+
+    /**
+     * S2: publish the ordered font descriptor set. Each descriptor occupies seven ints in
+     * {@code metadata}: faceIndex, style, fallback, order, weight, italic, source.
+     */
+    static native int nativeSetFonts(
+        long nativeHandle,
+        long revision,
+        int pixelSize,
+        String[] paths,
+        int[] metadata
+    );
+
+    @Nullable
+    static native String nativeRendererDebugInfo(long nativeHandle);
+
+    /** S3: publish view-level renderer config (generation + background alpha). */
+    static native int nativeSetRendererConfig(long nativeHandle, long generation, int backgroundAlpha);
+
+    /** S3: pause/resume frame publication and Kitty animation ticks while hidden. */
+    static native void nativeSetPaused(long nativeHandle, boolean paused);
+
+    /** S3: publish cursor blink metadata into the native frame. */
+    static native void nativeSetCursorBlinkingEnabled(long nativeHandle, boolean enabled);
+
+    /** S3: publish the current cursor blink phase into the native frame. */
+    static native void nativeSetCursorBlinkState(long nativeHandle, boolean visible);
+
+    /** S3: frame port/gate diagnostics for verification. */
+    @Nullable
+    static native String nativeFrameDebugInfo(long nativeHandle);
+
+    /** S4: install Java-owned direct scene buffers and attach the scene presenter. */
+    static native int nativeSceneAttach(long nativeHandle, ByteBuffer[] buffers);
+
+    /** S4: stop the scene presenter and drop the scene consumer. */
+    static native void nativeSceneDetach(long nativeHandle);
+
+    /** S4: prepare one frame for the scene consumer (single dirty consumer). Returns 1 when busy. */
+    static native int nativeScenePrepareFrame(long nativeHandle);
+
+    /** S4: wake the scene thread to consume the prepared frame. */
+    static native int nativeSceneRequestFrame(long nativeHandle);
+
+    /** S4: promote the latest published scene to current and return its slot or -1. */
+    static native int nativeSceneAcquire(long nativeHandle);
+
+    /** S4: drop the currently displayed scene slot (UI detach / buffer replacement). */
+    static native void nativeSceneRelease(long nativeHandle, int slot);
+
+    /** S4 cold path: packed (width << 32) | height for an atlas page / image generation, or 0. */
+    static native long nativeSceneBitmapInfo(long nativeHandle, int kind, long id, int generation);
+
+    /** S4 cold path: copy immutable atlas/image pixels into dst. Packed dims or 0. */
+    static native long nativeSceneCopyBitmap(long nativeHandle, int kind, long id, int generation, ByteBuffer dst);
+
+    /** S4: scene presenter diagnostics. */
+    @Nullable
+    static native String nativeSceneDebugInfo(long nativeHandle);
+
+    /** Preview: install Java-owned direct preview scene buffers. */
+    static native int nativePreviewAttach(long nativeHandle, ByteBuffer[] buffers);
+
+    /** Preview: publish the Java-authoritative layout snapshot to the preview context. */
+    static native int nativePreviewSetLayout(
+        long nativeHandle,
+        long generation,
+        int columns,
+        int rows,
+        int textSizePx,
+        float density,
+        float naturalCellWidthPx,
+        int naturalRowHeightPx,
+        int ascentPx,
+        int lineSpacingAndAscentPx,
+        int viewWidthPx,
+        int viewHeightPx,
+        float visualCellWidthPx,
+        float visualRowHeightPx,
+        float gridOriginXPx,
+        float gridOriginYPx,
+        float scaleX,
+        float scaleY,
+        float baselineOffsetPx,
+        boolean stretched
+    );
+
+    /** Preview: publish the ordered font descriptor set to the preview context. */
+    static native int nativePreviewSetFonts(
+        long nativeHandle,
+        long revision,
+        int pixelSize,
+        String[] paths,
+        int[] metadata
+    );
+
+    /** Preview: publish view-level config (generation + background alpha). */
+    static native int nativePreviewSetConfig(long nativeHandle, long generation, int backgroundAlpha);
+
+    /** Preview: build and publish one full scene at topRow; returns the acquired slot. */
+    static native int nativePreviewRender(long nativeHandle, int topRow);
+
+    /** Preview: release the displayed preview scene slot. */
+    static native void nativePreviewRelease(long nativeHandle, int slot);
+
+    /** Preview cold path: packed (width << 32) | height for atlas/image/tile pixels, or 0. */
+    static native long nativePreviewBitmapInfo(long nativeHandle, int kind, long id, int generation);
+
+    /** Preview cold path: copy immutable atlas/image/tile pixels into dst. */
+    static native long nativePreviewCopyBitmap(long nativeHandle, int kind, long id, int generation, ByteBuffer dst);
+
+    /** Preview diagnostics. */
+    @Nullable
+    static native String nativePreviewDebugInfo(long nativeHandle);
+
+    interface ScenePublishedListener {
+        /** New scene published; bounds are changed pixels in scene coordinates. */
+        void onScenePublished(int left, int top, int right, int bottom);
+
+        /** Cold-path notice that the scene thread dropped/overflowed a frame. */
+        void onSceneDropped();
+    }
+
+    private static final class SceneListenerEntry {
+        final long handle;
+        final ScenePublishedListener listener;
+
+        SceneListenerEntry(long handle, ScenePublishedListener listener) {
+            this.handle = handle;
+            this.listener = listener;
+        }
+    }
+
+    private static final java.util.concurrent.CopyOnWriteArrayList<SceneListenerEntry> SCENE_LISTENERS =
+        new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    static void addScenePublishedListener(long nativeHandle, ScenePublishedListener listener) {
+        if (nativeHandle == 0 || listener == null) {
+            return;
+        }
+        removeScenePublishedListener(nativeHandle, listener);
+        SCENE_LISTENERS.add(new SceneListenerEntry(nativeHandle, listener));
+    }
+
+    static void removeScenePublishedListener(long nativeHandle, ScenePublishedListener listener) {
+        for (SceneListenerEntry entry : SCENE_LISTENERS) {
+            if (entry.handle == nativeHandle && entry.listener == listener) {
+                SCENE_LISTENERS.remove(entry);
+            }
+        }
+    }
+
+    static void removeScenePublishedListeners(long nativeHandle) {
+        for (SceneListenerEntry entry : SCENE_LISTENERS) {
+            if (entry.handle == nativeHandle) {
+                SCENE_LISTENERS.remove(entry);
+            }
+        }
+    }
+
+    /** Invoked from the native scene thread when a new CanvasScene slot is published. */
+    public static void onNativeScenePublished(long nativeHandle, int left, int top,
+                                              int right, int bottom) {
+        for (SceneListenerEntry entry : SCENE_LISTENERS) {
+            if (entry.handle != nativeHandle) {
+                continue;
+            }
+            try {
+                entry.listener.onScenePublished(left, top, right, bottom);
+            } catch (RuntimeException error) {
+                GhosttyLog.warn("Scene publish listener failed", error);
+            }
+        }
+    }
+
+    /** Invoked from the native scene thread when a frame is dropped or overflows. */
+    public static void onNativeSceneDropped(long nativeHandle) {
+        for (SceneListenerEntry entry : SCENE_LISTENERS) {
+            if (entry.handle != nativeHandle) {
+                continue;
+            }
+            try {
+                entry.listener.onSceneDropped();
+            } catch (RuntimeException error) {
+                GhosttyLog.warn("Scene drop listener failed", error);
+            }
+        }
+    }
+
     static native long nativeCreate(int columns, int rows, int transcriptRows, int cellWidthPixels, int cellHeightPixels);
 
     static native void nativeDestroy(long nativeHandle);
@@ -219,15 +443,15 @@ public final class GhosttyNative {
 
     static native int nativeGetViewportTopRow(long nativeHandle);
 
-    static native void nativeRequestFullSnapshotRefresh(long nativeHandle);
+    static native void nativeRequestFullFrameRefresh(long nativeHandle);
 
     /**
-     * Marks one image's sent payload stale so the next snapshot carries its pixels again. Used
-     * when the Java-side raw payload store no longer has the bytes for a visible generation.
+     * Marks one image generation as needing payload delivery again. Used when a cached
+     * generation must be re-sent to the scene bitmap source.
      */
     static native void nativeInvalidateImagePayload(long nativeHandle, int imageId, long imageGeneration);
 
-    /** Drops every "already sent" image generation; the next snapshot resends visible images. */
+    /** Drops every delivered image generation; the next frame resends visible images. */
     static native void nativeResetImagePayloads(long nativeHandle);
 
     /**
@@ -268,11 +492,9 @@ public final class GhosttyNative {
     @Nullable
     static native String nativeGetLastCommandError(long nativeHandle);
 
-    static native int nativeFillSnapshotCurrentViewport(long nativeHandle, ByteBuffer buffer, int capacity);
+    static native int nativeFillLiveState(long nativeHandle, ByteBuffer buffer, int capacity);
 
     static native int nativeFillViewportLinks(long nativeHandle, ByteBuffer buffer, int capacity);
-
-    static native int nativeFillSnapshot(long nativeHandle, int topRow, ByteBuffer buffer, int capacity);
 
     @Nullable
     static native String nativeConsumeTitle(long nativeHandle);

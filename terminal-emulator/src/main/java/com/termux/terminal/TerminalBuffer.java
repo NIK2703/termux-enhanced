@@ -33,31 +33,6 @@ public final class TerminalBuffer {
         return mEmulator.getActiveTranscriptRows();
     }
 
-    /** A row in external coordinates, or a blank row when outside the published viewport. */
-    public TerminalRow getLineOrBlank(int externalRow) {
-        return mEmulator.getLineOrBlank(externalRow);
-    }
-
-    public boolean isRowDirty(int externalRow) {
-        return mEmulator.isRowDirty(externalRow);
-    }
-
-    public void clearRowDirty(int externalRow) {
-        mEmulator.clearRowDirty(externalRow);
-    }
-
-    public void markRowDirty(int externalRow) {
-        mEmulator.markRowDirty(externalRow);
-    }
-
-    public boolean isAllDirty() {
-        return mEmulator.isAllDirty();
-    }
-
-    public void clearDirtyState() {
-        mEmulator.clearDirtyState();
-    }
-
     public String getSelectedText(int selX1, int selY1, int selX2, int selY2) {
         return mEmulator.getSelectedText(selX1, selY1, selX2, selY2);
     }

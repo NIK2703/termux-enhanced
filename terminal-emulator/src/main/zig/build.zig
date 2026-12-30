@@ -78,12 +78,9 @@ pub fn build(b: *std.Build) !void {
     if (b.lazyDependency("ghostty", .{
         .target = target,
         .optimize = optimize,
-        // Keep Ghostty's SIMD paths enabled. The app links libc anyway, so the
-        // static-only no-SIMD variant would only cost performance.
-        .simd = true,
     })) |ghostty_dep| {
-        const ghostty_module = ghostty_dep.module("ghostty-vt");
-        root_module.addImport("ghostty-vt", ghostty_module);
+        const ghostty_module = ghostty_dep.module("ghostty-termux");
+        root_module.addImport("ghostty", ghostty_module);
 
         const test_module = b.createModule(.{
             .root_source_file = b.path("src/termux_ghostty.zig"),
@@ -92,7 +89,7 @@ pub fn build(b: *std.Build) !void {
             .link_libc = true,
         });
         test_module.addOptions("termux_ghostty_build_options", termux_options);
-        test_module.addImport("ghostty-vt", ghostty_module);
+        test_module.addImport("ghostty", ghostty_module);
         test_module_opt = test_module;
         const tests = b.addTest(.{
             .root_module = test_module,

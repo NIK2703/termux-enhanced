@@ -1,0 +1,23 @@
+# Upstream Ghostty files the optional native adapter depends on.
+# A change here means "read the diff before updating the adapter", not
+# "the build is broken". The Canvas path stays buildable while the adapter
+# is being adapted.
+#
+# Format: <sha256>  <path relative to the pinned Ghostty package>
+# Verified by `./gradlew :terminal-emulator:checkGhosttyRendererInterface`.
+b51f28d2b5266e0b9e6bc438452ed1856aeaefad37a17d67311009ec665114fa  src/apprt.zig
+a63a77a8c01598366d82498661cfbb9244391036578422e7b3b37cbdc737b318  src/Surface.zig
+e28c74524f65af35c3a3fd6fc2562a54167eb4563eb11cb4caf5496b4cf7ca49  src/renderer.zig
+07796ed3c5852e834442d64b1b2f79d35868b469b81c69f82bd390dad3896b1e  src/renderer/generic.zig
+266c16bbde719eb260c3da5e9e8a858c93d39f94014ff251bf392e15eff3e742  src/renderer/Options.zig
+1f1d590bdade7cee7342a7d825725d3968b78daea195c7224baa02d8c9706e55  src/renderer/State.zig
+8f6e43a2a89e17078348a7c30d6057859ec1a7459859e7cc5c44b14baadbf32a  src/renderer/Thread.zig
+7ad7414a5ba4da56cf692941ca513812f4036705a59111eea3c251022b5fb88e  src/renderer/message.zig
+662e1dc3653e23ca682f1a9fced01e15f7646cb1135b34e4da950e47b9ed897d  src/renderer/backend.zig
+3111ebf4db15149ec4744901fdcf838cc3ca6fc15c9d58baf648904348f0bb05  src/renderer/image.zig
+54358bdcd2d4554af6a81e1b513aebe8745bfabb0896bf98692c0f1e9f4758bb  src/renderer/link.zig
+69121f897bdeb57ba40b8ef100a9b8c9d901bba56974ed32133a0bdbb1bf5a47  src/font/main.zig
+40442c550a43f49022764ad35bcfd44aca9eb2ec3f3d11769b9f2f16b2443570  src/global.zig
+c81a74a98d5d42b99382fcf91d3551d667abb3e4f25585cfacab383b0928913d  src/config.zig
+7579d6aad6f2a9fdc976a5e0dad8f8947fdd709ff9040d89603ad624dc81a9a8  src/input.zig
+ba045a30764ff965cca318c95d120d798b54f15fa0793a31813ba2a7eba45156  src/os/main.zig

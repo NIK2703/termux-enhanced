@@ -1,7 +1,9 @@
 const std = @import("std");
 const ghostty_log = @import("android_log.zig");
 const crash_reporter = @import("crash_reporter.zig");
+const ghostty = @import("ghostty");
 const core = @import("termux_ghostty.zig");
+const renderer_contract = @import("renderer/contract.zig");
 const ssh = @import("ssh_native_session.zig");
 const ssh_shell_exit = @import("ssh_shell_exit.zig");
 
@@ -15,26 +17,333 @@ const c = ssh.c;
 // Android Scudo rejects the 8-byte pointers returned by c_allocator's posix_memalign path.
 const native_allocator = std.heap.c_allocator;
 
+extern "c" fn pthread_cond_init(cond: *std.c.pthread_cond_t, attr: ?*const anyopaque) c_int;
+extern "c" fn pthread_cond_wait(cond: *std.c.pthread_cond_t, mutex: *std.c.pthread_mutex_t) c_int;
+extern "c" fn pthread_cond_broadcast(cond: *std.c.pthread_cond_t) c_int;
+
 const jint = c.jint;
 const jlong = c.jlong;
 const jboolean = c.jboolean;
 const jfloat = c.jfloat;
 
-/// JNI handles are opaque. Preserve every pointer bit, including Android heap
-/// tags, instead of range-checking a tagged 64-bit address into a signed long.
-fn handleFromPtr(ptr: anytype) jlong {
-    const address = @intFromPtr(ptr);
-    return if (comptime @bitSizeOf(usize) == @bitSizeOf(jlong))
-        @bitCast(address)
-    else
-        @intCast(address);
+/// Opaque JNI handles are (slot, generation) pairs, never raw pointers.
+/// The registry validates stale handles and keeps a session alive until every
+/// in-flight JNI call releases its lease, so a concurrent destroy cannot free
+/// memory still in use.
+const SessionRegistry = struct {
+    const Entry = struct {
+        generation: u32 = 0,
+        active: u32 = 0,
+        destroying: bool = false,
+        ptr: ?*core.Session = null,
+    };
+
+    const Mutex = struct {
+        inner: std.c.pthread_mutex_t = .{},
+
+        fn lock(self: *Mutex) void {
+            _ = std.c.pthread_mutex_lock(&self.inner);
+        }
+
+        fn unlock(self: *Mutex) void {
+            _ = std.c.pthread_mutex_unlock(&self.inner);
+        }
+    };
+
+    mutex: Mutex = .{},
+    entries: std.ArrayListUnmanaged(Entry) = .empty,
+
+    fn encode(slot: usize, generation: u32) jlong {
+        const raw: u64 = (@as(u64, generation) << 32) | @as(u64, @intCast(slot + 1));
+        return @bitCast(raw);
+    }
+
+    fn decode(handle: jlong) ?struct { slot: usize, generation: u32 } {
+        const raw: u64 = @bitCast(handle);
+        const low: u32 = @truncate(raw);
+        const generation: u32 = @truncate(raw >> 32);
+        if (low == 0 or generation == 0) return null;
+        return .{ .slot = low - 1, .generation = generation };
+    }
+
+    fn add(self: *SessionRegistry, session: *core.Session) ?jlong {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+
+        var slot: ?usize = null;
+        for (self.entries.items, 0..) |entry, index| {
+            if (entry.ptr == null and !entry.destroying and entry.active == 0) {
+                slot = index;
+                break;
+            }
+        }
+        if (slot == null) {
+            const index = self.entries.items.len;
+            self.entries.append(native_allocator, .{}) catch return null;
+            slot = index;
+        }
+        const index = slot.?;
+        var entry = &self.entries.items[index];
+        entry.generation +%= 1;
+        if (entry.generation == 0) entry.generation = 1;
+        entry.active = 0;
+        entry.destroying = false;
+        entry.ptr = session;
+        return encode(index, entry.generation);
+    }
+
+    fn handleForSession(self: *SessionRegistry, session: *core.Session) ?jlong {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        for (self.entries.items, 0..) |entry, index| {
+            if (entry.ptr == session and !entry.destroying and entry.generation != 0) {
+                return encode(index, entry.generation);
+            }
+        }
+        return null;
+    }
+
+    fn acquire(self: *SessionRegistry, handle: jlong) ?SessionLease {
+        const decoded = decode(handle) orelse return null;
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (decoded.slot >= self.entries.items.len) return null;
+        const entry = &self.entries.items[decoded.slot];
+        const session = entry.ptr orelse return null;
+        if (entry.destroying or entry.generation != decoded.generation) return null;
+        entry.active +%= 1;
+        if (entry.active == 0) {
+            entry.active -= 1;
+            return null;
+        }
+        return .{
+            .session = session,
+            .slot = decoded.slot,
+            .generation = decoded.generation,
+        };
+    }
+
+    fn release(self: *SessionRegistry, slot: usize, generation: u32) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (slot >= self.entries.items.len) return;
+        const entry = &self.entries.items[slot];
+        if (entry.generation != generation or entry.active == 0) return;
+        entry.active -= 1;
+    }
+
+    fn takeForDestroy(self: *SessionRegistry, handle: jlong) ?*core.Session {
+        const decoded = decode(handle) orelse return null;
+        self.mutex.lock();
+        if (decoded.slot >= self.entries.items.len) {
+            self.mutex.unlock();
+            return null;
+        }
+        var entry = &self.entries.items[decoded.slot];
+        if (entry.generation != decoded.generation or entry.ptr == null or entry.destroying) {
+            self.mutex.unlock();
+            return null;
+        }
+        const session = entry.ptr.?;
+        entry.destroying = true;
+        self.mutex.unlock();
+
+        while (true) {
+            self.mutex.lock();
+            entry = &self.entries.items[decoded.slot];
+            if (entry.active == 0) {
+                entry.ptr = null;
+                entry.destroying = false;
+                self.mutex.unlock();
+                return session;
+            }
+            self.mutex.unlock();
+        }
+    }
+};
+
+const SessionLease = struct {
+    session: *core.Session,
+    slot: usize,
+    generation: u32,
+
+    fn release(self: *SessionLease) void {
+        session_registry.release(self.slot, self.generation);
+    }
+};
+
+var session_registry: SessionRegistry = .{};
+var scene_registry: SceneRegistry = .{};
+
+/// S4: maps a session handle to its attached presenter so the UI hot path can
+/// acquire/release scene slots without touching the worker session mutex.
+const SceneRegistry = struct {
+    const Entry = struct {
+        session: jlong = 0,
+        presenter: ?*ghostty.renderer_bridge.Presenter = null,
+        active: u32 = 0,
+        removing: bool = false,
+        serial: u64 = 0,
+    };
+
+    mutex: SessionRegistry.Mutex = .{},
+    entries: std.ArrayListUnmanaged(Entry) = .empty,
+    next_serial: u64 = 0,
+    cond: std.c.pthread_cond_t = std.mem.zeroes(std.c.pthread_cond_t),
+    cond_inited: bool = false,
+
+    fn ensureCondLocked(self: *SceneRegistry) void {
+        if (!self.cond_inited) {
+            _ = pthread_cond_init(&self.cond, null);
+            self.cond_inited = true;
+        }
+    }
+
+    fn add(self: *SceneRegistry, session: jlong, presenter: *ghostty.renderer_bridge.Presenter) bool {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        self.next_serial +%= 1;
+        if (self.next_serial == 0) self.next_serial = 1;
+        for (self.entries.items) |*entry| {
+            if (entry.presenter == null and !entry.removing) {
+                entry.session = session;
+                entry.presenter = presenter;
+                entry.active = 0;
+                entry.removing = false;
+                entry.serial = self.next_serial;
+                return true;
+            }
+        }
+        self.entries.append(native_allocator, .{
+            .session = session,
+            .presenter = presenter,
+            .serial = self.next_serial,
+        }) catch return false;
+        return true;
+    }
+
+    fn acquire(self: *SceneRegistry, session: jlong) ?struct { index: usize, presenter: *ghostty.renderer_bridge.Presenter } {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        for (self.entries.items, 0..) |*entry, index| {
+            if (entry.session == session and entry.presenter != null and !entry.removing) {
+                entry.active +%= 1;
+                if (entry.active == 0) {
+                    entry.active -= 1;
+                    return null;
+                }
+                return .{ .index = index, .presenter = entry.presenter.? };
+            }
+        }
+        return null;
+    }
+
+    fn release(self: *SceneRegistry, index: usize) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        if (index >= self.entries.items.len) return;
+        const entry = &self.entries.items[index];
+        if (entry.active > 0) entry.active -= 1;
+        if (entry.active == 0 and entry.removing and self.cond_inited) {
+            _ = pthread_cond_broadcast(&self.cond);
+        }
+    }
+
+    fn removeForSession(self: *SceneRegistry, session: jlong) void {
+        self.mutex.lock();
+        defer self.mutex.unlock();
+        while (true) {
+            var found_index: ?usize = null;
+            for (self.entries.items, 0..) |*entry, index| {
+                if (entry.session == session and entry.presenter != null) {
+                    found_index = index;
+                    break;
+                }
+            }
+            const index = found_index orelse return;
+            const serial = self.entries.items[index].serial;
+            var entry = &self.entries.items[index];
+            entry.removing = true;
+            while (entry.active != 0) {
+                self.ensureCondLocked();
+                _ = pthread_cond_wait(&self.cond, &self.mutex.inner);
+                entry = &self.entries.items[index];
+                if (entry.serial != serial) break;
+            }
+            if (entry.serial == serial and entry.session == session and entry.presenter != null) {
+                entry.presenter = null;
+                entry.session = 0;
+                entry.removing = false;
+            }
+        }
+    }
+};
+
+var scene_notify_mutex: SessionRegistry.Mutex = .{};
+var scene_java_vm: ?*c.JavaVM = null;
+var scene_native_class: ?c.jclass = null;
+var scene_published_mid: c.jmethodID = null;
+var scene_dropped_mid: c.jmethodID = null;
+var scene_notify_ready: bool = false;
+
+fn sceneInitNotify(env: *c.JNIEnv) bool {
+    scene_notify_mutex.lock();
+    defer scene_notify_mutex.unlock();
+    if (scene_notify_ready) return true;
+    var vm: ?*c.JavaVM = null;
+    if (env.*.*.GetJavaVM.?(env, &vm) != 0 or vm == null) return false;
+    const cls = env.*.*.FindClass.?(env, "com/termux/terminal/GhosttyNative") orelse return false;
+    defer env.*.*.DeleteLocalRef.?(env, cls);
+    const mid = env.*.*.GetStaticMethodID.?(env, cls, "onNativeScenePublished", "(JIIII)V") orelse return false;
+    const dropped_mid = env.*.*.GetStaticMethodID.?(env, cls, "onNativeSceneDropped", "(J)V") orelse return false;
+    const global = env.*.*.NewGlobalRef.?(env, cls) orelse return false;
+    scene_java_vm = vm;
+    scene_native_class = global;
+    scene_published_mid = mid;
+    scene_dropped_mid = dropped_mid;
+    scene_notify_ready = true;
+    return true;
 }
 
-fn ptrFromHandle(handle: jlong) usize {
-    return if (comptime @bitSizeOf(usize) == @bitSizeOf(jlong))
-        @bitCast(handle)
-    else
-        @intCast(handle);
+fn scenePublishedCallback(ctx: ?*anyopaque, damage: ghostty.frame.SceneDamage) void {
+    const session: *core.Session = @ptrCast(@alignCast(ctx orelse return));
+    const handle = session_registry.handleForSession(session) orelse return;
+    const vm = scene_java_vm orelse return;
+    const cls = scene_native_class orelse return;
+    var jni_env: ?*c.JNIEnv = null;
+    if (vm.*.*.AttachCurrentThreadAsDaemon.?(vm, @ptrCast(&jni_env), null) != 0) return;
+    const env = jni_env orelse return;
+    env.*.*.CallStaticVoidMethod.?(
+        env,
+        cls,
+        scene_published_mid,
+        handle,
+        @as(c.jint, @intCast(damage.left)),
+        @as(c.jint, @intCast(damage.top)),
+        @as(c.jint, @intCast(damage.right)),
+        @as(c.jint, @intCast(damage.bottom)),
+    );
+    if (env.*.*.ExceptionCheck.?(env) != 0) {
+        env.*.*.ExceptionClear.?(env);
+    }
+}
+
+fn sceneDroppedCallback(ctx: ?*anyopaque) void {
+    const session: *core.Session = @ptrCast(@alignCast(ctx orelse return));
+    const handle = session_registry.handleForSession(session) orelse return;
+    const vm = scene_java_vm orelse return;
+    const cls = scene_native_class orelse return;
+    var jni_env: ?*c.JNIEnv = null;
+    if (vm.*.*.AttachCurrentThreadAsDaemon.?(vm, @ptrCast(&jni_env), null) != 0) return;
+    const env = jni_env orelse return;
+    env.*.*.CallStaticVoidMethod.?(env, cls, scene_dropped_mid, handle);
+    if (env.*.*.ExceptionCheck.?(env) != 0) {
+        env.*.*.ExceptionClear.?(env);
+    }
+}
+
+fn acquireSession(native_handle: jlong) ?SessionLease {
+    return session_registry.acquire(native_handle);
 }
 
 const transcript_flag_join_lines: jint = 1;
@@ -79,7 +388,11 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeCreate(
         ghostty_log.err("jni nativeCreate failed cols={} rows={} transcript={} cellWidth={} cellHeight={}", .{ columns, rows, transcript_rows, cell_width_pixels, cell_height_pixels });
         return 0;
     };
-    const handle: jlong = handleFromPtr(session);
+    const handle: jlong = session_registry.add(session) orelse {
+        core.termux_ghostty_session_destroy(session);
+        ghostty_log.err("jni nativeCreate handle registry full", .{});
+        return 0;
+    };
     ghostty_log.info("jni nativeCreate cols={} rows={} transcript={} cellWidth={} cellHeight={} handle=0x{x}", .{ columns, rows, transcript_rows, cell_width_pixels, cell_height_pixels, @as(u64, @bitCast(handle)) });
     return handle;
 }
@@ -92,7 +405,675 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeDestroy(
     _ = env;
     _ = clazz;
     ghostty_log.info("jni nativeDestroy handle=0x{x}", .{native_handle});
-    core.termux_ghostty_session_destroy(sessionFromHandle(native_handle));
+    scene_registry.removeForSession(native_handle);
+    const session = session_registry.takeForDestroy(native_handle) orelse {
+        ghostty_log.err("jni nativeDestroy invalid or stale handle=0x{x}", .{native_handle});
+        return;
+    };
+    core.termux_ghostty_session_destroy(session);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeRendererInfo(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+) c.jstring {
+    _ = clazz;
+    const jni = env orelse return null;
+    const availability = renderer_contract.availability();
+    _ = availability;
+    return newJStringFromUtf8(jni, "native-renderer: available (canvas scene)");
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetLayout(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    generation: jlong,
+    columns: jint,
+    rows: jint,
+    text_size_px: jint,
+    density: jfloat,
+    natural_cell_width_px: jfloat,
+    natural_row_height_px: jint,
+    ascent_px: jint,
+    line_spacing_and_ascent_px: jint,
+    view_width_px: jint,
+    view_height_px: jint,
+    visual_cell_width_px: jfloat,
+    visual_row_height_px: jfloat,
+    grid_origin_x_px: jfloat,
+    grid_origin_y_px: jfloat,
+    scale_x: jfloat,
+    scale_y: jfloat,
+    baseline_offset_px: jfloat,
+    stretched: jboolean,
+) jint {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+
+    if (generation < 0 or columns <= 0 or rows <= 0 or text_size_px <= 0 or
+        natural_row_height_px < 0 or view_width_px <= 0 or view_height_px <= 0)
+    {
+        return -1;
+    }
+    const layout: ghostty.renderer_bridge.layout.Layout = .{
+        .generation = @intCast(generation),
+        .columns = @intCast(columns),
+        .rows = @intCast(rows),
+        .text_size_px = @intCast(text_size_px),
+        .density = density,
+        .natural_cell_width_px = natural_cell_width_px,
+        .natural_row_height_px = @intCast(natural_row_height_px),
+        .ascent_px = ascent_px,
+        .line_spacing_and_ascent_px = line_spacing_and_ascent_px,
+        .view_width_px = @intCast(view_width_px),
+        .view_height_px = @intCast(view_height_px),
+        .visual_cell_width_px = visual_cell_width_px,
+        .visual_row_height_px = visual_row_height_px,
+        .grid_origin_x_px = grid_origin_x_px,
+        .grid_origin_y_px = grid_origin_y_px,
+        .scale_x = scale_x,
+        .scale_y = scale_y,
+        .baseline_offset_px = baseline_offset_px,
+        .stretched = stretched != 0,
+    };
+    return core.termux_ghostty_session_set_layout(lease.session, layout);
+}
+
+const ParsedFontDescs = struct {
+    descs: []ghostty.renderer_bridge.FontDesc = &.{},
+    owned_paths: [][]u8 = &.{},
+
+    fn deinit(self: *ParsedFontDescs) void {
+        for (self.owned_paths) |p| {
+            if (p.len != 0) native_allocator.free(p);
+        }
+        if (self.owned_paths.len != 0) native_allocator.free(self.owned_paths);
+        if (self.descs.len != 0) native_allocator.free(self.descs);
+    }
+};
+
+const ParseFontError = error{InvalidFonts, OutOfMemory};
+
+fn parseFontDescs(
+    jni: *c.JNIEnv,
+    paths: c.jobjectArray,
+    metadata: c.jintArray,
+) ParseFontError!ParsedFontDescs {
+    if (paths == null or metadata == null) return error.InvalidFonts;
+    const count_i = jni.*.*.GetArrayLength.?(jni, paths);
+    if (count_i < 0) return error.InvalidFonts;
+    const count: usize = @intCast(count_i);
+    const meta_len_i = jni.*.*.GetArrayLength.?(jni, metadata);
+    if (meta_len_i < 0) return error.InvalidFonts;
+    const meta_len: usize = @intCast(meta_len_i);
+    if (meta_len != count * 7) return error.InvalidFonts;
+
+    const meta = native_allocator.alloc(jint, meta_len) catch return error.OutOfMemory;
+    defer native_allocator.free(meta);
+    if (meta_len > 0) {
+        jni.*.*.GetIntArrayRegion.?(jni, metadata, 0, @intCast(meta_len), meta.ptr);
+    }
+
+    var result = ParsedFontDescs{};
+    result.owned_paths = native_allocator.alloc([]u8, count) catch return error.OutOfMemory;
+    errdefer result.deinit();
+    for (result.owned_paths) |*p| p.* = &.{};
+    result.descs = native_allocator.alloc(ghostty.renderer_bridge.FontDesc, count) catch return error.OutOfMemory;
+
+    for (0..count) |i| {
+        const base = i * 7;
+        const face_index = meta[base + 0];
+        const style_raw = meta[base + 1];
+        const fallback_raw = meta[base + 2];
+        const order = meta[base + 3];
+        const weight = meta[base + 4];
+        const italic_raw = meta[base + 5];
+        const source_raw = meta[base + 6];
+        if (face_index < 0 or order < 0 or weight < 1 or weight > 1000) return error.InvalidFonts;
+        if (style_raw < 0 or style_raw > 3) return error.InvalidFonts;
+        if (source_raw != 0 and source_raw != 1) return error.InvalidFonts;
+        if (fallback_raw != 0 and fallback_raw != 1) return error.InvalidFonts;
+        if (italic_raw != 0 and italic_raw != 1) return error.InvalidFonts;
+
+        const obj = jni.*.*.GetObjectArrayElement.?(jni, paths, @intCast(i));
+        if (obj == null) return error.InvalidFonts;
+        defer jni.*.*.DeleteLocalRef.?(jni, obj);
+        const jstr: c.jstring = @ptrCast(obj);
+        const chars = jni.*.*.GetStringUTFChars.?(jni, jstr, null);
+        defer jni.*.*.ReleaseStringUTFChars.?(jni, jstr, chars);
+        const path_slice = std.mem.span(chars);
+        if (path_slice.len == 0) return error.InvalidFonts;
+        result.owned_paths[i] = native_allocator.dupe(u8, path_slice) catch return error.OutOfMemory;
+
+        result.descs[i] = .{
+            .path = result.owned_paths[i],
+            .face_index = face_index,
+            .style = switch (style_raw) {
+                0 => .regular,
+                1 => .bold,
+                2 => .italic,
+                3 => .bold_italic,
+                else => unreachable,
+            },
+            .fallback = fallback_raw != 0,
+            .order = order,
+            .weight = @intCast(weight),
+            .italic = italic_raw != 0,
+            .source = if (source_raw == 0) .user else .system,
+        };
+    }
+    return result;
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetFonts(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    revision: jlong,
+    pixel_size: jint,
+    paths: c.jobjectArray,
+    metadata: c.jintArray,
+) jint {
+    _ = clazz;
+    const jni = env orelse return -1;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+
+    if (revision < 0 or pixel_size <= 0) return -1;
+    var fonts = parseFontDescs(jni, paths, metadata) catch |err| return switch (err) {
+        error.InvalidFonts => -1,
+        error.OutOfMemory => -2,
+    };
+    defer fonts.deinit();
+
+    return core.termux_ghostty_session_set_fonts(
+        lease.session,
+        fonts.descs,
+        @intCast(pixel_size),
+        @intCast(revision),
+    );
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeRendererDebugInfo(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) c.jstring {
+    _ = clazz;
+    const jni = env orelse return null;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
+    var buf: [256]u8 = undefined;
+    const info = core.termux_ghostty_session_renderer_debug_info(lease.session, &buf);
+    return newJStringFromUtf8(jni, info);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetRendererConfig(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    generation: jlong,
+    background_alpha: jint,
+) jint {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    if (generation < 0 or background_alpha < 0 or background_alpha > 255) return -1;
+    return core.termux_ghostty_session_set_config(
+        lease.session,
+        @intCast(generation),
+        @intCast(background_alpha),
+    );
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetPaused(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    paused: jboolean,
+) void {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_set_paused(lease.session, paused != c.JNI_FALSE);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetCursorBlinkingEnabled(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    enabled: jboolean,
+) void {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_set_cursor_blinking_enabled(lease.session, enabled != c.JNI_FALSE);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetCursorBlinkState(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    visible: jboolean,
+) void {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_set_cursor_blink_state(lease.session, visible != c.JNI_FALSE);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeFrameDebugInfo(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) c.jstring {
+    _ = clazz;
+    const jni = env orelse return null;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
+    var buf: [256]u8 = undefined;
+    const info = core.termux_ghostty_session_frame_debug_info(lease.session, &buf);
+    return newJStringFromUtf8(jni, info);
+}
+
+fn extractDirectBuffers(
+    jni: *c.JNIEnv,
+    buffers: c.jobjectArray,
+    addrs: *[3]?[*]u8,
+    sizes: *[3]usize,
+) ?usize {
+    if (buffers == null) return null;
+    const count_i = jni.*.*.GetArrayLength.?(jni, buffers);
+    if (count_i <= 0 or count_i > 3) return null;
+    const count: usize = @intCast(count_i);
+    for (0..count) |i| {
+        const obj = jni.*.*.GetObjectArrayElement.?(jni, buffers, @intCast(i));
+        if (obj == null) return null;
+        defer jni.*.*.DeleteLocalRef.?(jni, obj);
+        const addr = jni.*.*.GetDirectBufferAddress.?(jni, obj) orelse return null;
+        const cap = jni.*.*.GetDirectBufferCapacity.?(jni, obj);
+        if (cap <= 0) return null;
+        addrs[i] = @ptrCast(addr);
+        sizes[i] = @intCast(cap);
+    }
+    return count;
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSceneAttach(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    buffers: c.jobjectArray,
+) jint {
+    _ = clazz;
+    const jni = env orelse return -1;
+    var addrs: [3]?[*]u8 = .{ null, null, null };
+    var sizes: [3]usize = .{ 0, 0, 0 };
+    const count = extractDirectBuffers(jni, buffers, &addrs, &sizes) orelse return -1;
+    if (!sceneInitNotify(jni)) return -3;
+
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    scene_registry.removeForSession(native_handle);
+    const rc = core.termux_ghostty_session_set_scene_buffers(lease.session, addrs[0..count], sizes[0..count]);
+    if (rc != 0) return rc;
+    const presenter = core.termux_ghostty_session_scene_presenter(lease.session) orelse return -2;
+    core.termux_ghostty_session_set_scene_notify(
+        lease.session,
+        @ptrCast(lease.session),
+        scenePublishedCallback,
+    );
+    core.termux_ghostty_session_set_scene_drop_notify(
+        lease.session,
+        @ptrCast(lease.session),
+        sceneDroppedCallback,
+    );
+    if (!scene_registry.add(native_handle, presenter)) return -2;
+    return 0;
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSceneDetach(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) void {
+    _ = env;
+    _ = clazz;
+    scene_registry.removeForSession(native_handle);
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_set_scene_notify(lease.session, null, null);
+    core.termux_ghostty_session_set_scene_drop_notify(lease.session, null, null);
+    core.termux_ghostty_session_detach_scene(lease.session);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeScenePrepareFrame(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jint {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    return core.termux_ghostty_session_prepare_scene_frame(lease.session);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSceneRequestFrame(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jint {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    return core.termux_ghostty_session_request_scene_frame(lease.session);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSceneAcquire(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) jint {
+    _ = env;
+    _ = clazz;
+    const entry = scene_registry.acquire(native_handle) orelse return -1;
+    defer scene_registry.release(entry.index);
+    return entry.presenter.acquireScene();
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSceneRelease(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    slot: jint,
+) void {
+    _ = env;
+    _ = clazz;
+    const entry = scene_registry.acquire(native_handle) orelse return;
+    defer scene_registry.release(entry.index);
+    entry.presenter.releaseScene(slot);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSceneBitmapInfo(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    kind: jint,
+    id: jlong,
+    generation: jint,
+) jlong {
+    _ = env;
+    _ = clazz;
+    const entry = scene_registry.acquire(native_handle) orelse return 0;
+    defer scene_registry.release(entry.index);
+    const gen_u32: u32 = @bitCast(generation);
+    const packed_dims = entry.presenter.bitmapSourceInfo(kind, @bitCast(id), gen_u32);
+    return @bitCast(packed_dims);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSceneCopyBitmap(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    kind: jint,
+    id: jlong,
+    generation: jint,
+    dst_buffer: c.jobject,
+) jlong {
+    _ = clazz;
+    const jni = env orelse return 0;
+    if (dst_buffer == null) return 0;
+    const addr = jni.*.*.GetDirectBufferAddress.?(jni, dst_buffer) orelse return 0;
+    const cap = jni.*.*.GetDirectBufferCapacity.?(jni, dst_buffer);
+    if (cap <= 0) return 0;
+    const entry = scene_registry.acquire(native_handle) orelse return 0;
+    defer scene_registry.release(entry.index);
+    var w: u32 = 0;
+    var h: u32 = 0;
+    const dst: []u8 = @as([*]u8, @ptrCast(addr))[0..@intCast(cap)];
+    const gen_u32: u32 = @bitCast(generation);
+    const status = entry.presenter.copyBitmapSource(kind, @bitCast(id), gen_u32, dst, &w, &h);
+    if (status == ghostty.renderer_bridge.bitmap_copy_busy) return -1;
+    if (status != ghostty.renderer_bridge.bitmap_copy_ok) return 0;
+    return @bitCast((@as(u64, w) << 32) | h);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeSceneDebugInfo(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) c.jstring {
+    _ = clazz;
+    const jni = env orelse return null;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
+    var buf: [1024]u8 = undefined;
+    const info = core.termux_ghostty_session_scene_debug_info(lease.session, &buf);
+    return newJStringFromUtf8(jni, info);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativePreviewAttach(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    buffers: c.jobjectArray,
+) jint {
+    _ = clazz;
+    const jni = env orelse return -1;
+    var addrs: [3]?[*]u8 = .{ null, null, null };
+    var sizes: [3]usize = .{ 0, 0, 0 };
+    const count = extractDirectBuffers(jni, buffers, &addrs, &sizes) orelse return -1;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    return core.termux_ghostty_session_preview_set_buffers(lease.session, addrs[0..count], sizes[0..count]);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativePreviewSetLayout(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    generation: jlong,
+    columns: jint,
+    rows: jint,
+    text_size_px: jint,
+    density: jfloat,
+    natural_cell_width_px: jfloat,
+    natural_row_height_px: jint,
+    ascent_px: jint,
+    line_spacing_and_ascent_px: jint,
+    view_width_px: jint,
+    view_height_px: jint,
+    visual_cell_width_px: jfloat,
+    visual_row_height_px: jfloat,
+    grid_origin_x_px: jfloat,
+    grid_origin_y_px: jfloat,
+    scale_x: jfloat,
+    scale_y: jfloat,
+    baseline_offset_px: jfloat,
+    stretched: jboolean,
+) jint {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    if (generation < 0 or columns <= 0 or rows <= 0 or text_size_px <= 0 or
+        natural_row_height_px < 0 or view_width_px <= 0 or view_height_px <= 0)
+    {
+        return -1;
+    }
+    const layout: ghostty.renderer_bridge.layout.Layout = .{
+        .generation = @intCast(generation),
+        .columns = @intCast(columns),
+        .rows = @intCast(rows),
+        .text_size_px = @intCast(text_size_px),
+        .density = density,
+        .natural_cell_width_px = natural_cell_width_px,
+        .natural_row_height_px = @intCast(natural_row_height_px),
+        .ascent_px = ascent_px,
+        .line_spacing_and_ascent_px = line_spacing_and_ascent_px,
+        .view_width_px = @intCast(view_width_px),
+        .view_height_px = @intCast(view_height_px),
+        .visual_cell_width_px = visual_cell_width_px,
+        .visual_row_height_px = visual_row_height_px,
+        .grid_origin_x_px = grid_origin_x_px,
+        .grid_origin_y_px = grid_origin_y_px,
+        .scale_x = scale_x,
+        .scale_y = scale_y,
+        .baseline_offset_px = baseline_offset_px,
+        .stretched = stretched != 0,
+    };
+    return core.termux_ghostty_session_preview_set_layout(lease.session, layout);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativePreviewSetFonts(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    revision: jlong,
+    pixel_size: jint,
+    paths: c.jobjectArray,
+    metadata: c.jintArray,
+) jint {
+    _ = clazz;
+    const jni = env orelse return -1;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    if (revision < 0 or pixel_size <= 0) return -1;
+    var fonts = parseFontDescs(jni, paths, metadata) catch |err| return switch (err) {
+        error.InvalidFonts => -1,
+        error.OutOfMemory => -2,
+    };
+    defer fonts.deinit();
+    return core.termux_ghostty_session_preview_set_fonts(
+        lease.session,
+        fonts.descs,
+        @intCast(pixel_size),
+        @intCast(revision),
+    );
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativePreviewSetConfig(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    generation: jlong,
+    background_alpha: jint,
+) jint {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    if (generation < 0 or background_alpha < 0 or background_alpha > 255) return -1;
+    return core.termux_ghostty_session_preview_set_config(
+        lease.session,
+        @intCast(generation),
+        @intCast(background_alpha),
+    );
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativePreviewRender(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    top_row: jint,
+) jint {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    return core.termux_ghostty_session_preview_render(lease.session, top_row);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativePreviewRelease(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    slot: jint,
+) void {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_preview_release(lease.session, slot);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativePreviewBitmapInfo(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    kind: jint,
+    id: jlong,
+    generation: jint,
+) jlong {
+    _ = env;
+    _ = clazz;
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    const gen_u32: u32 = @bitCast(generation);
+    return @bitCast(core.termux_ghostty_session_preview_bitmap_info(
+        lease.session,
+        kind,
+        @bitCast(id),
+        gen_u32,
+    ));
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativePreviewCopyBitmap(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+    kind: jint,
+    id: jlong,
+    generation: jint,
+    dst_buffer: c.jobject,
+) jlong {
+    _ = clazz;
+    const jni = env orelse return 0;
+    if (dst_buffer == null) return 0;
+    const addr = jni.*.*.GetDirectBufferAddress.?(jni, dst_buffer) orelse return 0;
+    const cap = jni.*.*.GetDirectBufferCapacity.?(jni, dst_buffer);
+    if (cap <= 0) return 0;
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    var w: u32 = 0;
+    var h: u32 = 0;
+    const dst: []u8 = @as([*]u8, @ptrCast(addr))[0..@intCast(cap)];
+    const gen_u32: u32 = @bitCast(generation);
+    const status = core.termux_ghostty_session_preview_copy_bitmap(
+        lease.session,
+        kind,
+        @bitCast(id),
+        gen_u32,
+        dst,
+        &w,
+        &h,
+    );
+    if (status == ghostty.renderer_bridge.bitmap_copy_busy) return -1;
+    if (status != ghostty.renderer_bridge.bitmap_copy_ok) return 0;
+    return @bitCast((@as(u64, w) << 32) | h);
+}
+
+pub export fn Java_com_termux_terminal_GhosttyNative_nativePreviewDebugInfo(
+    env: ?*c.JNIEnv,
+    clazz: c.jclass,
+    native_handle: jlong,
+) c.jstring {
+    _ = clazz;
+    const jni = env orelse return null;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
+    var buf: [512]u8 = undefined;
+    const info = core.termux_ghostty_session_preview_debug_info(lease.session, &buf);
+    return newJStringFromUtf8(jni, info);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeReset(
@@ -102,8 +1083,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeReset(
 ) void {
     _ = env;
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
     ghostty_log.debug("jni nativeReset handle=0x{x}", .{native_handle});
-    core.termux_ghostty_session_reset(sessionFromHandle(native_handle));
+    core.termux_ghostty_session_reset(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetColorScheme(
@@ -113,15 +1096,14 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetColorScheme(
     colors: c.jintArray,
 ) jint {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
 
     const jni = env orelse {
         ghostty_log.err("jni nativeSetColorScheme missing env handle=0x{x}", .{native_handle});
         return -1;
     };
-    const handle = sessionFromHandle(native_handle) orelse {
-        ghostty_log.err("jni nativeSetColorScheme invalid handle=0x{x}", .{native_handle});
-        return -1;
-    };
+    const handle = lease.session;
 
     const color_count = jni.*.*.GetArrayLength.?(jni, colors);
     if (color_count < 259) {
@@ -146,7 +1128,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeResize(
 ) jint {
     _ = env;
     _ = clazz;
-    const result = core.termux_ghostty_session_resize(sessionFromHandle(native_handle), columns, rows, cell_width_pixels, cell_height_pixels);
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    const result = core.termux_ghostty_session_resize(lease.session, columns, rows, cell_width_pixels, cell_height_pixels);
     if (result != 0) {
         ghostty_log.err("jni nativeResize failed handle=0x{x} cols={} rows={} cellWidth={} cellHeight={} result={}", .{ native_handle, columns, rows, cell_width_pixels, cell_height_pixels, result });
     } else {
@@ -175,9 +1159,11 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeQueueMouseEvent(
 ) jint {
     _ = env;
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
 
     const result = core.termux_ghostty_session_queue_mouse_event(
-        sessionFromHandle(native_handle),
+        lease.session,
         action,
         button,
         modifiers,
@@ -206,8 +1192,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetFocus(
 ) jint {
     _ = env;
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
     return @intCast(core.termux_ghostty_session_set_focus(
-        sessionFromHandle(native_handle),
+        lease.session,
         focused != c.JNI_FALSE,
     ));
 }
@@ -223,7 +1211,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeAppend(
     _ = clazz;
 
     const jni = env orelse return 0;
-    const handle = sessionFromHandle(native_handle) orelse return 0;
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    const handle = lease.session;
     if (data == null or length <= 0 or offset < 0) {
         return 0;
     }
@@ -246,7 +1236,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCompressionActivit
 ) jlong {
     _ = env;
     _ = clazz;
-    return @bitCast(core.termux_ghostty_session_compression_activity(sessionFromHandle(native_handle)));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return @bitCast(core.termux_ghostty_session_compression_activity(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeCompressScrollback(
@@ -256,7 +1248,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeCompressScrollback(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_compress_scrollback(sessionFromHandle(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_compress_scrollback(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeCaptureStateSnapshot(
@@ -266,7 +1260,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeCaptureStateSnapshot(
 ) c.jbyteArray {
     _ = clazz;
     const jni = env orelse return null;
-    const handle = sessionFromHandle(native_handle) orelse return null;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
+    const handle = lease.session;
 
     var snapshot_len: usize = 0;
     const snapshot = core.termux_ghostty_session_capture_state_snapshot(handle, &snapshot_len) orelse return null;
@@ -289,7 +1285,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeRestoreStateSnapshot(
 ) jint {
     _ = clazz;
     const jni = env orelse return -1;
-    const handle = sessionFromHandle(native_handle) orelse return -1;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    const handle = lease.session;
     if (snapshot == null) return -1;
 
     const java_len = jni.*.*.GetArrayLength.?(jni, snapshot);
@@ -313,7 +1311,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeDrainPendingOutput(
     _ = clazz;
 
     const jni = env orelse return 0;
-    const handle = sessionFromHandle(native_handle) orelse return 0;
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    const handle = lease.session;
     if (buffer == null or length <= 0 or offset < 0) {
         return 0;
     }
@@ -342,7 +1342,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetViewportTopRow(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_set_viewport_top_row(sessionFromHandle(native_handle), top_row);
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_set_viewport_top_row(lease.session, top_row);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetViewportTopRow(
@@ -352,17 +1354,21 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetViewportTopRow(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_get_viewport_top_row(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_get_viewport_top_row(lease.session);
 }
 
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeRequestFullSnapshotRefresh(
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeRequestFullFrameRefresh(
     env: ?*c.JNIEnv,
     clazz: c.jclass,
     native_handle: jlong,
 ) void {
     _ = env;
     _ = clazz;
-    core.termux_ghostty_session_request_full_snapshot_refresh(sessionFromHandle(native_handle));
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_request_full_frame_refresh(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeInvalidateImagePayload(
@@ -374,9 +1380,11 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeInvalidateImagePayloa
 ) void {
     _ = env;
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
     if (image_id < 0) return;
     core.termux_ghostty_session_invalidate_image_payload(
-        sessionFromHandle(native_handle),
+        lease.session,
         @intCast(image_id),
         @bitCast(image_generation),
     );
@@ -389,7 +1397,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeResetImagePayloads(
 ) void {
     _ = env;
     _ = clazz;
-    core.termux_ghostty_session_reset_image_payloads(sessionFromHandle(native_handle));
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_reset_image_payloads(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeAnimationTick(
@@ -400,8 +1410,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeAnimationTick(
 ) jlong {
     _ = env;
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
     const now: u64 = if (now_ms < 0) 0 else @intCast(now_ms);
-    return core.termux_ghostty_session_animation_tick(sessionFromHandle(native_handle), now);
+    return core.termux_ghostty_session_animation_tick(lease.session, now);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetPromptStartRow(
@@ -411,7 +1423,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetPromptStartRow(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_get_prompt_start_row(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_get_prompt_start_row(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillPromptRows(
@@ -423,7 +1437,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillPromptRows(
 ) jint {
     _ = clazz;
     const jni = env orelse return -1;
-    const handle = sessionFromHandle(native_handle) orelse return -1;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    const handle = lease.session;
     if (out == null or capacity < 0) return -1;
 
     const array_length = jni.*.*.GetArrayLength.?(jni, out);
@@ -448,8 +1464,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetPromptRowsGenerati
 ) jlong {
     _ = env;
     _ = clazz;
-    return @intCast(core.termux_ghostty_session_prompt_rows_generation(
-        sessionFromHandleConst(native_handle),
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return @bitCast(core.termux_ghostty_session_prompt_rows_generation(
+        lease.session,
     ));
 }
 
@@ -462,8 +1480,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetPromptLabelText(
     _ = clazz;
 
     const jni = env orelse return null;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
     const owned = core.termux_ghostty_session_get_prompt_label_text(
-        sessionFromHandle(native_handle),
+        lease.session,
         external_row,
     ) orelse return null;
     defer native_allocator.free(owned);
@@ -479,8 +1499,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeTryPromptClick(
 ) jint {
     _ = env;
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
     return core.termux_ghostty_session_try_prompt_click(
-        sessionFromHandle(native_handle),
+        lease.session,
         column,
         external_row,
     );
@@ -494,7 +1516,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeScrollToPrompt(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_scroll_to_prompt(sessionFromHandle(native_handle), delta);
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_scroll_to_prompt(lease.session, delta);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandExitCode(
@@ -504,7 +1528,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandExitCod
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_last_command_exit_code(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_last_command_exit_code(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandGeneration(
@@ -514,7 +1540,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandGenerat
 ) jlong {
     _ = env;
     _ = clazz;
-    return @intCast(core.termux_ghostty_session_last_command_generation(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return @intCast(core.termux_ghostty_session_last_command_generation(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsCommandRunning(
@@ -524,7 +1552,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsCommandRunning(
 ) jboolean {
     _ = env;
     _ = clazz;
-    return toJBoolean(core.termux_ghostty_session_is_command_running(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return c.JNI_FALSE;
+    defer lease.release();
+    return toJBoolean(core.termux_ghostty_session_is_command_running(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCommandStartGeneration(
@@ -534,7 +1564,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCommandStartGenera
 ) jlong {
     _ = env;
     _ = clazz;
-    return @intCast(core.termux_ghostty_session_command_start_generation(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return @intCast(core.termux_ghostty_session_command_start_generation(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCommandStartTimeMillis(
@@ -544,7 +1576,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCommandStartTimeMi
 ) jlong {
     _ = env;
     _ = clazz;
-    return @intCast(core.termux_ghostty_session_command_start_time_millis(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return @intCast(core.termux_ghostty_session_command_start_time_millis(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandHadStart(
@@ -554,7 +1588,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandHadStar
 ) jboolean {
     _ = env;
     _ = clazz;
-    return toJBoolean(core.termux_ghostty_session_last_command_had_start(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return c.JNI_FALSE;
+    defer lease.release();
+    return toJBoolean(core.termux_ghostty_session_last_command_had_start(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandLine(
@@ -563,9 +1599,11 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandLine(
     native_handle: jlong,
 ) c.jstring {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
 
     const jni = env orelse return null;
-    const owned = core.termux_ghostty_session_last_command_line(sessionFromHandle(native_handle)) orelse return null;
+    const owned = core.termux_ghostty_session_last_command_line(lease.session) orelse return null;
     defer native_allocator.free(owned);
     return newJStringFromUtf8(jni, owned);
 }
@@ -576,14 +1614,16 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetLastCommandError(
     native_handle: jlong,
 ) c.jstring {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
 
     const jni = env orelse return null;
-    const owned = core.termux_ghostty_session_last_command_error(sessionFromHandle(native_handle)) orelse return null;
+    const owned = core.termux_ghostty_session_last_command_error(lease.session) orelse return null;
     defer native_allocator.free(owned);
     return newJStringFromUtf8(jni, owned);
 }
 
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillSnapshotCurrentViewport(
+pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillLiveState(
     env: ?*c.JNIEnv,
     clazz: c.jclass,
     native_handle: jlong,
@@ -591,30 +1631,16 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillSnapshotCurrentVi
     capacity: jint,
 ) jint {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
 
-    const jni = env orelse {
-        ghostty_log.err("jni nativeFillSnapshotCurrentViewport missing env handle=0x{x}", .{native_handle});
-        return -1;
-    };
-    const handle = sessionFromHandle(native_handle) orelse {
-        ghostty_log.err("jni nativeFillSnapshotCurrentViewport invalid handle=0x{x}", .{native_handle});
-        return -1;
-    };
-    if (capacity <= 0) {
-        ghostty_log.err("jni nativeFillSnapshotCurrentViewport invalid capacity handle=0x{x} capacity={}", .{ native_handle, capacity });
-        return -1;
-    }
-
-    const address = jni.*.*.GetDirectBufferAddress.?(jni, buffer) orelse {
-        ghostty_log.err("jni nativeFillSnapshotCurrentViewport missing direct buffer address handle=0x{x}", .{native_handle});
-        return -1;
-    };
+    const jni = env orelse return -1;
+    if (capacity <= 0) return -1;
+    const address = jni.*.*.GetDirectBufferAddress.?(jni, buffer) orelse return -1;
     const count = std.math.cast(usize, capacity) orelse return -1;
-    const result = core.termux_ghostty_session_fill_snapshot_current_viewport(handle, @ptrCast(address), count);
+    const result = core.termux_ghostty_session_fill_live_state(lease.session, @ptrCast(address), count);
     if (result < 0) {
-        ghostty_log.err("jni nativeFillSnapshotCurrentViewport failed handle=0x{x} capacity={} result={}", .{ native_handle, capacity, result });
-    } else if (result > capacity) {
-        ghostty_log.warn("jni nativeFillSnapshotCurrentViewport buffer too small handle=0x{x} required={} capacity={}", .{ native_handle, result, capacity });
+        ghostty_log.err("jni nativeFillLiveState failed handle=0x{x} capacity={} result={}", .{ native_handle, capacity, result });
     }
     return result;
 }
@@ -627,15 +1653,14 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillViewportLinks(
     capacity: jint,
 ) jint {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
 
     const jni = env orelse {
         ghostty_log.err("jni nativeFillViewportLinks missing env handle=0x{x}", .{native_handle});
         return -1;
     };
-    const handle = sessionFromHandle(native_handle) orelse {
-        ghostty_log.err("jni nativeFillViewportLinks invalid handle=0x{x}", .{native_handle});
-        return -1;
-    };
+    const handle = lease.session;
     if (capacity <= 0) {
         ghostty_log.err("jni nativeFillViewportLinks invalid capacity handle=0x{x} capacity={}", .{ native_handle, capacity });
         return -1;
@@ -655,52 +1680,17 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillViewportLinks(
     return result;
 }
 
-pub export fn Java_com_termux_terminal_GhosttyNative_nativeFillSnapshot(
-    env: ?*c.JNIEnv,
-    clazz: c.jclass,
-    native_handle: jlong,
-    top_row: jint,
-    buffer: c.jobject,
-    capacity: jint,
-) jint {
-    _ = clazz;
-
-    const jni = env orelse {
-        ghostty_log.err("jni nativeFillSnapshot missing env handle=0x{x}", .{native_handle});
-        return -1;
-    };
-    const handle = sessionFromHandle(native_handle) orelse {
-        ghostty_log.err("jni nativeFillSnapshot invalid handle=0x{x}", .{native_handle});
-        return -1;
-    };
-    if (capacity <= 0) {
-        ghostty_log.err("jni nativeFillSnapshot invalid capacity handle=0x{x} capacity={}", .{ native_handle, capacity });
-        return -1;
-    }
-
-    const address = jni.*.*.GetDirectBufferAddress.?(jni, buffer) orelse {
-        ghostty_log.err("jni nativeFillSnapshot missing direct buffer address handle=0x{x}", .{native_handle});
-        return -1;
-    };
-    const count = std.math.cast(usize, capacity) orelse return -1;
-    const result = core.termux_ghostty_session_fill_snapshot(handle, top_row, @ptrCast(address), count);
-    if (result < 0) {
-        ghostty_log.err("jni nativeFillSnapshot failed handle=0x{x} topRow={} capacity={} result={}", .{ native_handle, top_row, capacity, result });
-    } else if (result > capacity) {
-        ghostty_log.warn("jni nativeFillSnapshot buffer too small handle=0x{x} topRow={} required={} capacity={}", .{ native_handle, top_row, result, capacity });
-    }
-    return result;
-}
-
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeConsumeTitle(
     env: ?*c.JNIEnv,
     clazz: c.jclass,
     native_handle: jlong,
 ) c.jstring {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
 
     const jni = env orelse return null;
-    const owned = core.termux_ghostty_session_consume_title(sessionFromHandle(native_handle)) orelse return null;
+    const owned = core.termux_ghostty_session_consume_title(lease.session) orelse return null;
     defer native_allocator.free(owned);
     return newJStringFromUtf8(jni, owned);
 }
@@ -711,9 +1701,11 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeConsumeClipboardText(
     native_handle: jlong,
 ) c.jstring {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
 
     const jni = env orelse return null;
-    const owned = core.termux_ghostty_session_consume_clipboard_text(sessionFromHandle(native_handle)) orelse return null;
+    const owned = core.termux_ghostty_session_consume_clipboard_text(lease.session) orelse return null;
     defer native_allocator.free(owned);
     return newJStringFromUtf8(jni, owned);
 }
@@ -724,9 +1716,11 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeConsumeReportedPwd(
     native_handle: jlong,
 ) c.jstring {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
 
     const jni = env orelse return null;
-    const owned = core.termux_ghostty_session_consume_pwd(sessionFromHandle(native_handle)) orelse return null;
+    const owned = core.termux_ghostty_session_consume_pwd(lease.session) orelse return null;
     defer native_allocator.free(owned);
     return newJStringFromUtf8(jni, owned);
 }
@@ -737,9 +1731,11 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeConsumeNotificationTi
     native_handle: jlong,
 ) c.jstring {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
 
     const jni = env orelse return null;
-    const owned_ptr = core.termux_ghostty_session_consume_notification_title(sessionFromHandle(native_handle)) orelse return null;
+    const owned_ptr = core.termux_ghostty_session_consume_notification_title(lease.session) orelse return null;
     const owned_slice = std.mem.span(owned_ptr);
     const owned_sentinel_slice = owned_ptr[0..owned_slice.len :0];
     defer native_allocator.free(owned_sentinel_slice);
@@ -752,9 +1748,11 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeConsumeNotificationBo
     native_handle: jlong,
 ) c.jstring {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
 
     const jni = env orelse return null;
-    const owned_ptr = core.termux_ghostty_session_consume_notification_body(sessionFromHandle(native_handle)) orelse return null;
+    const owned_ptr = core.termux_ghostty_session_consume_notification_body(lease.session) orelse return null;
     const owned_slice = std.mem.span(owned_ptr);
     const owned_sentinel_slice = owned_ptr[0..owned_slice.len :0];
     defer native_allocator.free(owned_sentinel_slice);
@@ -767,9 +1765,11 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeProgramStatusSnapshot
     native_handle: jlong,
 ) c.jstring {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
 
     const jni = env orelse return null;
-    const owned_ptr = core.termux_ghostty_session_program_status_snapshot(sessionFromHandle(native_handle)) orelse return null;
+    const owned_ptr = core.termux_ghostty_session_program_status_snapshot(lease.session) orelse return null;
     const owned_slice = std.mem.span(owned_ptr);
     const owned_sentinel_slice = owned_ptr[0..owned_slice.len :0];
     defer native_allocator.free(owned_sentinel_slice);
@@ -783,7 +1783,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeProgramStatusProcessE
 ) void {
     _ = env;
     _ = clazz;
-    core.termux_ghostty_session_program_status_process_ended(sessionFromHandle(native_handle));
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_program_status_process_ended(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetProgressState(
@@ -793,7 +1795,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetProgressState(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_get_progress_state(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_get_progress_state(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetProgressValue(
@@ -803,7 +1807,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetProgressValue(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_get_progress_value(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_get_progress_value(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetProgressGeneration(
@@ -813,7 +1819,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetProgressGeneration
 ) jlong {
     _ = env;
     _ = clazz;
-    return @intCast(core.termux_ghostty_session_get_progress_generation(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return @intCast(core.termux_ghostty_session_get_progress_generation(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeClearProgress(
@@ -823,7 +1831,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeClearProgress(
 ) void {
     _ = env;
     _ = clazz;
-    core.termux_ghostty_session_clear_progress(sessionFromHandle(native_handle));
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_clear_progress(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetColumns(
@@ -833,7 +1843,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetColumns(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_get_columns(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_get_columns(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetRows(
@@ -843,7 +1855,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetRows(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_get_rows(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_get_rows(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetActiveRows(
@@ -853,7 +1867,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetActiveRows(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_get_active_rows(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_get_active_rows(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetActiveTranscriptRows(
@@ -863,7 +1879,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetActiveTranscriptRo
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_get_active_transcript_rows(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_get_active_transcript_rows(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetModeBits(
@@ -873,7 +1891,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetModeBits(
 ) jint {
     _ = env;
     _ = clazz;
-    return @intCast(core.termux_ghostty_session_get_mode_bits(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return @intCast(core.termux_ghostty_session_get_mode_bits(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeClearSynchronizedOutput(
@@ -883,7 +1903,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeClearSynchronizedOutp
 ) void {
     _ = env;
     _ = clazz;
-    core.termux_ghostty_session_clear_synchronized_output(sessionFromHandle(native_handle));
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_clear_synchronized_output(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeTakeSynchronizedOutputSet(
@@ -893,7 +1915,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeTakeSynchronizedOutpu
 ) jboolean {
     _ = env;
     _ = clazz;
-    return toJBoolean(core.termux_ghostty_session_take_synchronized_output_set(sessionFromHandle(native_handle)));
+    var lease = acquireSession(native_handle) orelse return c.JNI_FALSE;
+    defer lease.release();
+    return toJBoolean(core.termux_ghostty_session_take_synchronized_output_set(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCursorRow(
@@ -903,7 +1927,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCursorRow(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_get_cursor_row(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_get_cursor_row(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCursorCol(
@@ -913,7 +1939,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCursorCol(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_get_cursor_col(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_get_cursor_col(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCursorStyle(
@@ -923,7 +1951,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCursorStyle(
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_get_cursor_style(sessionFromHandleConst(native_handle));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return core.termux_ghostty_session_get_cursor_style(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetDefaultCursorStyle(
@@ -934,7 +1964,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetDefaultCursorStyle
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_set_default_cursor_style(sessionFromHandle(native_handle), style);
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    return core.termux_ghostty_session_set_default_cursor_style(lease.session, style);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetDefaultCursorBlink(
@@ -945,7 +1977,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSetDefaultCursorBlink
 ) jint {
     _ = env;
     _ = clazz;
-    return core.termux_ghostty_session_set_default_cursor_blink(sessionFromHandle(native_handle), blink != 0);
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
+    return core.termux_ghostty_session_set_default_cursor_blink(lease.session, blink != 0);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsCursorVisible(
@@ -955,7 +1989,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsCursorVisible(
 ) jboolean {
     _ = env;
     _ = clazz;
-    return toJBoolean(core.termux_ghostty_session_is_cursor_visible(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return c.JNI_FALSE;
+    defer lease.release();
+    return toJBoolean(core.termux_ghostty_session_is_cursor_visible(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsReverseVideo(
@@ -965,7 +2001,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsReverseVideo(
 ) jboolean {
     _ = env;
     _ = clazz;
-    return toJBoolean(core.termux_ghostty_session_is_reverse_video(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return c.JNI_FALSE;
+    defer lease.release();
+    return toJBoolean(core.termux_ghostty_session_is_reverse_video(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCursorOverrideColor(
@@ -975,7 +2013,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetCursorOverrideColo
 ) jint {
     _ = env;
     _ = clazz;
-    return @bitCast(core.termux_ghostty_session_get_cursor_override_color(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return @bitCast(core.termux_ghostty_session_get_cursor_override_color(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsAlternateBufferActive(
@@ -985,7 +2025,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsAlternateBufferActi
 ) jboolean {
     _ = env;
     _ = clazz;
-    return toJBoolean(core.termux_ghostty_session_is_alternate_buffer_active(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return c.JNI_FALSE;
+    defer lease.release();
+    return toJBoolean(core.termux_ghostty_session_is_alternate_buffer_active(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetSelectedText(
@@ -999,11 +2041,13 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetSelectedText(
     flags: jint,
 ) c.jstring {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
     _ = flags;
 
     const jni = env orelse return null;
     const owned = core.termux_ghostty_session_get_selected_text(
-        sessionFromHandle(native_handle),
+        lease.session,
         start_column,
         start_row,
         end_column,
@@ -1022,9 +2066,11 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetWordAtLocation(
     row: jint,
 ) c.jstring {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
 
     const jni = env orelse return null;
-    const owned = core.termux_ghostty_session_get_word_at_location(sessionFromHandle(native_handle), column, row) orelse return null;
+    const owned = core.termux_ghostty_session_get_word_at_location(lease.session, column, row) orelse return null;
     defer native_allocator.free(owned);
     return newJStringFromUtf8(jni, owned);
 }
@@ -1036,7 +2082,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionRevision(
 ) jlong {
     _ = env;
     _ = clazz;
-    return @bitCast(core.termux_ghostty_session_selection_revision(sessionFromHandleConst(native_handle)));
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    return @bitCast(core.termux_ghostty_session_selection_revision(lease.session));
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionPress(
@@ -1057,8 +2105,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionPress(
 ) jint {
     _ = env;
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
     return @intCast(core.termux_ghostty_session_selection_press(
-        sessionFromHandle(native_handle),
+        lease.session,
         column,
         external_row,
         xpos,
@@ -1089,8 +2139,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionDrag(
 ) jint {
     _ = env;
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
     return @intCast(core.termux_ghostty_session_selection_drag(
-        sessionFromHandle(native_handle),
+        lease.session,
         column,
         external_row,
         xpos,
@@ -1119,8 +2171,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionAutoscrollTi
 ) jint {
     _ = env;
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
     return @intCast(core.termux_ghostty_session_selection_autoscroll_tick(
-        sessionFromHandle(native_handle),
+        lease.session,
         @intCast(@max(0, viewport_x)),
         @intCast(@max(0, viewport_y)),
         xpos,
@@ -1143,8 +2197,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionRelease(
 ) void {
     _ = env;
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
     core.termux_ghostty_session_selection_release(
-        sessionFromHandle(native_handle),
+        lease.session,
         has_pin != c.JNI_FALSE,
         column,
         external_row,
@@ -1158,7 +2214,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionClear(
 ) void {
     _ = env;
     _ = clazz;
-    core.termux_ghostty_session_selection_clear(sessionFromHandle(native_handle));
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_selection_clear(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionResetGesture(
@@ -1168,7 +2226,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionResetGesture
 ) void {
     _ = env;
     _ = clazz;
-    core.termux_ghostty_session_selection_reset_gesture(sessionFromHandle(native_handle));
+    var lease = acquireSession(native_handle) orelse return;
+    defer lease.release();
+    core.termux_ghostty_session_selection_reset_gesture(lease.session);
 }
 
 pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionSetEndpoint(
@@ -1182,8 +2242,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionSetEndpoint(
 ) jint {
     _ = env;
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return -1;
+    defer lease.release();
     return @intCast(core.termux_ghostty_session_selection_set_endpoint(
-        sessionFromHandle(native_handle),
+        lease.session,
         which,
         column,
         external_row,
@@ -1199,8 +2261,10 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeSelectionFormat(
 ) c.jstring {
     _ = clazz;
     const jni = env orelse return null;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
     const owned = core.termux_ghostty_session_selection_format(
-        sessionFromHandle(native_handle),
+        lease.session,
         @bitCast(flags),
     ) orelse return null;
     defer native_allocator.free(owned);
@@ -1214,31 +2278,19 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetTranscriptText(
     flags: jint,
 ) c.jstring {
     _ = clazz;
+    var lease = acquireSession(native_handle) orelse return null;
+    defer lease.release();
 
     const jni = env orelse return null;
     const join_lines = (flags & transcript_flag_join_lines) != 0;
     const trim = (flags & transcript_flag_trim) != 0;
     const owned = core.termux_ghostty_session_get_transcript_text(
-        sessionFromHandle(native_handle),
+        lease.session,
         join_lines,
         trim,
     ) orelse return null;
     defer native_allocator.free(owned);
     return newJStringFromUtf8(jni, owned);
-}
-
-fn sessionFromHandle(native_handle: jlong) ?*core.Session {
-    if (native_handle == 0) {
-        return null;
-    }
-    return @ptrFromInt(ptrFromHandle(native_handle));
-}
-
-fn sessionFromHandleConst(native_handle: jlong) ?*const core.Session {
-    if (native_handle == 0) {
-        return null;
-    }
-    return @ptrFromInt(ptrFromHandle(native_handle));
 }
 
 fn toJBoolean(value: bool) jboolean {
@@ -1395,7 +2447,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeGetKittyKeyboardFlags
 ) c_int {
     _ = env;
     _ = clazz;
-    const session = sessionFromHandle(native_handle) orelse return 0;
+    var lease = acquireSession(native_handle) orelse return 0;
+    defer lease.release();
+    const session = lease.session;
     const screens = &session.terminal.screens;
     // OR primary + alternate so kitty is considered active whenever either
     // screen has it (the alternate screen may be created fresh by a full-screen
@@ -1414,7 +2468,9 @@ pub export fn Java_com_termux_terminal_GhosttyNative_nativeIsKittyKeyboardExplic
 ) jboolean {
     _ = env;
     _ = clazz;
-    const session = sessionFromHandle(native_handle) orelse return c.JNI_FALSE;
+    var lease = acquireSession(native_handle) orelse return c.JNI_FALSE;
+    defer lease.release();
+    const session = lease.session;
     return toJBoolean(session.kitty_keyboard_explicit);
 }
 

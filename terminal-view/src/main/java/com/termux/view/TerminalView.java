@@ -56,10 +56,11 @@ import com.termux.terminal.PromptMarksSnapshot;
 import com.termux.terminal.TerminalBuffer;
 import com.termux.terminal.TerminalConstants;
 import com.termux.terminal.TerminalColors;
-import com.termux.terminal.ScreenSnapshot;
 import com.termux.terminal.TerminalEmulator;
+import com.termux.terminal.TerminalFontSet;
 import com.termux.terminal.TerminalInputItem;
-import com.termux.terminal.TerminalRow;
+import com.termux.terminal.TerminalLayout;
+import com.termux.terminal.TerminalRendererConfig;
 import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TextStyle;
 import com.termux.terminal.ViewportLinkSnapshot;
@@ -69,6 +70,7 @@ import com.termux.view.support.QuantizedScroll;
 import com.termux.view.textselection.TextSelectionCursorController;
 
 import java.lang.reflect.Method;
+import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -83,15 +85,55 @@ public final class TerminalView extends View {
     /** Our terminal emulator whose session is {@link #mTermSession}. */
     public TerminalEmulator mEmulator;
 
-    public TerminalRenderer mRenderer;
+    /** Font metrics used for visual geometry and layout publication; replaces the Java renderer. */
+    @Nullable
+    private TerminalMetrics mMetrics;
+    private Typeface mTypeface = Typeface.MONOSPACE;
 
+    /** Thin native display-list replayer: the sole primary-content renderer after P8. */
+    private final CanvasSceneRenderer mSceneRenderer = new CanvasSceneRenderer();
+    private final ByteBuffer[] mSceneBuffers = new ByteBuffer[3];
+    private final long[] mSceneToken = new long[1];
+    private int mDisplayedSceneSlot = -1;
+    private long mDisplayedSceneToken = -1L;
     /**
-     * Typography-independent caches shared by this view's current renderer; UI thread only.
-     * Allocated on the first real renderer so placeholder and not-yet-bound pages do not pay for
-     * the fixed cache tables. The previous renderer configuration is not retained: its row
-     * pictures, visual runs and frame buffers are released when the font configuration changes.
+     * Whether the last painted frame replayed the native scene. When false (first frame,
+     * attach or a clear of scene caches) the scene callback invalidates the whole view;
+     * afterwards it invalidates only the published damage rectangle.
      */
-    private RendererCacheSet mRendererCaches;
+    private boolean mLastDrawUsedScene;
+    /**
+     * Whether this view has painted at least one native scene since it was attached/visible.
+     * A later scene gap keeps the previous pixels instead of wiping the view to background.
+     */
+    private boolean mHasDrawnSceneFrame;
+    /** Whether a full-view scene frame has been painted since attach/visibility; partial first
+     *  frames leave untouched pixels unknown, so the next scene publication must repaint fully. */
+    private boolean mSceneFrameFull;
+    /** A newer scene failed to replay (cold bitmap load deferred or stale slot); the next
+     *  successful scene must repaint the full view because native damage is relative to the
+     *  skipped scene, not to the last frame that actually reached the canvas. */
+    private boolean mSceneNeedsFullRedraw;
+    private final TerminalSession.SceneFrameCallback mSceneFrameCallback =
+        new TerminalSession.SceneFrameCallback() {
+            @Override
+            public void onSceneFrameAvailable(int left, int top, int right, int bottom) {
+                if (mTermSession == null || !isAttachedToWindow()
+                        || getWindowVisibility() != VISIBLE) {
+                    return;
+                }
+                if (mSceneNeedsFullRedraw || !mLastDrawUsedScene || !mSceneFrameFull) {
+                    invalidate();
+                    return;
+                }
+                if (right <= left || bottom <= top) {
+                    return;
+                }
+                final int shiftTop = (int) Math.floor(mOverdragPx);
+                final int shiftBottom = (int) Math.ceil(mOverdragPx);
+                invalidate(left, top + shiftTop, right, bottom + shiftBottom);
+            }
+        };
 
     /**
      * Whether this view may publish its own geometry to {@link #mTermSession}'s pty.
@@ -147,8 +189,7 @@ public final class TerminalView extends View {
      * Terminal background transparency in percent: 0 = opaque (the device wallpaper is not
      * shown behind the terminal), 50 = maximum transparency.
      *
-     * The value lives here rather than only in {@link TerminalRenderer} because replacing a
-     * renderer during a pinch-zoom or a font change would otherwise silently drop the setting.
+     * The value lives here because font or layout changes must not silently drop the setting.
      */
     private int mBackgroundTransparencyPercent = 0;
 
@@ -170,6 +211,14 @@ public final class TerminalView extends View {
     /** Grid the current view geometry was built for. Published frames change this, not layout. */
     private int mLayoutColumns = -1;
     private int mLayoutRows = -1;
+    /** Last published snapshot of the shared Canvas/native layout contract. */
+    @Nullable
+    private TerminalLayout mLastTerminalLayout;
+    @Nullable
+    private TerminalSession mLayoutSession;
+    /** Ordered font descriptors matching the current typeface; published when attached. */
+    @Nullable
+    private TerminalFontSet mTerminalFontSet;
     /**
      * True in fill mode, where the renderer draws box/block glyphs from per-row visual cells
      * instead of the scaled text pass. The natural fallback keeps the historical path.
@@ -252,64 +301,8 @@ public final class TerminalView extends View {
      */
     private int mLastAnchorRow = Integer.MIN_VALUE;
 
-    /**
-     * Whether the surface region outside the current invalidation rect can be trusted to already
-     * hold the correct terminal pixels. The renderer's per-row skip relies on this to avoid
-     * re-drawing every visible row on every frame.
-     *
-     * <p>Set to {@code false} on every event that may make the canvas forget the previous frame
-     * (session attach/detach, size change, view attach, window visibility becoming visible,
-     * text-size/typeface change, transparency change, and any explicit {@code invalidate()}
-     * outside the row-anchor path). Set to {@code true} only after a frame that demonstrably
-     * covered the entire view, i.e. a full-repaint draw — partial draws don't validate the
-     * rows outside the clip, so the flag stays {@code false} until a real full-frame draw
-     * happens.</p>
-     */
-    private boolean mPixelsValid = false;
-
-    /**
-     * Whether this view's window currently has focus. Mirrors the flag handed to
-     * {@link TerminalRenderer#setFocused(boolean)}: the unfocused cursor is a hollow block that
-     * skips the blink repaint, and every newly built renderer has to inherit the current state.
-     */
+    /** Whether this view's window currently has focus; drives cursor blink/handle visibility. */
     private boolean mWindowFocused = true;
-
-    /**
-     * Whether a full-width row damage rectangle is waiting for a frame.
-     *
-     * <p>Kept separately from the clip because an ancestor can clip the requested rectangle
-     * before {@link #onDraw} sees it: the pager translates a page while a swipe settles and its
-     * overscroll spring can hold it a few pixels off-screen. If that happens, only part of every
-     * dirty row is painted. The frame must then be treated as an unknown surface, so the dirty
-     * bits survive and the clipped bands are re-requested instead of being left stale.</p>
-     */
-    private boolean mPendingFullWidthDamage = false;
-
-    /**
-     * Clip bounds of the last frame that arrived while {@link #mPixelsValid} was still
-     * {@code false}, i.e. the last one that did not cover the whole view. Empty means no recovery
-     * request is outstanding.
-     *
-     * <p>Used to detect "another frame arrived, clipped exactly like the previous one": the request
-     * for the uncovered part of the view is then dropped, because it cannot possibly help. That is
-     * what bounds the recovery — not a retry count, which would be spent by frames that by
-     * construction can never be full, leaving the surface half-stale forever.</p>
-     */
-    private final Rect mUncoveredRecoveryClip = new Rect();
-
-    @Override
-    public void invalidate() {
-        // A full invalidate is the framework's promise to repaint the whole view, so the
-        // previous-frame content is no longer trustworthy. (Partial invalidates leave the rest
-        // of the surface intact and do not affect this flag.)
-        mPixelsValid = false;
-        mPendingFullWidthDamage = false;
-        // A full invalidate supersedes any outstanding request for the uncovered part: it already
-        // covers it, so the recovery bookkeeping starts over (and the next partial frame must ask
-        // again rather than assume the request is still pending).
-        mUncoveredRecoveryClip.setEmpty();
-        super.invalidate();
-    }
 
     /** B6: reusable output buffer for {@link #getColumnAndRow(MotionEvent, boolean, int[])} so the
      * frequent touch paths (mouse-wheel tracking, text-selection start) don't allocate an int[2]
@@ -353,23 +346,6 @@ public final class TerminalView extends View {
      * axis whose absolute position is meaningless — only frame-to-frame deltas are emitted.
      */
     private boolean mFlingDeltaMode;
-
-    /**
-     * Bounded grace window that keeps the heavy renderer caches on after the last vertical
-     * gesture scroll step or fling frame. It covers the final frame and the scroll-bar fade
-     * after the producing gesture state has cleared. Only vertical finger drags and their
-     * fling inertia arm it: scrollbar thumb drags, wheel/key scrolls and programmatic jumps
-     * never enable the heavy caches.
-     */
-    private long mHeavyCacheUntilMs;
-    /**
-     * Longest trailing animation is the platform scrollbar delay plus fade; the elastic spring
-     * (280 ms) and prompt-label fade (180 ms) are shorter. Keep a small guard on top so the
-     * last fade frame never races the deadline.
-     */
-    private static final long HEAVY_CACHE_GRACE_MS =
-        ViewConfiguration.getScrollDefaultDelay()
-            + ViewConfiguration.getScrollBarFadeDuration() + 100L;
 
     /**
      * True from the first dispatched finger-scroll step until the finger gesture ends, so every
@@ -700,22 +676,6 @@ public final class TerminalView extends View {
      * status bar is visible and paints the same progress into the window background instead.
      */
     private boolean mDrawProgressStrip = true;
-    /** Kitty image bitmaps, decoded lazily from the published snapshot. */
-    private TerminalImageCache mImageCache;
-    /** Reusable image pass; bound only on frames that carry Kitty placements. */
-    private final KittyImageLayer mKittyImageLayer = new KittyImageLayer();
-    private final Runnable mImageDecodeInvalidation = this::postInvalidateOnAnimation;
-    /**
-     * Image storage generation last accounted for by a repaint.
-     *
-     * <p>Image mutations do not mark text rows dirty: a newly transmitted image can arrive with
-     * every cell unchanged, and deleting one leaves unchanged blank cells behind. The row-dirty
-     * path would then repaint the title line but not the image layer, so slides look empty until
-     * some unrelated full repaint happens. The storage generation is the authoritative signal
-     * that the image layer changed; compare it here and damage the whole view, because a
-     * placement can cover any part of the grid.</p>
-     */
-    private long mLastImageStorageGeneration;
     /** Paint for the draggable thumb. */
     private final Paint mScrollbarThumbPaint;
     /** Paint for the thumb while being dragged (brighter). */
@@ -818,6 +778,7 @@ public final class TerminalView extends View {
 
     public TerminalView(Context context, AttributeSet attributes) { // NO_UCD (unused code)
         super(context, attributes);
+        mSceneRenderer.setRetainLastScene(true);
         mGestureRecognizer = new GestureAndScaleRecognizer(context, new GestureAndScaleRecognizer.Listener() {
 
             boolean scrolledWithFinger;
@@ -1150,47 +1111,29 @@ public final class TerminalView extends View {
     }
 
     /**
-     * Shrinks the decoded Kitty bitmaps and drops raw payloads under memory pressure. The cache
-     * is only trimmed to a quarter of its budget instead of cleared: the images visible right now
-     * are the most recently used entries, so they survive and the terminal does not blink. Native
-     * is asked for one coalesced full resend so any dropped payload can still come back.
+     * Releases Java-side decoded image caches under memory pressure and asks native to refresh
+     * the visible Kitty payloads. The native scene owns bitmaps after P8; this only trims the
+     * scene replayer's cold-load cache.
      */
     public void trimImageCache() {
-        trimDecodedImageCache();
+        mSceneRenderer.clearCaches();
         if (mEmulator != null) {
             mEmulator.trimImagePayloads();
         }
     }
 
-    /**
-     * Shrinks decoded Kitty bitmaps without dropping raw payloads. Used when the activity goes to
-     * the background: the LRU keeps the most recent (visible) frames and releases older ones.
-     */
+    /** Kept for host compatibility; the native scene replayer has no separate decoded-image LRU. */
     public void trimDecodedImageCache() {
-        if (mImageCache != null) {
-            mImageCache.trimToSize(TerminalImageCache.DEFAULT_MAX_BYTES / 4);
-        }
+        mSceneRenderer.clearCaches();
     }
 
-    /**
-     * Bind the session-scoped decoded-image cache. The live view and the overview cards share one
-     * instance per session, so a payload is decoded once per target size and every bitmap counts
-     * against one budget.
-     */
     private void bindImageCache(@Nullable TerminalSession session) {
-        final TerminalImageCache cache =
-            session == null ? null : TerminalImageCache.forSession(session);
-        if (cache == mImageCache) {
+        if (session == null) {
             return;
         }
-        if (mImageCache != null) {
-            mImageCache.removeListener(mImageDecodeInvalidation);
-        }
-        mImageCache = cache;
-        if (cache != null) {
-            cache.addListener(mImageDecodeInvalidation);
-            session.setImageAnimationEnabled(getWindowVisibility() == VISIBLE);
-        }
+        final boolean active = getWindowVisibility() == VISIBLE;
+        session.setImageAnimationEnabled(active);
+        session.setRendererVisible(active);
     }
 
     /**
@@ -1206,17 +1149,27 @@ public final class TerminalView extends View {
         stopFlingAndClear();
         mTopRow = 0;
 
+        final TerminalSession previousSession = mTermSession;
+        if (previousSession != null) {
+            previousSession.removeSceneFrameCallback(mSceneFrameCallback);
+            releaseDisplayedScene(previousSession);
+        }
+        mLastDrawUsedScene = false;
+        mHasDrawnSceneFrame = false;
+        mSceneFrameFull = false;
+        mSceneNeedsFullRedraw = false;
+        mSceneRenderer.clearCaches();
+
         mTermSession = session;
+        if (session != null) {
+            session.addSceneFrameCallback(mSceneFrameCallback);
+        }
         mEmulator = null;
         // A recycled page must not show the previous session's strip. Hide it now and let the
         // first draw fade the new session's progress in; snapping straight to the new value
         // would make the strip appear without the overview/status-bar transition.
         resetProgressTransition();
         bindImageCache(session);
-        mLastImageStorageGeneration = 0;
-        if (mRenderer != null) {
-            mRenderer.clearRowCache();
-        }
         mCombiningAccent = 0;
         mKittyPressedKeys.clear();
         mPromptLabelCache.clear();
@@ -1387,7 +1340,19 @@ public final class TerminalView extends View {
 
     public void onScreenUpdated(boolean skipScrolling) {
         if (mEmulator == null) {
-            return;
+            // The backend may have been initialized on a background thread after the last
+            // layout pass. Publish the newly available emulator now that its first frame is
+            // being delivered; otherwise the view would stay empty until an unrelated resize.
+            if (mTermSession == null) {
+                return;
+            }
+            TerminalEmulator emulator = mTermSession.getEmulator();
+            if (emulator == null) {
+                return;
+            }
+            mEmulator = emulator;
+            notifyEmulatorSet();
+            updateSize();
         }
         // The worker publishes a resized frame after the pty request. Rebuild the view geometry
         // for that published grid now; otherwise the renderer would draw the new column count
@@ -1425,9 +1390,6 @@ public final class TerminalView extends View {
         }
         repaintAfterUpdate();
         if (selectionVisibilityChanged) {
-            invalidate();
-        }
-        if (imageStorageChangedSinceLastRepaint()) {
             invalidate();
         }
         // setContentDescription() materializes the whole visible screen as a String on every frame,
@@ -1507,8 +1469,8 @@ public final class TerminalView extends View {
 
     /**
      * While a selection is active the worker owns the viewport whenever it autoscrolls a
-     * gesture or a dragged handle. Adopt the viewport top row from the published snapshot so
-     * {@link #mTopRow} and the next renderer frame agree with the worker.
+     * gesture or a dragged handle. Adopt the viewport top row from the published live state so
+     * {@link #mTopRow} and the next scene frame agree with the worker.
      */
     private void syncSelectionViewportFromWorker() {
         if (mEmulator == null || !isSelectingText() || !mWorkerScrollRequests.isEmpty()) {
@@ -1551,275 +1513,64 @@ public final class TerminalView extends View {
     }
 
     /**
-     * Consume an image-storage generation change that the row-dirty path cannot see.
+     * Reconcile the view's scroll anchor with the published state.
      *
-     * <p>A full repaint is the safe damage here: placements may be under or over text, may span
-     * the whole grid, and the image cache has to decode the new pixels before the layer can draw
-     * them. Image generations change only when the image set or its contents change, not on
-     * ordinary scrolling, which already repaints the affected rows.</p>
-     */
-    private boolean imageStorageChangedSinceLastRepaint() {
-        ScreenSnapshot snapshot = mEmulator.getPublishedSnapshot();
-        final long generation = snapshot != null ? snapshot.getImageStorageGeneration() : 0;
-        if (generation == mLastImageStorageGeneration) {
-            return false;
-        }
-        mLastImageStorageGeneration = generation;
-        return true;
-    }
-
-    /**
-     * Choose between a full and a partial (dirty-rows) repaint after the emulator changed, and
-     * invalidate accordingly.
-     *
-     * <p>A full repaint is required when the <em>content anchor</em> moved (E1a: the internal row
-     * under the top visible line), when a selection or scrollbar drag is in progress, or when the
-     * buffer flagged everything dirty (resize, buffer switch, color reset). Otherwise only the
-     * rows the buffer marked dirty — plus the old/new cursor rows if the cursor moved — are
-     * invalidated.</p>
+     * <p>Content damage comes from the scene v3 damage rectangle delivered by
+     * {@link #mSceneFrameCallback}; this only invalidates when the content anchor itself moved
+     * (resize, transcript trim, buffer switch), which the damage rectangle cannot express.
      */
     private void repaintAfterUpdate() {
         updateScrollbarThumbView();
-        TerminalBuffer screen = mEmulator.getScreen();
-
-        // Thread-safety note: the dirty-state writer (mEmulator.append(), invoked only from
-        // TerminalSession.MainThreadHandler.handleMessage()) and the reader (this method plus
-        // TerminalRenderer.render(), both on the main thread) execute on the same (main) thread:
-        // TerminalSession is always constructed on the main thread, so its mMainThreadHandler binds
-        // to the main Looper, and no other code path calls append(). No synchronization is needed.
-        // The only off-main dirty write is the one-shot cold-start emulator init
-        // (initSessionEmulatorOnBackgroundThread → updateSize → initializeEmulator →
-        // TerminalEmulator.<init> → reset → markAllDirty; at that point mEmulator == null so the
-        // resize() branch is unreachable off-main), which happens-before any rendering via the
-        // runOnUiThread pager sync. If append() ever moves off the main thread, the dirty set must
-        // be read atomically (or fall back to a full invalidate) — note that E2 no longer clears it
-        // here: it is cleared by render() once the pixels are actually on the canvas.
-
-        // Cursor external row equals the screen-relative row (screen rows map to external 0..mRows-1).
-        int cursorExtRow = mEmulator.getCursorRow();
-        int cursorCol = mEmulator.getCursorCol();
-        boolean cursorMoved = cursorExtRow != mLastCursorRow || cursorCol != mLastCursorCol;
-        int prevCursorExtRow = mLastCursorRow;
-        mLastCursorRow = cursorExtRow;
-        mLastCursorCol = cursorCol;
-
-        // E1a: compare content, not addresses.
-        final int activeTranscript = screen.getActiveTranscriptRows();
-
-        if (requiresFullRepaint(screen, activeTranscript)) {
-            // Full repaint. render() drops the dirty state itself (including mAllDirty) once the
-            // frame is on the canvas.
+        if (mEmulator == null) {
+            return;
+        }
+        invalidateMovedCanvasScrollbar();
+        final int activeTranscript = mEmulator.getScreen().getActiveTranscriptRows();
+        if (mTopRow < -activeTranscript) {
+            reanchorTopRow(-activeTranscript);
             invalidate();
             return;
         }
-
-        // A cursor move with no cell change (e.g. arrow keys) still needs the old cursor cell
-        // erased and the new one drawn. E2: the cursor is not part of a row's *content*, so it is
-        // not covered by the buffer's dirty bits — mark the two rows here instead.
-        if (cursorMoved) {
-            markCursorRowsDirty(screen, prevCursorExtRow, cursorExtRow);
+        final int anchor = mEmulator.getScreen()
+            .externalToInternalRow(Math.max(mTopRow, -activeTranscript));
+        if (anchor != mLastAnchorRow) {
+            mLastAnchorRow = anchor;
+            invalidate();
         }
-
-        // E2: walk the visible rows and collect the ones that really changed. The old code kept a
-        // single [first,last] *range*, which turns "the program touched row 0 and row 47" (every
-        // full-screen TUI: htop, top, progress bars) into 48 rows of work.
-        //
-        // F2: the range is only used to size the *damage rectangle*. The rows are passed to
-        // invalidateRowRange() with markRows=false so the sparse dirty set survives.
-        int visTop = Math.max(mTopRow, -activeTranscript);
-        int visBottom = Math.min(mTopRow + mEmulator.mRows - 1, mEmulator.mRows - 1);
-        int first = Integer.MAX_VALUE;
-        int last = Integer.MIN_VALUE;
-        for (int row = visTop; row <= visBottom; row++) {
-            if (screen.isRowDirty(row)) {
-                first = Math.min(first, row);
-                last = row;
-            }
-        }
-
-        if (first > last) {
-            // E1: nothing visible changed — this is the ordinary case while the user is scrolled
-            // into history and output keeps arriving (follow-text keeps every pixel in place).
-            //
-            // E3: the transcript still grew, so the scrollbar thumb moved. It is the only thing on
-            // screen that did, and no row invalidation would reach it, so damage its strip
-            // explicitly. render() draws no rows here and returns that strip to the background
-            // colour; drawScrollbar() then repaints the thumb on top.
-            invalidateScrollbarBand();
-            return;
-        }
-        // Indic/Bengali shaped clusters can paint into E(r), one row above and below their own
-        // band, and the old overflow has to be cleared when a neighbour changes. Mark the
-        // overflow neighbours of every originally dirty visible row without cascading: the
-        // ascending pass only reaches rows below the scan cursor, the descending pass only rows
-        // above it. Sparse dirty intervals stay sparse.
-        final int overflowRows = TerminalRenderer.GLYPH_OVERFLOW_ROWS;
-        for (int row = visTop; row <= visBottom; row++) {
-            if (screen.isRowDirty(row)) {
-                for (int d = 1; d <= overflowRows; d++) {
-                    if (row - d >= visTop) {
-                        screen.markRowDirty(row - d);
-                    }
-                }
-            }
-        }
-        for (int row = visBottom; row >= visTop; row--) {
-            if (screen.isRowDirty(row)) {
-                for (int d = 1; d <= overflowRows; d++) {
-                    if (row + d <= visBottom) {
-                        screen.markRowDirty(row + d);
-                    }
-                }
-            }
-        }
-        first = Math.max(visTop, first - overflowRows);
-        last = Math.min(visBottom, last + overflowRows);
-        // F2: a moved thumb has to mark its own rows (it is an overlay, and a row the renderer
-        // skips as "clean" keeps the thumb's *previous* pixels on top of it).
-        // invalidateScrollbarBand() is self-guarding: when the thumb has not moved it
-        // returns without touching anything, so this costs one rect comparison per frame.
-        invalidateScrollbarBand();
-        invalidateRowRange(first, last, false);
     }
 
     /**
-     * Decide whether this update needs a full repaint and keep the tracked anchor row current.
-     *
-     * <p>A full repaint is required when the content anchor moved, when a selection or scrollbar
-     * drag is in progress, or when the buffer flagged everything dirty (resize, buffer switch,
-     * color reset).</p>
+     * Restore the fallback Canvas scrollbar strip when the thumb moved without a content-row
+     * invalidation (for example output grew history while the viewport kept its rows). The
+     * scene damage rectangle only covers terminal rows, so an overlay-only move needs its own
+     * union of the previous and current thumb extents.
      */
-    private boolean requiresFullRepaint(TerminalBuffer screen, int activeTranscript) {
-        if (mTopRow < -activeTranscript) {
-            // onScreenUpdated() clamps, but a buffer switch can outrun it; onDraw() clamps again.
-            return true;
-        }
-        final int anchor = screen.externalToInternalRow(Math.max(mTopRow, -activeTranscript));
-        final boolean anchorChanged = anchor != mLastAnchorRow;
-        mLastAnchorRow = anchor;
-        return anchorChanged || isSelectingText() || mScrollbarDragging || screen.isAllDirty();
-    }
-
-    private static void markCursorRowsDirty(TerminalBuffer screen, int prevCursorExtRow, int cursorExtRow) {
-        if (prevCursorExtRow != Integer.MIN_VALUE) {
-            screen.markRowDirty(prevCursorExtRow);
-        }
-        screen.markRowDirty(cursorExtRow);
-    }
-
-    /**
-     * E3: invalidate only the rows the scrollbar thumb actually occupies, when the visible rows
-     * are all unchanged but the scroll position or the transcript length moved the thumb.
-     *
-     * <p>The damaged rect is the union of the thumb's previous and its new position, and the rows
-     * it covers are marked dirty so {@code render()} redraws them. That marking is what makes the
-     * repaint safe: the thumb is an <em>overlay</em> — the glyph grid spans the full view width
-     * ({@code columns = width / fontWidth}), so the rightmost characters sit underneath it. A
-     * "clear the strip and repaint the thumb" shortcut would therefore shave those characters off
-     * every row; only re-rendering the rows puts them back.</p>
-     */
-    private void invalidateScrollbarBand() {
-        // The thumb View handles its own invalidation.
-        if (mScrollbarThumbView != null) {
+    private void invalidateMovedCanvasScrollbar() {
+        if (mScrollbarThumbView != null || mEmulator == null || getWidth() <= 0
+                || getScrollbarRange() <= 0) {
             return;
         }
-        // No history → drawScrollbar() draws nothing, so there is no thumb to keep alive.
-        if (mEmulator == null || getWidth() <= 0 || getScrollbarRange() <= 0) { return; }
         final int left = Math.max(0, getWidth() - mScrollbarWidth);
         if (left >= getWidth()) {
             return;
         }
-
-        RectF now = computeThumbRect();
+        final RectF now = computeThumbRect();
         int top = (int) Math.floor(now.top);
         int bottom = (int) Math.ceil(now.bottom);
-        if (mLastThumbTop != NO_THUMB) {
-            // E3: if the thumb has not moved since the last frame there is nothing to restore — the
-            // band is exactly where it was and the content under it is still correct. Without
-            // this guard we would mark-and-repaint the thumb's rows on *every* output chunk
-            // while the user is scrolled into history and the transcript is already full,
-            // churning partial frames for a thumb that is sitting still.
+        if (mLastThumbTop == NO_THUMB) {
+            top = 0;
+            bottom = getHeight();
+        } else {
             if (mLastThumbTop == top && mLastThumbBottom == bottom) {
                 return;
             }
-            // The old thumb's pixels are still on the canvas and have to be replaced by content.
             top = Math.min(top, mLastThumbTop);
             bottom = Math.max(bottom, mLastThumbBottom);
-        } else {
-            // First frame with a thumb: it appeared out of nowhere, so nothing to restore — but
-            // the strip it lands on must still be repainted, and there is no old position to
-            // bound that with, so take the whole track.
-            top = 0;
-            bottom = getHeight();
         }
         top = Math.max(0, Math.min(top, getHeight()));
         bottom = Math.max(0, Math.min(bottom, getHeight()));
-        if (top >= bottom) {
-            return;
-        }
-
-        markRowsIntersectingDirty(top, bottom);
-        // A row repainted only in the narrow scrollbar strip still has to redraw the glyph
-        // overflow of its neighbours inside that strip, so widen the damage vertically to the
-        // overflow envelope of the rows markRowsIntersectingDirty just marked.
-        int damageTop = top;
-        int damageBottom = bottom;
-        final float rowHeight = visualRowHeight();
-        if (rowHeight > 0f) {
-            final int overflowRows = TerminalRenderer.GLYPH_OVERFLOW_ROWS;
-            final float offset = glyphYOffset();
-            final int minRow = Math.max(mTopRow, -mEmulator.getScreen().getActiveTranscriptRows());
-            final int maxRow = mTopRow + mEmulator.mRows - 1;
-            int firstRow = mTopRow + (int) Math.floor((top - offset) / rowHeight) - overflowRows;
-            int lastRow = mTopRow
-                + (int) Math.floor((Math.max(top, bottom - 1) - offset) / rowHeight)
-                + overflowRows;
-            if (firstRow < minRow) {
-                firstRow = minRow;
-            }
-            if (lastRow > maxRow) {
-                lastRow = maxRow;
-            }
-            if (firstRow <= lastRow) {
-                damageTop = Math.max(0, Math.min(getHeight(), rowToPixelTop(firstRow)));
-                damageBottom = Math.max(0, Math.min(getHeight(), rowToPixelTop(lastRow + 1)));
-            }
-        }
-        invalidate(left, damageTop, getWidth(), damageBottom);
-    }
-
-    /**
-     * E2/E3: mark every visible row whose pixel band intersects {@code [yTop, yBottom)} (view
-     * coordinates), plus the {@link TerminalRenderer#GLYPH_OVERFLOW_ROWS} overflow neighbours,
-     * dirty so the next partial repaint re-renders them instead of skipping them as
-     * "content unchanged".
-     *
-     * <p>Needed for damage that is not caused by a content change: the scrollbar thumb moving,
-     * the cursor blinking ({@link #invalidateRowRange(int, int)}). The rows themselves did not
-     * change, but the pixels on top of them did — and repainting one row clears the overflow of
-     * its neighbours in that strip.</p>
-     */
-    private void markRowsIntersectingDirty(int yTop, int yBottom) {
-        if (mEmulator == null || mRenderer == null) {
-            return;
-        }
-        final float lineSpacing = visualRowHeight();
-        if (lineSpacing <= 0f) {
-            return;
-        }
-        final TerminalBuffer screen = mEmulator.getScreen();
-        final int rows = mEmulator.mRows;
-        final float offset = glyphYOffset();
-        int first = mTopRow + (int) Math.floor((yTop - offset) / lineSpacing);
-        int last = mTopRow
-            + (int) Math.floor((Math.max(yTop, yBottom - 1) - offset) / lineSpacing);
-        final int minRow = Math.max(mTopRow, -screen.getActiveTranscriptRows());
-        final int maxRow = mTopRow + rows - 1;
-        final int overflowRows = TerminalRenderer.GLYPH_OVERFLOW_ROWS;
-        first = Math.max(minRow, first - overflowRows);
-        last = Math.min(maxRow, last + overflowRows);
-        for (int row = first; row <= last; row++) {
-            screen.markRowDirty(row);
+        if (top < bottom) {
+            invalidate(left, top, getWidth(), bottom);
         }
     }
 
@@ -1828,64 +1579,46 @@ public final class TerminalView extends View {
         if (mVisualCellWidth > 0f) {
             return mVisualCellWidth;
         }
-        return mRenderer != null ? mRenderer.mFontWidth : 0f;
+        return mMetrics != null ? mMetrics.fontWidthPx : 0f;
     }
 
     /** Visual height of one glyph row in view coordinates. */
     private float visualRowHeight() {
-        if (mUseVisualGrid && mRenderer != null) {
-            return mRenderer.scaledRowHeight(mGridScaleY);
+        if (mUseVisualGrid && mMetrics != null) {
+            return mMetrics.lineSpacingPx * mGridScaleY;
         }
         if (mVisualRowHeight > 0f) {
             return mVisualRowHeight;
         }
-        return mRenderer != null ? mRenderer.mFontLineSpacing : 0f;
+        return mMetrics != null ? mMetrics.lineSpacingPx : 0f;
     }
 
-    /**
-     * Vertical offset of the visual glyph grid, including the elastic over-drag.
-     *
-     * <p>This is the ONE place the over-drag enters the rendering, and it is the whole point of
-     * doing the effect in glyph space: the renderer receives the same natural top edge and the
-     * same scale, so invalidation and painting stay bit-exact even while the grid is displaced
-     * and new output is arriving. A {@code translationY} would instead invalidate the band at the
-     * un-shifted position and let the framework transform the damage — the two disagree by the
-     * pull on every frame.</p>
-     */
+    /** Vertical offset of the visual glyph grid, including the elastic over-drag. */
     private float glyphYOffset() {
         return mGridOffsetY + mOverdragPx;
     }
 
-    /**
-     * View-y of the top edge of an external row.
-     *
-     * <p>The visual grid starts at {@link #glyphYOffset()} and advances by
-     * {@link #visualRowHeight()}. This is the same band the renderer draws after its natural
-     * transform is scaled, so touch mapping and damage stay aligned with the visible cells.</p>
-     */
+    /** View-y of the top edge of an external row. */
     private int rowToPixelTop(int externalRow) {
         return getPointYForTopRow(externalRow, mTopRow);
     }
 
     /**
-     * Draws synthetic underlines for OSC 8 links. Termux-ghostty does this in its render planner;
-     * the Canvas path has no row-plan object, so the line is painted over the already rendered
-     * row. Cells that already carry a real underline are skipped to avoid a double line.
+     * Synthetic OSC 8 underline overlay. Each native link segment already carries its resolved
+     * underline colour (and a skip flag when the start cell has a real underline), so the
+     * overlay no longer reads terminal rows.
      */
-    private void drawOsc8Underlines(Canvas canvas, int renderTopRow, Rect dirtyRect) {
-        if (mTermSession == null || mEmulator == null || mRenderer == null) {
+    private void drawOsc8Underlines(Canvas canvas, int renderTopRow, @Nullable Rect dirtyRect) {
+        if (mTermSession == null || mEmulator == null) {
             return;
         }
-        ViewportLinkSnapshot links = mTermSession.getGhosttyViewportLinks();
-        int segmentCount = links.getSegmentCount();
+        final ViewportLinkSnapshot links = mTermSession.getGhosttyViewportLinks();
+        final int segmentCount = links.getSegmentCount();
         if (segmentCount == 0) {
             return;
         }
-        // The underlines belong to the frame they were published with. Do not paint them over a
-        // newer grid: the tap path rejects the same mismatch, so a stale underline would be a
-        // target that opens nothing (or, worse, a different URL).
-        ScreenSnapshot published = mEmulator.getPublishedSnapshot();
-        if (published == null || !links.isCompatibleWith(published) || links.getTopRow() != renderTopRow) {
+        if (!links.isCompatibleWith(mEmulator.getPublishedLiveState())
+                || links.getTopRow() != renderTopRow) {
             return;
         }
         final float cellWidth = visualCellWidth();
@@ -1895,64 +1628,35 @@ public final class TerminalView extends View {
         }
         final int columns = Math.min(mEmulator.mColumns, links.getColumns());
         final int rows = mEmulator.mRows;
-        final int[] palette = mEmulator.getPalette();
-        final float thickness = Math.max(1f, mRenderer.mTextSizePx / 14f);
+        final int textSizePx = mMetrics != null ? mMetrics.textSizePx : 0;
+        final float thickness = Math.max(1f, textSizePx / 14f);
         final float halfThickness = Math.max(1f, thickness * 0.5f);
         final float gridOffsetX = mGridOffsetX;
         final float gridTop = glyphYOffset();
-        // Adjacent segments usually share a row. getLineOrBlank() still does a snapshot
-        // generation check and a row-cache lookup on every call, so remember the last row
-        // instead of repeating it for each segment on the same line.
-        TerminalRow lastRow = null;
-        int lastAbsoluteRow = Integer.MIN_VALUE;
         for (int index = 0; index < segmentCount; index++) {
-            ViewportLinkSnapshot.Segment segment = links.getSegment(index);
+            final ViewportLinkSnapshot.Segment segment = links.getSegment(index);
             final int absoluteRow = links.getTopRow() + segment.getRow();
-            int screenRow = absoluteRow - renderTopRow;
+            final int screenRow = absoluteRow - renderTopRow;
             if (screenRow < 0 || screenRow >= rows) {
                 continue;
             }
-            int start = Math.max(0, segment.getStartColumn());
-            int end = Math.min(columns, segment.getEndColumnExclusive());
+            if ((segment.getFlags() & ViewportLinkSnapshot.FLAG_SKIP_UNDERLINE) != 0) {
+                continue;
+            }
+            final int start = Math.max(0, segment.getStartColumn());
+            final int end = Math.min(columns, segment.getEndColumnExclusive());
             if (start >= end) {
                 continue;
             }
-            float left = gridOffsetX + start * cellWidth;
-            float right = gridOffsetX + end * cellWidth;
-            float bottom = gridTop + (screenRow + 1) * rowHeight - halfThickness;
-            float top = bottom - thickness;
-            // A partial repaint only needs underlines inside the dirty clip; clean segments
-            // already have their pixels on screen, matching Ghostty's dirty-gated highlighter.
-            // The canvas clips the same region, so skipping them changes no visible pixel.
+            final float left = gridOffsetX + start * cellWidth;
+            final float right = gridOffsetX + end * cellWidth;
+            final float bottom = gridTop + (screenRow + 1) * rowHeight - halfThickness;
+            final float top = bottom - thickness;
             if (dirtyRect != null && (right <= dirtyRect.left || left >= dirtyRect.right
                     || bottom <= dirtyRect.top || top >= dirtyRect.bottom)) {
                 continue;
             }
-            final TerminalRow row;
-            if (absoluteRow == lastAbsoluteRow) {
-                row = lastRow;
-            } else {
-                row = mEmulator.getLineOrBlank(absoluteRow);
-                lastRow = row;
-                lastAbsoluteRow = absoluteRow;
-            }
-            long style = row.getStyle(start);
-            int effect = TextStyle.decodeEffect(style);
-            if ((effect & TextStyle.CHARACTER_ATTRIBUTE_UNDERLINE) != 0) {
-                continue;
-            }
-            int color = TextStyle.decodeForeColor(style);
-            if ((color & TerminalConstants.TRUECOLOR_ALPHA_MASK) != TerminalConstants.TRUECOLOR_ALPHA_MASK) {
-                if ((effect & (TextStyle.CHARACTER_ATTRIBUTE_BOLD
-                    | TextStyle.CHARACTER_ATTRIBUTE_BLINK)) != 0
-                    && color >= 0 && color < 8) {
-                    color += 8;
-                }
-                if (color < 0 || color >= palette.length) {
-                    continue;
-                }
-                color = palette[color];
-            }
+            final int color = segment.getUnderlineColor();
             if (!mOsc8UnderlinePaintColorSet || mOsc8UnderlinePaintColor != color) {
                 mOsc8UnderlinePaint.setColor(color);
                 mOsc8UnderlinePaintColor = color;
@@ -2022,90 +1726,25 @@ public final class TerminalView extends View {
         }
     }
 
-    /**
-     * Invalidate the full-width pixel band covering external rows [first, last] plus their
-     * vertical glyph-overflow envelope, clamped to visible rows.
-     *
-     * @param markRows F2: when true every row of the band is (re-)marked dirty. That collapses
-     *                 the sparse dirty set E2 maintains into its bounding box — the rows *between*
-     *                 two changed rows would be repainted although nothing in them changed, which
-     *                 is exactly what E2 exists to prevent. The single caller
-     *                 ({@link #repaintAfterUpdate()}) passes false: it only needs the band as a
-     *                 damage rectangle and has already established which rows are dirty. Whatever
-     *                 genuinely needs rows repainted marks them itself or forces a full repaint;
-     *                 the renderer's {@code forceDraw} fallback covers the residual case of a clip
-     *                 in which no row is dirty at all.
-     */
-    private void invalidateRowRange(int first, int last, boolean markRows) {
-        if (mEmulator == null || mRenderer == null) { invalidate();
-            return; }
-        int visTop = mTopRow;
-        int visBottom = mTopRow + mEmulator.mRows - 1;
-        if (last < visTop || first > visBottom) {
-            return;
-        }
-        final int overflowRows = TerminalRenderer.GLYPH_OVERFLOW_ROWS;
-        first = Math.max(visTop, Math.max(first, visTop) - overflowRows);
-        last = Math.min(visBottom, Math.min(last, visBottom) + overflowRows);
-        if (markRows) {
-            markRowsDirty(first, last);
-        }
-        invalidatePixelBand(rowToPixelTop(first), rowToPixelTop(last + 1));
-    }
-
-    private void markRowsDirty(int first, int last) {
-        TerminalBuffer screen = mEmulator.getScreen();
-        for (int row = first; row <= last; row++) {
-            screen.markRowDirty(row);
-        }
-    }
-
-    private void invalidatePixelBand(int top, int bottom) {
-        top = Math.max(top, 0);
-        bottom = Math.min(bottom, getHeight());
-        if (top >= bottom) {
-            return;
-        }
-        mPendingFullWidthDamage = true;
-        invalidate(0, top, getWidth(), bottom);
-    }
-
-    /** Invalidate only the cell(s) holding the cursor (used by the cursor blinker). */
+    /** Invalidate the cell band holding the cursor (used by the native cursor blinker). */
     private void invalidateCursorCell() {
-        if (mEmulator == null || mRenderer == null) { invalidate();
-            return; }
-        // A selection drag or scrollbar drag already repaints the whole affected region, so
-        // forcing a full invalidate() here would thrash the dirty-rect optimization on every
-        // blink tick. The blinker cannot reliably stop during those gestures anyway, so skip it.
-        if (isSelectingText() || mScrollbarDragging) { return; }
-        int col = mEmulator.getCursorCol();
-        int extRow = mEmulator.getCursorRow();
-        final float cellWidth = visualCellWidth();
-        // The renderer back-shifts the cursor onto the wide glyph's first cell when the terminal
-        // cursor sits on a wide character tail (Ghostty addCursor), so the painted block can start
-        // one column to the left of getCursorCol(). Damage one extra cell on both sides; the
-        // rectangle is still only a few cells wide at blink rate.
-        int left = (int) Math.floor((col - 1) * cellWidth + mGridOffsetX);
-        int right = (int) Math.ceil((col + 2) * cellWidth + mGridOffsetX);
-        final int overflowRows = TerminalRenderer.GLYPH_OVERFLOW_ROWS;
-        int top = rowToPixelTop(extRow - overflowRows);
-        int bottom = rowToPixelTop(extRow + 1 + overflowRows);
-        left = Math.max(0, left);
-        top = Math.max(0, top);
-        right = Math.min(right, getWidth());
-        bottom = Math.min(bottom, getHeight());
-        if (left >= right || top >= bottom) {
+        if (mEmulator == null) {
+            invalidate();
             return;
         }
-        // E2: the cursor is not part of the row's content, so the buffer does not consider it
-        // dirty. Without this mark render() would skip the row and the cursor would never blink.
-        // The same overflow envelope applies to the neighbouring rows whose glyphs may extend
-        // into the cursor's band, so they are repainted along with the cursor row.
-        final int minRow = Math.max(mTopRow, -mEmulator.getScreen().getActiveTranscriptRows());
-        final int maxRow = Math.min(mTopRow + mEmulator.mRows - 1, mEmulator.mRows - 1);
-        markRowsDirty(Math.max(minRow, extRow - overflowRows),
-            Math.min(maxRow, extRow + overflowRows));
-        invalidate(left, top, right, bottom);
+        if (isSelectingText() || mScrollbarDragging) {
+            return;
+        }
+        final int col = mEmulator.getCursorCol();
+        final int extRow = mEmulator.getCursorRow();
+        final float cellWidth = visualCellWidth();
+        final int left = Math.max(0, (int) Math.floor((col - 1) * cellWidth + mGridOffsetX));
+        final int right = Math.min(getWidth(), (int) Math.ceil((col + 2) * cellWidth + mGridOffsetX));
+        final int top = Math.max(0, rowToPixelTop(extRow));
+        final int bottom = Math.min(getHeight(), rowToPixelTop(extRow + 1));
+        if (left < right && top < bottom) {
+            invalidate(left, top, right, bottom);
+        }
     }
 
     /** Drop the stored selection text once the {@link TextSelectionCursorController#ACTION_MORE}
@@ -2117,53 +1756,25 @@ public final class TerminalView extends View {
     /**
      * Sets the text size from a density-independent value.
      *
-     * <p>This is the entry point used by the app. The renderer converts the dp value to pixels
-     * exactly once; the pager, settings and overview never carry a pixel font size.</p>
-     *
-     * <p>Identity early-out: a {@link TerminalRenderer} is a pure function of (typeface, dp size,
-     * density), and the pager re-applies the configured size on <em>every</em> page bind. The
-     * density is part of the comparison because the activity handles density changes without
-     * recreating, so the same dp must rebuild when the display density changes.</p>
-     *
-     * @param textSizeDp the new font size in dp
+     * <p>This is the entry point used by the app. Pixel metrics are derived exactly once; the
+     * pager, settings and overview never carry a pixel font size.</p>
      */
     public void setTextSizeDp(int textSizeDp) {
         if (textSizeDp <= 0) {
             return;
         }
         final float density = getResources().getDisplayMetrics().density;
-        if (mRenderer != null && mRenderer.hasTextSizeDp(textSizeDp, density)) {
+        if (mMetrics != null && mMetrics.isDp()
+                && mMetrics.textSizeDp == textSizeDp
+                && Float.compare(mMetrics.density, density) == 0) {
             return;
         }
-        final Typeface typeface = mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface;
-        clearRendererFrontCaches();
-        replaceRenderer(newRendererDp(textSizeDp, density, typeface));
+        final TerminalMetrics next = TerminalMetrics.fromDp(textSizeDp, density, mTypeface);
+        if (next == null) {
+            return;
+        }
+        replaceMetrics(next, mTypeface);
         updateSize();
-    }
-
-    /** Create a dp renderer wired to this view's shared caches. */
-    private TerminalRenderer newRendererDp(int textSizeDp, float density, Typeface typeface) {
-        return new TerminalRenderer(textSizeDp, density, typeface, rendererCaches());
-    }
-
-    /** Create a legacy-pixel renderer wired to this view's shared caches. */
-    private TerminalRenderer newRendererPx(int textSizePx, Typeface typeface) {
-        return new TerminalRenderer(textSizePx, typeface, rendererCaches());
-    }
-
-    private RendererCacheSet rendererCaches() {
-        RendererCacheSet caches = mRendererCaches;
-        if (caches == null) {
-            caches = new RendererCacheSet();
-            mRendererCaches = caches;
-        }
-        return caches;
-    }
-
-    private void clearRendererFrontCaches() {
-        if (mRendererCaches != null) {
-            mRendererCaches.clearFrontCaches();
-        }
     }
 
     /**
@@ -2177,75 +1788,48 @@ public final class TerminalView extends View {
      */
     @Deprecated
     public void setTextSize(int textSize) {
-        if (mRenderer != null && mRenderer.hasTextSizePx(textSize)) {
+        if (mMetrics != null && mMetrics.textSizePx == textSize && !mMetrics.isDp()) {
             return;
         }
-        final Typeface typeface = mRenderer == null ? Typeface.MONOSPACE : mRenderer.mTypeface;
-        clearRendererFrontCaches();
-        replaceRenderer(newRendererPx(textSize, typeface));
+        final TerminalMetrics next = TerminalMetrics.fromPx(textSize, mTypeface);
+        if (next == null) {
+            return;
+        }
+        replaceMetrics(next, mTypeface);
         updateSize();
     }
 
     /**
      * Sets the typeface, which in turn sets the number of rows and columns.
      *
-     * <p>Identity early-out, for the same reason as {@link #setTextSize}: the pager calls this on
-     * every page bind through {@code checkForFontAndColorsForView()}, and the typeface it passes is
-     * a <em>cached</em> instance, so an unchanged typeface can be recognised by reference. A genuine
-     * font change still rebuilds. The {@code invalidate()} below is deliberately not repeated on the
-     * early-out path: nothing that was drawn needs repainting if the typeface did not change, and
-     * the one caller that does need a repaint asks for it itself.
+     * <p>Identity early-out: the pager calls this on every page bind and passes a cached
+     * typeface instance, so an unchanged typeface is recognised by reference.</p>
      */
     public void setTypeface(Typeface newTypeface) {
-        // A view bound to no session — the pager's trailing placeholder page — has no renderer yet:
-        // the renderer is built here and in setTextSizeDp(), and that page is never given a text size
-        // (it paints one scheme-coloured rectangle, see onDraw's mEmulator == null branch). There is
-        // therefore no size to build one from, and dereferencing mRenderer.mTextSizePx below would be a
-        // NullPointerException. When its slot is rebound to a real session, onBindViewHolder()
-        // calls setTextSizeDp() first (which builds the renderer) and checkForFontAndColorsForView()
-        // after it, so the typeface is applied for real on that bind.
-        if (mRenderer == null) {
+        if (mMetrics == null || mTypeface == newTypeface) {
             return;
         }
-        if (mRenderer.mTypeface == newTypeface) {
+        final TerminalMetrics next = mMetrics.isDp()
+            ? TerminalMetrics.fromDp(mMetrics.textSizeDp, mMetrics.density, newTypeface)
+            : TerminalMetrics.fromPx(mMetrics.textSizePx, newTypeface);
+        if (next == null) {
             return;
         }
-        final TerminalRenderer previous = mRenderer;
-        final boolean dp = previous.isDpTextSize();
-        clearRendererFrontCaches();
-        final TerminalRenderer next = dp
-                ? newRendererDp(previous.mTextSizeDp, previous.mDensity, newTypeface)
-                : newRendererPx(previous.mTextSizePx, newTypeface);
-        replaceRenderer(next);
+        replaceMetrics(next, newTypeface);
         updateSize();
         invalidate();
     }
 
-    private void replaceRenderer(TerminalRenderer next) {
-        if (mRenderer == next) {
-            return;
-        }
-        // The previous renderer has no other owner; dropping the field releases its row/visual
-        // tables together with the renderer. Clearing them first would only scan dead tables on
-        // every font-size change.
-        mRenderer = next;
-        // Restore state owned by the view rather than the renderer configuration. Order matters:
-        // applying transparency may clear the restored renderer's row cache if alpha changed.
-        next.setBackgroundTransparencyPercent(mBackgroundTransparencyPercent);
-        next.setFocused(mWindowFocused);
+    private void replaceMetrics(@NonNull TerminalMetrics next, @NonNull Typeface typeface) {
+        mMetrics = next;
+        mTypeface = typeface;
+        mLastDrawUsedScene = false;
+        mSceneRenderer.clearCaches();
     }
 
-    /**
-     * Release cached row pictures and shared renderer caches under memory pressure. Settings and
-     * the active session are untouched; the next frame rebuilds the caches lazily.
-     */
+    /** Release scene replayer caches under memory pressure; the active session is untouched. */
     public void trimRendererCaches() {
-        if (mRenderer != null) {
-            mRenderer.trimRendererCaches();
-        }
-        if (mRendererCaches != null) {
-            mRendererCaches.trim();
-        }
+        mSceneRenderer.clearCaches();
     }
 
     /**
@@ -2263,7 +1847,7 @@ public final class TerminalView extends View {
         // A detached page has no grid to lay out yet; attachSession()/updateSize() will pick the
         // setting up when it is bound. Updating a detached page here would attach its emulator as
         // a side effect of a settings change.
-        if (mEmulator != null && mRenderer != null) {
+        if (mEmulator != null && mMetrics != null) {
             updateSize();
         }
     }
@@ -2278,14 +1862,12 @@ public final class TerminalView extends View {
      * @param percent 0 = opaque (wallpaper disabled), 50 = maximum transparency.
      */
     public void setBackgroundTransparencyPercent(int percent) {
-        percent = TerminalRenderer.clampBackgroundTransparencyPercent(percent);
+        percent = TerminalRenderMetrics.clampBackgroundTransparencyPercent(percent);
         if (mBackgroundTransparencyPercent == percent) {
             return;
         }
         mBackgroundTransparencyPercent = percent;
-        if (mRenderer != null) {
-            mRenderer.setBackgroundTransparencyPercent(percent);
-        }
+        publishRendererConfig();
         // Full invalidate: the alpha of the whole surface changes, and a partial repaint would
         // leave the previous frame's pixels around the dirty rect.
         invalidate();
@@ -2368,10 +1950,9 @@ public final class TerminalView extends View {
      * The external row of the top line the last frame was actually painted at.
      *
      * <p>This is the same choice {@link #onDraw} makes: while a viewport request is pending the
-     * renderer paints the old published snapshot at its own top row, otherwise the requested
-     * {@link #mTopRow} is current. Every coordinate that is compared with a published snapshot
-     * (OSC 8 hit-testing, the regex fallback, underlines) must use this row, not {@link #mTopRow}
-     * alone.</p>
+     * scene paints the old published viewport at its own top row, otherwise the requested
+     * {@link #mTopRow} is current. Every coordinate compared with the published viewport
+     * (OSC 8 hit-testing, underlines) must use this row, not {@link #mTopRow} alone.</p>
      */
     public int getRenderedTopRow() {
         int topRow = mTopRow;
@@ -2467,8 +2048,7 @@ public final class TerminalView extends View {
         if (links.getSegmentCount() == 0 || visualCellWidth() <= 0f || visualRowHeight() <= 0f) {
             return null;
         }
-        ScreenSnapshot published = mEmulator.getPublishedSnapshot();
-        if (published == null || !links.isCompatibleWith(published)) {
+        if (!links.isCompatibleWith(mEmulator.getPublishedLiveState())) {
             return null;
         }
         getColumnAndRow(event, false, mScratchColumnAndRow);
@@ -2565,7 +2145,6 @@ public final class TerminalView extends View {
         stopFlingAnimation();
         mScroll.clear();
         mFingerScrollSessionActive = false;
-        mHeavyCacheUntilMs = 0L;
     }
 
     /**
@@ -3045,12 +2624,6 @@ public final class TerminalView extends View {
 
     private void doRoutedScroll(MotionEvent event, int rowsDown,
                                 boolean appScrolled, int transcriptRows) {
-        if (rowsDown != 0 && (mFingerScrollSessionActive || isFlingActive())) {
-            // Only vertical finger drags and their fling inertia extend the grace window,
-            // covering the final frame and scroll-bar fade that outlive the gesture. Wheel,
-            // PgUp/PgDn and other non-gesture scrolls never arm the heavy caches.
-            armHeavyRendererCacheFrame();
-        }
         notifyUserInteraction();
         // Keep the transcript responsive for the common case, then let the worker make the
         // authoritative mouse / alternate-buffer / transcript decision. The route result tells
@@ -3155,7 +2728,7 @@ public final class TerminalView extends View {
     }
 
     private boolean canOverdrag() {
-        return (this.mEmulator == null || this.mRenderer == null || this.mScrollbarDragging || isSelectingText() || isAppScrolled() || this.mEmulator.getScreen().getActiveTranscriptRows() <= 0) ? false : true;
+        return (this.mEmulator == null || mMetrics == null || this.mScrollbarDragging || isSelectingText() || isAppScrolled() || this.mEmulator.getScreen().getActiveTranscriptRows() <= 0) ? false : true;
     }
 
     private boolean isAtHistoryTop() {
@@ -3450,27 +3023,6 @@ public final class TerminalView extends View {
 
     private boolean isSinglePointerTerminalTouch(MotionEvent event) {
         return (isSelectingText() || event.isFromSource(8194) || event.getPointerCount() != 1) ? false : true;
-    }
-
-    /** Extend the heavy-cache grace window for this scroll frame and its trailing animation. */
-    private void armHeavyRendererCacheFrame() {
-        mHeavyCacheUntilMs = SystemClock.uptimeMillis() + HEAVY_CACHE_GRACE_MS;
-    }
-
-    /**
-     * Whether this rendered frame should use the renderer's heavy caches (row pictures, shaped
-     * glyph runs and emoji batches). They are enabled only for vertical gesture scrolling:
-     * the finger-scroll session, its fling inertia, and the trailing grace window armed by
-     * those steps. Scrollbar thumb drags, wheel/key scrolls and programmatic jumps never
-     * enable them, nor do public render paths.
-     */
-    private boolean shouldUseHeavyRendererCachesForFrame() {
-        if (mEmulator == null
-                || !(mFingerScrollSessionActive || isFlingActive()
-                    || SystemClock.uptimeMillis() < mHeavyCacheUntilMs)) {
-            return false;
-        }
-        return mClient == null || mClient.shouldEnableHeavyScrollCaches(mTermSession);
     }
 
     private boolean handleScrollbarTouch(MotionEvent event, int action) {
@@ -4644,7 +4196,7 @@ public final class TerminalView extends View {
     }
 
     public void reassertSessionSize() {
-        if (this.mTermSession == null || !this.mSizeAuthority || getWidth() == 0 || getHeight() == 0 || this.mRenderer == null || this.mRenderer.mFontWidth <= 0.0f || this.mRenderer.mFontLineSpacing <= 0) {
+        if (this.mTermSession == null || !this.mSizeAuthority || getWidth() == 0 || getHeight() == 0 || mMetrics == null || mMetrics.fontWidthPx <= 0.0f || mMetrics.lineSpacingPx <= 0) {
             return;
         }
         // Reasserting on every landing only needs to touch the overlay when the geometry really
@@ -4692,6 +4244,8 @@ public final class TerminalView extends View {
         int gridChanges = applyGridGeometry(viewWidth, viewHeight, layoutColumns, layoutRows, metrics.fontWidth, metrics.lineSpacing);
         this.mLayoutColumns = layoutColumns;
         this.mLayoutRows = layoutRows;
+        publishTerminalLayout(viewWidth, viewHeight, layoutColumns, layoutRows, metrics);
+        publishRendererConfig();
         final boolean changed = sizeClaimsChanged || gridChanges != 0;
         if (changed) {
             invalidate();
@@ -4700,6 +4254,71 @@ public final class TerminalView extends View {
             updateScrollbarMarks();
         }
         return changed;
+    }
+
+    /**
+     * Publish the single layout snapshot consumed by both the Canvas and optional native backend.
+     * Generation only advances when a geometry field or the owning session changes.
+     */
+    private void publishTerminalLayout(int viewWidth, int viewHeight, int columns, int rows,
+                                       RasterMetrics metrics) {
+        final int ascent = metrics.lineSpacingAndAscent - metrics.lineSpacing;
+        final float baselineOffset = mUseVisualGrid
+            ? TerminalRenderMetrics.visualBaseline(0f, mVisualRowHeight, metrics.lineSpacing, ascent)
+            : -ascent;
+        // Legacy pixel metrics store density 0; the layout contract needs the display density.
+        final float layoutDensity = mMetrics.density > 0f ? mMetrics.density : mDensity;
+        final TerminalLayout candidate = new TerminalLayout(
+            0L,
+            columns,
+            rows,
+            mMetrics.textSizePx,
+            layoutDensity,
+            metrics.fontWidth,
+            metrics.lineSpacing,
+            ascent,
+            metrics.lineSpacingAndAscent,
+            viewWidth,
+            viewHeight,
+            mVisualCellWidth,
+            mVisualRowHeight,
+            mGridOffsetX,
+            mGridOffsetY,
+            mGridScaleX,
+            mGridScaleY,
+            baselineOffset,
+            mUseVisualGrid);
+        // The session owns the monotonic generation; this view only avoids reallocating
+        // an unchanged value on every layout pass.
+        if (mTermSession != mLayoutSession || !candidate.sameLayout(mLastTerminalLayout)) {
+            mLastTerminalLayout = candidate;
+            mLayoutSession = mTermSession;
+        }
+        mTermSession.setTerminalLayout(mLastTerminalLayout);
+    }
+
+    /** Publish the view-level renderer config alongside the layout snapshot. */
+    private void publishRendererConfig() {
+        if (mTermSession == null) {
+            return;
+        }
+        mTermSession.setRendererConfig(new TerminalRendererConfig(
+            0L,
+            TerminalRendererConfig.alphaFromTransparencyPercent(mBackgroundTransparencyPercent)));
+        if (mTerminalFontSet != null) {
+            mTermSession.setTerminalFontSet(mTerminalFontSet);
+        }
+    }
+
+    /**
+     * Publish the ordered font descriptors matching the current typeface. The list is built by
+     * the app's font provider; the view does not discover Android font files itself.
+     */
+    public void setTerminalFontSet(@NonNull TerminalFontSet fontSet) {
+        mTerminalFontSet = fontSet;
+        if (mTermSession != null) {
+            mTermSession.setTerminalFontSet(fontSet);
+        }
     }
 
     private boolean canUpdateSize(int viewWidth, int viewHeight) {
@@ -4711,11 +4330,11 @@ public final class TerminalView extends View {
     }
 
     private RasterMetrics resolveRasterMetrics() {
-        TerminalMetrics metrics = this.mRenderer.getMetrics();
-        if (metrics != null) {
-            return new RasterMetrics(metrics.fontWidthPx, metrics.lineSpacingPx, metrics.lineSpacingAndAscentPx, metrics.cellWidthPx());
+        if (mMetrics == null) {
+            return new RasterMetrics(0f, 0, 0, 0);
         }
-        return new RasterMetrics(this.mRenderer.getFontWidth(), this.mRenderer.getFontLineSpacing(), this.mRenderer.mFontLineSpacingAndAscent, (int) this.mRenderer.getFontWidth());
+        return new RasterMetrics(mMetrics.fontWidthPx, mMetrics.lineSpacingPx,
+            mMetrics.lineSpacingAndAscentPx, mMetrics.cellWidthPx());
     }
 
     private void applyEmulatorSizeChange(int newColumns, int newRows, RasterMetrics metrics, int previousTopRow) {
@@ -4725,18 +4344,26 @@ public final class TerminalView extends View {
         this.mTermSession.updateSize(newColumns, newRows, metrics.cellWidthPx, metrics.lineSpacing);
         this.mEmulator = this.mTermSession.getEmulator();
         if (this.mEmulator == null) {
-            // The session is closing or its backend could not be initialized; there is no
-            // published frame to measure or scroll.
+            // The session is closing, its backend could not be initialized, or a background
+            // initializer still owns the backend (it defers this size request and applies it on
+            // the main thread once the fork completes). onScreenUpdated() adopts the emulator
+            // when the first frame arrives; never dereference it here.
             return;
         }
-        this.mClient.onEmulatorSet(this);
-        if (this.mTerminalCursorBlinkerRunnable != null) {
-            this.mTerminalCursorBlinkerRunnable.setEmulator(this.mEmulator);
-        }
+        notifyEmulatorSet();
         int liveRows = this.mEmulator.getScreen().getActiveTranscriptRows();
         this.mTopRow = Math.max(-liveRows, Math.min(0, previousTopRow));
         consumePendingScrollRestore();
         scrollTo(0, 0);
+    }
+
+    private void notifyEmulatorSet() {
+        if (this.mClient != null) {
+            this.mClient.onEmulatorSet(this);
+        }
+        if (this.mTerminalCursorBlinkerRunnable != null) {
+            this.mTerminalCursorBlinkerRunnable.setEmulator(this.mEmulator);
+        }
     }
 
     private int applyGridGeometry(int viewWidth, int viewHeight, int layoutColumns, int layoutRows, float fontWidth, int fontLineSpacing) {
@@ -4810,115 +4437,169 @@ public final class TerminalView extends View {
         }
     }
 
+    private void releaseDisplayedScene(@Nullable TerminalSession session) {
+        if (mDisplayedSceneSlot >= 0 && session != null) {
+            session.releaseScene(mDisplayedSceneSlot, mDisplayedSceneToken);
+        }
+        mDisplayedSceneSlot = -1;
+        mDisplayedSceneToken = -1L;
+    }
+
+    /** P6: cold-path diagnostics for the view-owned CanvasScene caches and last scene counts. */
+    @Nullable
+    public String getSceneRendererDebugInfo() {
+        return mSceneRenderer.debugInfo() + " usedScene=" + mLastDrawUsedScene;
+    }
+
+    /**
+     * Acquire the newest published native scene slot and replay it on the Canvas.
+     *
+     * <p>Selection, cursor and Kitty layers are all in the scene; Java only replays the
+     * display list and draws thin overlays. Returns false without touching the canvas when no
+     * valid scene is available, so the caller can report an explicit error and schedule a
+     * bounded retry instead of using a second renderer.</p>
+     */
+    private boolean tryRenderScene(Canvas canvas, int renderTopRow) {
+        final TerminalSession session = mTermSession;
+        if (session == null) {
+            return false;
+        }
+        final TerminalLayout layout = session.getTerminalLayout();
+        final TerminalRendererConfig config = session.getRendererConfig();
+        final TerminalFontSet fontSet = session.getTerminalFontSet();
+        if (layout == null || config == null || fontSet == null) {
+            return false;
+        }
+        if (layout.generation == 0L || config.configGeneration == 0L || fontSet.revision == 0L) {
+            return false;
+        }
+        if (layout.viewWidthPx != getWidth() || layout.viewHeightPx != getHeight()) {
+            return false;
+        }
+        final long expectedStateRevision = -1L;
+        final int slot = session.acquireScene(mSceneBuffers, mSceneToken);
+        final long token = mSceneToken[0];
+        if (token != mDisplayedSceneToken) {
+            if (mDisplayedSceneSlot >= 0) {
+                session.releaseScene(mDisplayedSceneSlot, mDisplayedSceneToken);
+            }
+            mDisplayedSceneSlot = -1;
+            mDisplayedSceneToken = token;
+            // A detach/re-attach can recreate the presenter and its atlas generation sequence.
+            mSceneRenderer.clearCaches();
+        }
+        if (slot < 0 || slot >= mSceneBuffers.length || mSceneBuffers[slot] == null) {
+            return false;
+        }
+        mDisplayedSceneSlot = slot;
+        final boolean rendered = mSceneRenderer.render(
+            canvas,
+            mSceneBuffers[slot],
+            getWidth(),
+            getHeight(),
+            layout.generation,
+            fontSet.revision,
+            config.configGeneration,
+            expectedStateRevision,
+            renderTopRow,
+            session,
+            mOverdragPx);
+        if (!rendered) {
+            final boolean coldDeferred = mSceneRenderer.consumeColdLoadDeferral();
+            final boolean staleScene = mSceneRenderer.consumeStaleSceneFailure();
+            if (coldDeferred) {
+                // A cold bitmap load found the scene thread mid-build; retry on the next vsync.
+                postInvalidateOnAnimation();
+            } else if (!staleScene) {
+                // No usable scene slot (attach/teardown/corrupt header): ask the worker for a
+                // bounded fresh build. A stale-but-valid scene is already being replaced by the
+                // publication that advanced the live state, so forcing another full frame here
+                // would only compete with it and stutter scrolling.
+                requestSceneRetry();
+            }
+        }
+        return rendered;
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
-        if (this.mEmulator == null) {
-            int placeholderBg = TerminalColors.COLOR_SCHEME.mDefaultColors[257];
-            int alpha = Math.round((255.0f * (100 - this.mBackgroundTransparencyPercent)) / 100.0f);
-            canvas.drawColor(alpha >= 255 ? placeholderBg : (placeholderBg & 16777215) | (alpha << 24), PorterDuff.Mode.SRC);
+        final TerminalEmulator emulator = this.mEmulator;
+        if (emulator == null) {
+            int placeholderBg = TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND];
+            int alpha = TerminalRendererConfig.alphaFromTransparencyPercent(mBackgroundTransparencyPercent);
+            canvas.drawColor(alpha >= 255 ? placeholderBg : (placeholderBg & 0x00FFFFFF) | (alpha << 24),
+                PorterDuff.Mode.SRC);
             return;
         }
         boolean hasClip = canvas.getClipBounds(this.mClipBounds);
-        boolean isFullClip = isFullRepaintOrNoClip(hasClip);
-        if (isClippedFullWidthDamage(isFullClip)) {
-            this.mPixelsValid = false;
-        }
-        this.mPendingFullWidthDamage = false;
-        Rect dirtyRect = dirtyRectFor(isFullClip);
-        boolean needUncoveredRecovery = needsUncoveredRecovery(isFullClip);
-        int minTopRow = -this.mEmulator.getScreen().getActiveTranscriptRows();
+        final Rect dirtyRect = hasClip && !isFullRepaint(this.mClipBounds) ? this.mClipBounds : null;
+        final int minTopRow = -emulator.getScreen().getActiveTranscriptRows();
         if (this.mTopRow < minTopRow) {
             reanchorTopRow(minTopRow);
         }
         if (mWorkerScrollRequests.isEmpty()) {
-            this.mEmulator.ensureViewportTopRow(this.mTopRow);
+            emulator.ensureViewportTopRow(this.mTopRow);
         }
-        int publishedTopRow = this.mEmulator.getPublishedTopRow();
-        boolean viewportPending = !this.mEmulator.hasCurrentPublishedViewport(this.mTopRow);
+        final int publishedTopRow = emulator.getPublishedTopRow();
         int renderTopRow = this.mTopRow;
-        if (viewportPending) {
+        if (!emulator.hasCurrentPublishedViewport(this.mTopRow)) {
             if (publishedTopRow == Integer.MIN_VALUE) {
+                // No scene has ever been published for this session. Once a frame exists, keep
+                // it on screen while the worker catches up instead of flashing the background.
+                if (!mHasDrawnSceneFrame) {
+                    drawPlaceholderBackground(canvas);
+                }
+                requestSceneRetry();
                 return;
             }
             renderTopRow = publishedTopRow;
-            dirtyRect = null;
         }
-        float naturalXOffset = this.mGridOffsetX / this.mGridScaleX;
-        float naturalYOffset = (glyphYOffset() / this.mGridScaleY) - this.mRenderer.mFontLineSpacingAndAscent;
-        int naturalViewWidth = this.mGridScaleX == 1.0f ? getWidth() : (int) Math.ceil(getWidth() / this.mGridScaleX);
-        ScreenSnapshot imageSnapshot = this.mEmulator.getPublishedSnapshot();
-        final TerminalImageCache imageCache = mImageCache;
-        if (imageCache != null) {
-            imageCache.update(imageSnapshot);
-        }
-        KittyImageLayer imageLayer = null;
-        if (imageCache != null && imageSnapshot != null
-                && imageSnapshot.getImageCount() > 0) {
-            mKittyImageLayer.bind(imageSnapshot, imageCache.bitmapProvider());
-            imageLayer = mKittyImageLayer;
-        }
-        try {
-            this.mRenderer.renderForTerminalView(this.mEmulator, canvas, renderTopRow, naturalXOffset, naturalYOffset, naturalViewWidth, dirtyRect, this.mPixelsValid, true, this.mGridScaleX, this.mGridScaleY, this.mUseVisualGrid, imageLayer, true, shouldUseHeavyRendererCachesForFrame());
-        } finally {
-            if (imageLayer != null) {
-                mKittyImageLayer.unbind();
+        final boolean renderedNewScene = tryRenderScene(canvas, renderTopRow);
+        boolean rendered = renderedNewScene;
+        if (renderedNewScene) {
+            mLastDrawUsedScene = true;
+            mHasDrawnSceneFrame = true;
+            if (dirtyRect == null) {
+                mSceneFrameFull = true;
+                mSceneNeedsFullRedraw = false;
+            } else if (mSceneNeedsFullRedraw) {
+                // The partial clip cannot repaint the skipped rows outside the current damage;
+                // draw what we can now and force a full frame on the next pass.
+                invalidate();
+            }
+        } else {
+            mSceneNeedsFullRedraw = true;
+            mLastDrawUsedScene = false;
+            if (mHasDrawnSceneFrame && mSceneRenderer.drawLastScene(canvas, mOverdragPx)) {
+                // Keep the previous complete frame on screen; onDraw in hardware-accelerated
+                // views replaces the recorded display list, so skipping the draw would blank it.
+                rendered = true;
+            } else {
+                drawPlaceholderBackground(canvas);
             }
         }
         drawOsc8Underlines(canvas, renderTopRow, dirtyRect);
-        if (isFullClip) {
-            this.mPixelsValid = true;
-            this.mUncoveredRecoveryClip.setEmpty();
-            this.mEmulator.getScreen().clearDirtyState();
-        }
         if (dirtyRect == null) {
             renderTextSelection();
         }
         drawScrollbar(canvas);
         drawTerminalProgress(canvas);
         drawScrollbarPromptLabels(canvas);
-        if (needUncoveredRecovery) {
-            requestUncoveredRegion(this.mClipBounds);
-        }
     }
 
-    private boolean isFullRepaintOrNoClip(boolean hasClip) {
-        return !hasClip || isFullRepaint(mClipBounds);
+    private void drawPlaceholderBackground(Canvas canvas) {
+        final TerminalSession session = mTermSession;
+        final int bg = session == null
+            ? TerminalColors.COLOR_SCHEME.mDefaultColors[TextStyle.COLOR_INDEX_BACKGROUND]
+            : session.getEmulator().mColors.mCurrentColors[TextStyle.COLOR_INDEX_BACKGROUND];
+        final int alpha = TerminalRendererConfig.alphaFromTransparencyPercent(mBackgroundTransparencyPercent);
+        canvas.drawColor(alpha >= 255 ? bg : (bg & 0x00FFFFFF) | (alpha << 24), PorterDuff.Mode.SRC);
     }
 
-    private boolean isClippedFullWidthDamage(boolean isFullClip) {
-        return TerminalRenderer.fullWidthDamageWasClipped(isFullClip, mPendingFullWidthDamage,
-                mClipBounds.left, mClipBounds.right, getWidth());
-    }
-
-    private Rect dirtyRectFor(boolean isFullClip) {
-        if (isFullClip || !this.mPixelsValid) {
-            return null;
-        }
-        return this.mClipBounds;
-    }
-
-    private boolean needsUncoveredRecovery(boolean isFullClip) {
-        return (isFullClip || this.mPixelsValid) ? false : true;
-    }
-
-    private void requestUncoveredRegion(Rect clip) {
-        if (this.mUncoveredRecoveryClip.equals(clip)) {
-            return;
-        }
-        this.mUncoveredRecoveryClip.set(clip);
-        int width = getWidth();
-        int height = getHeight();
-        if (clip.left > 0) {
-            invalidate(0, 0, Math.min(clip.left, width), height);
-        }
-        if (clip.top > 0) {
-            invalidate(0, 0, width, Math.min(clip.top, height));
-        }
-        if (clip.right < width) {
-            invalidate(Math.max(clip.right, 0), 0, width, height);
-        }
-        if (clip.bottom < height) {
-            invalidate(0, Math.max(clip.bottom, 0), width, height);
+    private void requestSceneRetry() {
+        final TerminalSession session = mTermSession;
+        if (session != null) {
+            session.requestSceneRetry();
         }
     }
 
@@ -5764,7 +5445,7 @@ public final class TerminalView extends View {
     }
 
     public boolean getTerminalContentBounds(Rect out) {
-        if (this.mEmulator == null || this.mRenderer == null) {
+        if (this.mEmulator == null || mMetrics == null) {
             out.setEmpty();
             return false;
         }
@@ -5773,12 +5454,12 @@ public final class TerminalView extends View {
 
     public boolean getTerminalContentBoundsForGrid(int columns, int rows, Rect out) {
         TerminalGridGeometry.FillGeometry fill;
-        if (this.mRenderer == null || columns <= 0 || rows <= 0) {
+        if (mMetrics == null || columns <= 0 || rows <= 0) {
             out.setEmpty();
             return false;
         }
-        float fontWidth = this.mRenderer.getFontWidth();
-        float lineSpacing = this.mRenderer.getFontLineSpacing();
+        float fontWidth = mMetrics.fontWidthPx;
+        float lineSpacing = mMetrics.lineSpacingPx;
         if (this.mStretchGlyphGrid && (fill = TerminalGridGeometry.fill(getWidth(), getHeight(), columns, rows, fontWidth, lineSpacing)) != null) {
             return terminalContentBounds(columns, rows, fill.cellWidth, fill.rowHeight, 0.0f, 0.0f, out);
         }
@@ -6311,8 +5992,8 @@ public final class TerminalView extends View {
                     mScrollToBottomAnchorLayoutListener);
         }
         updateScrollbarThumbView();
-        if (mImageCache != null) {
-            mImageCache.addListener(mImageDecodeInvalidation);
+        if (mTermSession != null) {
+            mTermSession.addSceneFrameCallback(mSceneFrameCallback);
         }
         setImageAnimationActive(getWindowVisibility() == VISIBLE);
         if (mTextSelectionCursorController != null) {
@@ -6327,9 +6008,6 @@ public final class TerminalView extends View {
             return;
         }
         mWindowFocused = hasWindowFocus;
-        if (mRenderer != null) {
-            mRenderer.setFocused(hasWindowFocus);
-        }
         if (!hasWindowFocus) {
             // A gesture interrupted by a focus change may never deliver ACTION_CANCEL/ACTION_UP.
             // Drop any in-flight fling and finger-scroll admission so heavy caches cannot stay
@@ -6364,6 +6042,11 @@ public final class TerminalView extends View {
             // Backgrounding mid-gesture can swallow the cancel/up event; clear the finger-scroll
             // flag and any running fling so no hidden or stale frame takes the heavy caches.
             cancelInterruptedScroll();
+            // A hidden window may lose its surface; the first visible draw must be able to
+            // paint the placeholder until the first native scene arrives again.
+            mHasDrawnSceneFrame = false;
+            mSceneFrameFull = false;
+            mSceneNeedsFullRedraw = false;
         }
         setImageAnimationActive(visibility == VISIBLE);
     }
@@ -6375,8 +6058,14 @@ public final class TerminalView extends View {
      */
     private void setImageAnimationActive(boolean active) {
         TerminalSession session = mTermSession;
+        if (!active) {
+            // Release session-scoped atlas/Kitty bitmaps while hidden; the Java fallback still
+            // covers the first frame after returning while cold pages reload.
+            mSceneRenderer.clearCaches();
+        }
         if (session != null) {
             session.setImageAnimationEnabled(active);
+            session.setRendererVisible(active);
         }
     }
 
@@ -6409,15 +6098,17 @@ public final class TerminalView extends View {
         cancelScrollToBottomButtonFadeAnimator();
         mScrollToBottomButtonShown = false;
         hideScrollToBottomButton();
-        if (this.mRenderer != null) {
-            this.mRenderer.trimRendererCaches();
+        mSceneRenderer.clearCaches();
+        mLastDrawUsedScene = false;
+        mHasDrawnSceneFrame = false;
+        mSceneFrameFull = false;
+        mSceneNeedsFullRedraw = false;
+        final TerminalSession session = mTermSession;
+        if (session != null) {
+            session.removeSceneFrameCallback(mSceneFrameCallback);
+            releaseDisplayedScene(session);
         }
-        if (this.mRendererCaches != null) {
-            this.mRendererCaches.trim();
-        }
-        if (mImageCache != null) {
-            mImageCache.removeListener(mImageDecodeInvalidation);
-        }
+        mSceneRenderer.clearCaches();
         setImageAnimationActive(false);
         if (this.mTextSelectionCursorController != null) {
             stopTextSelectionMode();

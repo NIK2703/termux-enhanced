@@ -3,69 +3,157 @@ package com.termux.terminal;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 
-public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
+/**
+ * Lightweight visible-viewport OSC 8 link metadata parsed from a native direct buffer.
+ *
+ * <p>Each segment already carries the resolved synthetic underline colour (or the skip flag
+ * when the cell has a real underline), so the Canvas overlay never reads terminal rows.</p>
+ */
+public final class ViewportLinkSnapshot {
 
     public static final int DEFAULT_CAPACITY_BYTES = 256 * 1024;
+    public static final int FLAG_SKIP_UNDERLINE = 1 << 0;
 
-    private static final int NATIVE_SNAPSHOT_MAGIC = 0x54474c31;
+    private static final int NATIVE_MAGIC = 0x54474c32;
+    private static final int HEADER_BYTES = 6 * 4;
+    private static final int RECORD_BYTES = 7 * 4;
     private static final Segment[] EMPTY_SEGMENTS = new Segment[0];
 
     private long mFrameSequence;
+    private int mTopRow;
+    private int mRows;
+    private int mColumns;
     private Segment[] mSegments = EMPTY_SEGMENTS;
 
     public ViewportLinkSnapshot() {
-        this(DEFAULT_CAPACITY_BYTES);
     }
 
-    ViewportLinkSnapshot(int capacityBytes) {
-        super(capacityBytes);
-    }
-
-    /** Drops the native buffer and parsed segments for a resource being torn down. */
-    void release() {
-        releaseBuffer();
-        mFrameSequence = 0;
-        resetGridState();
-        mSegments = EMPTY_SEGMENTS;
+    private ViewportLinkSnapshot(long frameSequence, int topRow, int rows, int columns,
+                                 Segment[] segments) {
+        mFrameSequence = frameSequence;
+        mTopRow = topRow;
+        mRows = rows;
+        mColumns = columns;
+        mSegments = segments.length == 0 ? EMPTY_SEGMENTS : segments.clone();
     }
 
     public static ViewportLinkSnapshot create(long frameSequence, int topRow, int rows, int columns,
                                               Segment[] segments) {
-        ViewportLinkSnapshot snapshot = new ViewportLinkSnapshot(1);
-        snapshot.setParsedState(topRow, rows, columns, segments);
-        snapshot.setFrameSequence(frameSequence);
-        return snapshot;
+        return new ViewportLinkSnapshot(frameSequence, topRow, rows, columns, segments);
     }
 
-    static ViewportLinkSnapshot createEmpty(long frameSequence, int topRow, int rows, int columns) {
-        return create(frameSequence, topRow, rows, columns, EMPTY_SEGMENTS);
+    public static ViewportLinkSnapshot createEmpty(long frameSequence, int topRow, int rows,
+                                                   int columns) {
+        return new ViewportLinkSnapshot(frameSequence, topRow, rows, columns, EMPTY_SEGMENTS);
     }
 
-    void markNativeSnapshot(int requiredBytes) {
-        requireNativeSnapshotSize(requiredBytes, "Native viewport link snapshot");
-
-        setRequiredBytes(requiredBytes);
-        parseNativeSnapshot();
+    void release() {
+        mFrameSequence = 0;
+        mSegments = EMPTY_SEGMENTS;
     }
 
     void setFrameSequence(long frameSequence) {
         mFrameSequence = frameSequence;
     }
+
     void copyContentFrom(ViewportLinkSnapshot source) {
         if (source == null) {
             throw new IllegalArgumentException("source must not be null");
         }
-
         mFrameSequence = source.mFrameSequence;
         mTopRow = source.mTopRow;
         mRows = source.mRows;
         mColumns = source.mColumns;
-        mRequiredBytes = source.mRequiredBytes;
         mSegments = source.mSegments;
+    }
+
+    /** Parse a native fill result; returns null for invalid or truncated buffers. */
+    static ViewportLinkSnapshot parse(ByteBuffer buffer, int bytes) {
+        if (bytes < HEADER_BYTES || buffer.capacity() < bytes) {
+            return null;
+        }
+        buffer.position(0);
+        buffer.limit(bytes);
+        final int magic = buffer.getInt();
+        if (magic != NATIVE_MAGIC) {
+            return null;
+        }
+        final int topRow = buffer.getInt();
+        final int rows = buffer.getInt();
+        final int columns = buffer.getInt();
+        final int segmentCount = buffer.getInt();
+        final int stringTableBytes = buffer.getInt();
+        if (rows <= 0 || columns <= 0 || segmentCount < 0 || stringTableBytes < 0) {
+            return null;
+        }
+        if ((long) HEADER_BYTES + (long) segmentCount * RECORD_BYTES + stringTableBytes != bytes) {
+            return null;
+        }
+
+        int[] rowsBySegment = new int[segmentCount];
+        int[] startColumns = new int[segmentCount];
+        int[] endColumns = new int[segmentCount];
+        int[] stringOffsets = new int[segmentCount];
+        int[] stringLengths = new int[segmentCount];
+        int[] flags = new int[segmentCount];
+        int[] underlineColors = new int[segmentCount];
+
+        boolean valid = true;
+        for (int index = 0; index < segmentCount; index++) {
+            int row = buffer.getInt();
+            int start = buffer.getInt();
+            int end = buffer.getInt();
+            int offset = buffer.getInt();
+            int length = buffer.getInt();
+            int flag = buffer.getInt();
+            int color = buffer.getInt();
+            if (row < 0 || row >= rows || start < 0 || start >= columns
+                || end <= start || end > columns
+                || offset < 0 || offset > stringTableBytes
+                || length < 0 || offset > stringTableBytes - length) {
+                valid = false;
+                break;
+            }
+            rowsBySegment[index] = row;
+            startColumns[index] = start;
+            endColumns[index] = end;
+            stringOffsets[index] = offset;
+            stringLengths[index] = length;
+            flags[index] = flag;
+            underlineColors[index] = color;
+        }
+        if (!valid) {
+            return null;
+        }
+
+        byte[] stringTable = new byte[stringTableBytes];
+        buffer.get(stringTable);
+
+        Segment[] segments = segmentCount == 0 ? EMPTY_SEGMENTS : new Segment[segmentCount];
+        for (int index = 0; index < segmentCount; index++) {
+            String url = new String(stringTable, stringOffsets[index], stringLengths[index],
+                StandardCharsets.UTF_8);
+            segments[index] = new Segment(rowsBySegment[index], startColumns[index],
+                endColumns[index], url, TerminalLinkSource.SOURCE_OSC8,
+                flags[index], underlineColors[index]);
+        }
+        return new ViewportLinkSnapshot(0L, topRow, rows, columns, segments);
     }
 
     public long getFrameSequence() {
         return mFrameSequence;
+    }
+
+    public int getTopRow() {
+        return mTopRow;
+    }
+
+    public int getRows() {
+        return mRows;
+    }
+
+    public int getColumns() {
+        return mColumns;
     }
 
     public int getSegmentCount() {
@@ -76,18 +164,10 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
         if (index < 0 || index >= mSegments.length) {
             throw new IllegalArgumentException("segment index out of range: " + index);
         }
-
         return mSegments[index];
     }
 
-    /**
-     * Finds the link covering {@code column} on the absolute terminal row {@code absoluteRow}.
-     *
-     * <p>Rows in this snapshot are viewport-relative, so the absolute row is converted with
-     * {@link #getTopRow()}. This mirrors the Compose path's
-     * {@code TerminalLinkLayout.findAt(absoluteRow, column)} and is safe to call from the UI
-     * thread while the snapshot is owned by this session.</p>
-     */
+    /** Finds the link covering {@code column} on the absolute terminal row {@code absoluteRow}. */
     public Segment findAt(int absoluteRow, int column) {
         int rowIndex = absoluteRow - mTopRow;
         if (rowIndex < 0 || rowIndex >= mRows || column < 0 || column >= mColumns) {
@@ -112,7 +192,6 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
             || mSegments.length != other.mSegments.length) {
             return false;
         }
-
         for (int index = 0; index < mSegments.length; index++) {
             Segment current = mSegments[index];
             Segment candidate = other.mSegments[index];
@@ -120,6 +199,8 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
                 || current.mStartColumn != candidate.mStartColumn
                 || current.mEndColumnExclusive != candidate.mEndColumnExclusive
                 || current.mSource != candidate.mSource
+                || current.mFlags != candidate.mFlags
+                || current.mUnderlineColor != candidate.mUnderlineColor
                 || !current.mUrl.equals(candidate.mUrl)) {
                 return false;
             }
@@ -127,143 +208,36 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
         return true;
     }
 
-    public boolean isCompatibleWith(ScreenSnapshot snapshot) {
-        if (snapshot == null) {
-            throw new IllegalArgumentException("snapshot must not be null");
-        }
-
-        return mFrameSequence == snapshot.getFrameSequence()
-            && mTopRow == snapshot.getTopRow()
-            && mRows == snapshot.getRows()
-            && mColumns == snapshot.getColumns();
-    }
-
-    private void setParsedState(int topRow, int rows, int columns, Segment[] segments) {
-        requireGridDimensions(rows, columns);
-        if (segments == null) {
-            throw new IllegalArgumentException("segments must not be null");
-        }
-
-        setGridState(topRow, rows, columns);
-        mSegments = segments.length == 0 ? EMPTY_SEGMENTS : segments.clone();
-    }
-
-    private void parseNativeSnapshot() {
-        ByteBuffer buffer = duplicateBuffer();
-        buffer.position(0);
-        buffer.limit(mRequiredBytes);
-
-        int magic = buffer.getInt();
-        if (magic != NATIVE_SNAPSHOT_MAGIC) {
-            throw new IllegalStateException("Unexpected viewport link snapshot magic: 0x"
-                + Integer.toHexString(magic));
-        }
-
-        int topRow = buffer.getInt();
-        int rows = buffer.getInt();
-        int columns = buffer.getInt();
-        int segmentCount = buffer.getInt();
-        int stringTableBytes = buffer.getInt();
-
-        requireParsedGridDimensions(rows, columns);
-        if (segmentCount < 0) {
-            throw new IllegalStateException("segmentCount must be >= 0");
-        }
-        if (stringTableBytes < 0) {
-            throw new IllegalStateException("stringTableBytes must be >= 0");
-        }
-
-        int recordBytes = segmentCount * (5 * 4);
-        int expectedBytes = (6 * 4) + recordBytes + stringTableBytes;
-        if (expectedBytes != mRequiredBytes) {
-            throw new IllegalStateException("Unexpected viewport link snapshot size: required="
-                + mRequiredBytes + ", parsed=" + expectedBytes);
-        }
-
-        int[] rowsBySegment = new int[segmentCount];
-        int[] startColumns = new int[segmentCount];
-        int[] endColumns = new int[segmentCount];
-        int[] stringOffsets = new int[segmentCount];
-        int[] stringLengths = new int[segmentCount];
-
-        for (int index = 0; index < segmentCount; index++) {
-            int row = buffer.getInt();
-            int startColumn = buffer.getInt();
-            int endColumnExclusive = buffer.getInt();
-            int stringOffset = buffer.getInt();
-            int stringLength = buffer.getInt();
-
-            if (row < 0 || row >= rows) {
-                throw new IllegalStateException("Segment row out of range: " + row + " rows=" + rows);
-            }
-            if (startColumn < 0 || startColumn >= columns) {
-                throw new IllegalStateException("Segment start column out of range: " + startColumn
-                    + " columns=" + columns);
-            }
-            if (endColumnExclusive <= startColumn || endColumnExclusive > columns) {
-                throw new IllegalStateException("Segment end column out of range: start=" + startColumn
-                    + " end=" + endColumnExclusive + " columns=" + columns);
-            }
-            if (stringOffset < 0 || stringOffset > stringTableBytes) {
-                throw new IllegalStateException("Segment string offset out of range: " + stringOffset
-                    + " stringTableBytes=" + stringTableBytes);
-            }
-            if (stringLength < 0 || stringOffset > stringTableBytes - stringLength) {
-                throw new IllegalStateException("Segment string length out of range: offset=" + stringOffset
-                    + " length=" + stringLength + " stringTableBytes=" + stringTableBytes);
-            }
-
-            rowsBySegment[index] = row;
-            startColumns[index] = startColumn;
-            endColumns[index] = endColumnExclusive;
-            stringOffsets[index] = stringOffset;
-            stringLengths[index] = stringLength;
-        }
-
-        byte[] stringTable = new byte[stringTableBytes];
-        buffer.get(stringTable);
-
-        Segment[] segments = segmentCount == 0 ? EMPTY_SEGMENTS : new Segment[segmentCount];
-        for (int index = 0; index < segmentCount; index++) {
-            String url = new String(stringTable, stringOffsets[index], stringLengths[index], StandardCharsets.UTF_8);
-            segments[index] = new Segment(rowsBySegment[index], startColumns[index],
-                endColumns[index], url, TerminalLinkSource.SOURCE_OSC8);
-        }
-
-        setParsedState(topRow, rows, columns, segments);
+    /** True when this link snapshot belongs to the same publication as {@code state}. */
+    public boolean isCompatibleWith(TerminalLiveState state) {
+        return state != null && mFrameSequence != 0L && mFrameSequence == state.frameSequence;
     }
 
     public static final class Segment {
-
         private final int mRow;
         private final int mStartColumn;
         private final int mEndColumnExclusive;
         private final String mUrl;
         private final int mSource;
+        private final int mFlags;
+        private final int mUnderlineColor;
 
         public Segment(int row, int startColumn, int endColumnExclusive, String url) {
-            this(row, startColumn, endColumnExclusive, url, TerminalLinkSource.SOURCE_OSC8);
+            this(row, startColumn, endColumnExclusive, url, TerminalLinkSource.SOURCE_OSC8, 0, 0);
         }
 
-        public Segment(int row, int startColumn, int endColumnExclusive, String url, int source) {
-            if (row < 0) {
-                throw new IllegalArgumentException("row must be >= 0");
+        public Segment(int row, int startColumn, int endColumnExclusive, String url, int source,
+                       int flags, int underlineColor) {
+            if (row < 0 || startColumn < 0 || endColumnExclusive <= startColumn || url == null) {
+                throw new IllegalArgumentException("invalid link segment");
             }
-            if (startColumn < 0) {
-                throw new IllegalArgumentException("startColumn must be >= 0");
-            }
-            if (endColumnExclusive <= startColumn) {
-                throw new IllegalArgumentException("endColumnExclusive must be > startColumn");
-            }
-            if (url == null) {
-                throw new IllegalArgumentException("url must not be null");
-            }
-
             mRow = row;
             mStartColumn = startColumn;
             mEndColumnExclusive = endColumnExclusive;
             mUrl = url;
             mSource = source;
+            mFlags = flags;
+            mUnderlineColor = underlineColor;
         }
 
         public int getRow() {
@@ -284,6 +258,14 @@ public final class ViewportLinkSnapshot extends NativeSnapshotBuffer {
 
         public int getSource() {
             return mSource;
+        }
+
+        public int getFlags() {
+            return mFlags;
+        }
+
+        public int getUnderlineColor() {
+            return mUnderlineColor;
         }
     }
 }

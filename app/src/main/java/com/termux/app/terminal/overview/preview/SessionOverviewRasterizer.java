@@ -7,10 +7,8 @@ import android.os.Looper;
 import android.os.Process;
 
 import androidx.annotation.NonNull;
-import androidx.annotation.Nullable;
 
-import com.termux.terminal.TerminalRenderSnapshot;
-import com.termux.view.KittyImageFrame;
+import com.termux.terminal.TerminalSession;
 import com.termux.view.TerminalPreviewRenderer;
 
 import java.util.concurrent.ExecutorService;
@@ -23,8 +21,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * Serializes terminal raster work off the main thread.
  *
  * <p>There is one FIFO lane for card previews and one for the live flight frame. Each lane has a
- * single thread and therefore its own stateful {@code TerminalRenderer} cache. A request owns its
- * snapshot and target bitmap; callers coalesce per card or per frame, so the queue never contains
+ * single thread and therefore its own native preview scene replayer and bitmap cache. A request
+ * owns its target bitmap; callers coalesce per card or per frame, so the queue never contains
  * more than one pending request for the same surface.</p>
  */
 public final class SessionOverviewRasterizer {
@@ -49,35 +47,33 @@ public final class SessionOverviewRasterizer {
                 "overview-frame-raster", Process.THREAD_PRIORITY_DEFAULT));
     }
 
-    public boolean submitPreview(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
+    public boolean submitPreview(@NonNull TerminalSession session, @NonNull Bitmap target,
                        int textSizeDp, float density, @NonNull Typeface typeface,
-                       int backgroundTransparencyPercent, boolean stretchToFill,
-                       @Nullable KittyImageFrame images, int generation,
-                       @NonNull Completion completion) {
-        return submit(mPreviewExecutor, snapshot, target, textSizeDp, density, typeface,
-                backgroundTransparencyPercent, false, stretchToFill, 0, 0, images, generation,
+                       int topRow, int backgroundTransparencyPercent, boolean stretchToFill,
+                       int generation, @NonNull Completion completion) {
+        return submit(mPreviewExecutor, session, target, textSizeDp, density, typeface,
+                topRow, backgroundTransparencyPercent, false, stretchToFill, 0, 0, generation,
                 completion);
     }
 
-    public boolean submitFrame(@NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
+    public boolean submitFrame(@NonNull TerminalSession session, @NonNull Bitmap target,
                      int textSizeDp, float density, @NonNull Typeface typeface,
-                     int backgroundTransparencyPercent, boolean stretchToFill,
+                     int topRow, int backgroundTransparencyPercent, boolean stretchToFill,
                      int stretchedPreviewTargetWidth, int stretchedPreviewTargetHeight,
-                     @Nullable KittyImageFrame images, int generation,
-                     @NonNull Completion completion) {
-        return submit(mFrameExecutor, snapshot, target, textSizeDp, density, typeface,
-                backgroundTransparencyPercent, true, stretchToFill,
-                stretchedPreviewTargetWidth, stretchedPreviewTargetHeight, images, generation,
+                     int generation, @NonNull Completion completion) {
+        return submit(mFrameExecutor, session, target, textSizeDp, density, typeface,
+                topRow, backgroundTransparencyPercent, true, stretchToFill,
+                stretchedPreviewTargetWidth, stretchedPreviewTargetHeight, generation,
                 completion);
     }
 
     private boolean submit(@NonNull ExecutorService executor,
-                        @NonNull TerminalRenderSnapshot snapshot, @NonNull Bitmap target,
+                        @NonNull TerminalSession session, @NonNull Bitmap target,
                         int textSizeDp, float density, @NonNull Typeface typeface,
-                        int backgroundTransparencyPercent, boolean flight,
+                        int topRow, int backgroundTransparencyPercent, boolean flight,
                         boolean stretchToFill,
                         int stretchedPreviewTargetWidth, int stretchedPreviewTargetHeight,
-                        @Nullable KittyImageFrame images, int generation,
+                        int generation,
                         @NonNull Completion completion) {
         if (mReleased) {
             return false;
@@ -86,14 +82,14 @@ public final class SessionOverviewRasterizer {
             executor.execute(() -> {
                 try {
                     if (flight) {
-                        TerminalPreviewRenderer.renderDpForFlight(snapshot, target,
-                                textSizeDp, density, typeface, snapshot.getTopRow(),
+                        TerminalPreviewRenderer.renderDpForFlight(session, target,
+                                textSizeDp, density, typeface, topRow,
                                 backgroundTransparencyPercent, stretchToFill,
-                                stretchedPreviewTargetWidth, stretchedPreviewTargetHeight, images);
+                                stretchedPreviewTargetWidth, stretchedPreviewTargetHeight);
                     } else {
-                        TerminalPreviewRenderer.renderDpPreview(snapshot, target, textSizeDp,
-                                density, typeface, snapshot.getTopRow(),
-                                backgroundTransparencyPercent, stretchToFill, images);
+                        TerminalPreviewRenderer.renderDpPreview(session, target, textSizeDp,
+                                density, typeface, topRow,
+                                backgroundTransparencyPercent, stretchToFill);
                     }
                 } catch (Exception | Error ignored) {
                     // Keep the previous surface; the completion still releases the in-flight

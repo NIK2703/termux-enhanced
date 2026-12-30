@@ -35,5 +35,4 @@ public interface TerminalContent {
     @Nullable
     String getTranscriptText(boolean joinLines, boolean trim);
 
-    int fillSnapshot(int topRow, ScreenSnapshot snapshot);
 }

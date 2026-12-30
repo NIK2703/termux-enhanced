@@ -136,10 +136,10 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     /** How long {@link #mCachedSchemeKey} may be reused before it is rebuilt from the filesystem. */
     private static final long SCHEME_KEY_MAX_AGE_MS = 1000L;
 
-    /** Cached terminal typeface — parsing the font file is expensive and it rarely changes. */
-    private static Typeface sCachedTypeface = null;
+    /** Cached terminal fonts — parsing the font file/configuration is expensive and rarely changes. */
+    private static TerminalFontResolver.Result sCachedTerminalFonts = null;
     private static String sCachedTypefaceKey = null;
-    /** When {@link #sCachedTypefaceKey} was last verified against the font file — see {@link #resolveTerminalTypeface()}. */
+    /** When {@link #sCachedTypefaceKey} was last verified against the font file — see {@link #resolveTerminalFonts()}. */
     private static long sCachedTypefaceCheckedAtMs;
     /** How long the cached typeface key may be trusted before the font file is stat'ed again. */
     private static final long TYPEFACE_KEY_MAX_AGE_MS = 1000L;
@@ -958,7 +958,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     public static final class PreparedPageSelection extends PageSwitchSnapshot {
         @Nullable final String schemeKey;
         @Nullable final String fontKey;
-        @Nullable final Typeface newTypeface;
+        @Nullable final TerminalFontResolver.Result newFonts;
         @Nullable final String cwd;
         final boolean applyExtraKeysAtIdle;
         @Nullable final TermuxTerminalExtraKeys extraKeys;
@@ -968,7 +968,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                               boolean deferFocusApply, boolean deferInputHandoff,
                               boolean forceSchemeReapply,
                               @Nullable String schemeKey, @Nullable String fontKey,
-                              @Nullable Typeface newTypeface, @Nullable String cwd,
+                              @Nullable TerminalFontResolver.Result newFonts, @Nullable String cwd,
                               boolean applyExtraKeysAtIdle,
                               @Nullable TermuxTerminalExtraKeys extraKeys,
                               @Nullable TermuxTerminalExtraKeys.PreparedSessionProfile extraKeysProfile) {
@@ -976,7 +976,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                     forceSchemeReapply);
             this.schemeKey = schemeKey;
             this.fontKey = fontKey;
-            this.newTypeface = newTypeface;
+            this.newFonts = newFonts;
             this.cwd = cwd;
             this.applyExtraKeysAtIdle = applyExtraKeysAtIdle;
             this.extraKeys = extraKeys;
@@ -1059,7 +1059,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         return new PreparedPageSelection(
                 in.session, in.sessionName, in.isNight, in.deferFocusApply,
                 in.deferInputHandoff, in.forceSchemeReapply, schemeKey, font.key,
-                font.typeface, cwd, applyExtraKeysAtIdle, in.extraKeys,
+                font.fonts, cwd, applyExtraKeysAtIdle, in.extraKeys,
                 extraKeysProfile);
     }
 
@@ -1115,8 +1115,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
         } else {
             final long now = SystemClock.uptimeMillis();
             if (p.fontKey != null) {
-                if (p.newTypeface != null) {
-                    sCachedTypeface = p.newTypeface;
+                if (p.newFonts != null) {
+                    sCachedTerminalFonts = p.newFonts;
                     sCachedTypefaceKey = p.fontKey;
                 }
                 sCachedTypefaceCheckedAtMs = now;
@@ -1992,11 +1992,11 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     private static final class PreparedFont {
         @Nullable final String key;
-        @Nullable final Typeface typeface;
+        @Nullable final TerminalFontResolver.Result fonts;
 
-        PreparedFont(@Nullable String key, @Nullable Typeface typeface) {
+        PreparedFont(@Nullable String key, @Nullable TerminalFontResolver.Result fonts) {
             this.key = key;
-            this.typeface = typeface;
+            this.fonts = fonts;
         }
     }
 
@@ -2005,7 +2005,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
                                                     @NonNull String failureMessage) {
         try {
             final String fontKey = fileSignature(TermuxConstants.TERMUX_FONT_FILE);
-            return new PreparedFont(fontKey, loadChangedTypeface(fontKey, knownTypefaceKey));
+            return new PreparedFont(fontKey, loadChangedFonts(fontKey, knownTypefaceKey));
         } catch (Exception e) {
             logFailure(failureMessage, e);
             return new PreparedFont(null, null);
@@ -2013,29 +2013,26 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
     }
 
     @Nullable
-    private static Typeface loadChangedTypeface(@NonNull String fontKey,
-                                                @Nullable String knownTypefaceKey) {
+    private static TerminalFontResolver.Result loadChangedFonts(@NonNull String fontKey,
+                                                                @Nullable String knownTypefaceKey) {
         if (fontKey.equals(knownTypefaceKey)) {
             return null;
         }
-        return loadTerminalTypefaceInBackground(TermuxConstants.TERMUX_FONT_FILE);
+        return loadTerminalFontsInBackground(TermuxConstants.TERMUX_FONT_FILE);
     }
 
     private static void logFailure(@NonNull String message, @NonNull Exception e) {
         Logger.logStackTraceWithMessage(LOG_TAG, message, e);
     }
 
-    /** Parse the custom font off the main thread, falling back to monospace on any failure. */
+    /** Resolve the terminal fonts off the main thread, falling back to monospace on failure. */
     @NonNull
-    private static Typeface loadTerminalTypefaceInBackground(@Nullable File fontFile) {
-        if (fontFile == null || !fontFile.exists() || fontFile.length() <= 0) {
-            return Typeface.MONOSPACE;
-        }
+    private static TerminalFontResolver.Result loadTerminalFontsInBackground(@Nullable File fontFile) {
         try {
-            return Typeface.createFromFile(fontFile);
+            return TerminalFontResolver.resolve(fontFile);
         } catch (Exception e) {
             logFailure("Failed to load terminal font in background", e);
-            return Typeface.MONOSPACE;
+            return TerminalFontResolver.resolve(null);
         }
     }
 
@@ -2128,12 +2125,12 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             final PreparedFont font = prepareFontOnWorker(knownTypefaceKey,
                     "Background typeface validation failed");
             mMainHandler.post(() -> onSchemeValidated(generation, isNight, key,
-                    font.key, font.typeface));
+                    font.key, font.fonts));
         });
     }
 
     private void onSchemeValidated(int generation, boolean isNight, @Nullable String key,
-                                   @Nullable String fontKey, @Nullable Typeface newTypeface) {
+                                   @Nullable String fontKey, @Nullable TerminalFontResolver.Result newFonts) {
         if (mDestroyed || generation != mSchemeValidationGeneration) {
             return;
         }
@@ -2142,8 +2139,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             return;
         }
         final long now = SystemClock.uptimeMillis();
-        if (newTypeface != null) {
-            sCachedTypeface = newTypeface;
+        if (newFonts != null) {
+            sCachedTerminalFonts = newFonts;
             sCachedTypefaceKey = fontKey;
         }
         sCachedTypefaceCheckedAtMs = now;
@@ -2196,17 +2193,17 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
     /**
      * Typeface used by the live terminal views, for off-screen preview rendering. Cached by
-     * {@link #resolveTerminalTypeface()}, so calling it while building the overview is cheap.
+     * {@link #resolveTerminalFonts()}, so calling it while building the overview is cheap.
      */
     @NonNull
     public Typeface getTerminalTypeface() {
-        return resolveTerminalTypeface();
+        return resolveTerminalFonts().typeface;
     }
 
     /**
-     * Resolve the terminal typeface, parsing the font file only when it actually changed
-     * (mtime + size). {@code Typeface.createFromFile()} is a full TTF/OTF parse and used to run on
-     * every page bind.
+     * Resolve the terminal typeface and the matching native font descriptors, parsing the font
+     * file / Android font configuration only when it actually changed (mtime + size).
+     * {@code Typeface.createFromFile()} is a full TTF/OTF parse and used to run on every page bind.
      *
      * <p>Like {@link #resolveSchemeKey}, the <em>check</em> is memoized as well as the result: it is
      * three filesystem calls ({@code exists}, {@code lastModified}, {@code length}) and it runs on
@@ -2214,33 +2211,32 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      * once per {@link #TYPEFACE_KEY_MAX_AGE_MS} still catches a font dropped in by another app,
      * while an in-app change goes through {@link #invalidateAppliedScheme()}.
      */
-    private Typeface resolveTerminalTypeface() {
+    private TerminalFontResolver.Result resolveTerminalFonts() {
         final long now = SystemClock.uptimeMillis();
-        if (sCachedTypeface != null) {
+        if (sCachedTerminalFonts != null) {
             if (now - sCachedTypefaceCheckedAtMs < TYPEFACE_KEY_MAX_AGE_MS) {
-                return sCachedTypeface;
+                return sCachedTerminalFonts;
             }
             if (!mForceSyncTypeface) {
-                // Periodic re-check joins the background scheme validation; the cached typeface
-                // is still the current one until that worker finds a different font file.
+                // Periodic re-check joins the background scheme validation; the cached fonts
+                // are still current until that worker finds a different font file.
                 scheduleSchemeValidation(TermuxActivity.isNightModeActive());
-                return sCachedTypeface;
+                return sCachedTerminalFonts;
             }
         }
         final File fontFile = TermuxConstants.TERMUX_FONT_FILE;
         final String key = fileSignature(fontFile);
-        if (sCachedTypeface != null && key.equals(sCachedTypefaceKey)) {
+        if (sCachedTerminalFonts != null && key.equals(sCachedTypefaceKey)) {
             sCachedTypefaceCheckedAtMs = now;
             mForceSyncTypeface = false;
-            return sCachedTypeface;
+            return sCachedTerminalFonts;
         }
-        Typeface tf = (fontFile != null && fontFile.exists() && fontFile.length() > 0)
-                ? Typeface.createFromFile(fontFile) : Typeface.MONOSPACE;
-        sCachedTypeface = tf;
+        final TerminalFontResolver.Result resolved = TerminalFontResolver.resolve(fontFile);
+        sCachedTerminalFonts = resolved;
         sCachedTypefaceKey = key;
         sCachedTypefaceCheckedAtMs = now;
         mForceSyncTypeface = false;
-        return tf;
+        return resolved;
     }
 
     /**
@@ -2314,8 +2310,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // Never stat/parse the scheme or font files inside a swipe/settle frame. Reuse the
             // already cached typeface/style; the deferred landing apply at IDLE re-themes and
             // repaints every bound page when the identity really changed.
-            if (sCachedTypeface != null) {
-                terminalView.setTypeface(sCachedTypeface);
+            if (sCachedTerminalFonts != null) {
+                terminalView.setTypeface(sCachedTerminalFonts.typeface);
+                terminalView.setTerminalFontSet(sCachedTerminalFonts.fontSet);
             }
             applyScrollbarStyleTo(terminalView, mActivity.isCachedSchemeLight());
             return;
@@ -2344,7 +2341,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             // Always attempted, but cheap: setTypeface() early-returns on an unchanged typeface,
             // and this call is what keeps a page bound AFTER a scheme change in sync. Cached: a page
             // bind no longer stats + parses the font file either.
-            terminalView.setTypeface(resolveTerminalTypeface());
+            final TerminalFontResolver.Result terminalFonts = resolveTerminalFonts();
+            terminalView.setTypeface(terminalFonts.typeface);
+            terminalView.setTerminalFontSet(terminalFonts.fontSet);
 
             // Same reasoning as the typeface above: the scrollbar belongs to THIS view, so a page
             // bound here would otherwise keep the hardcoded fallback tint, which — unlike the
@@ -2386,15 +2385,15 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
 
             updateBackgroundColor();
 
-            // A full forced redraw is NOT required: TerminalRenderer.render() now clears the entire
-            // canvas to the current background color and then repaints every visible row on each
+            // A full forced redraw is NOT required: CanvasSceneRenderer clears the entire
+            // canvas to the current background color and then replays every visible quad on each
             // onDraw() call, so a plain invalidate()/onScreenUpdated() is a COMPLETE repaint of both
             // the glyphs AND the pane background with the new scheme. We repaint the active view AND
             // every offscreen page the ViewPager2 keeps bound so the change is visible everywhere at
             // once instead of only after a tab switch. onScreenUpdated() early-returns when mEmulator
             // is null, which is why the emulator reset above runs first.
-            final Typeface newTypeface = resolveTerminalTypeface();
-            invalidateAllTerminalViews(newTypeface);
+            final TerminalFontResolver.Result newFonts = resolveTerminalFonts();
+            invalidateAllTerminalViews(newFonts);
 
             // The placeholder page is not a terminal page: its overlay (the "+ new session" block and
             // the directory menu) takes its colours at bind time and is NOT rebound by a scheme
@@ -2445,8 +2444,8 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      *
      * @param typeface The (cached) terminal typeface to apply to each view.
      */
-    private void invalidateAllTerminalViews(@Nullable Typeface typeface) {
-        invalidateAllTerminalViews(typeface, true);
+    private void invalidateAllTerminalViews(@Nullable TerminalFontResolver.Result terminalFonts) {
+        invalidateAllTerminalViews(terminalFonts, true);
     }
 
     /**
@@ -2456,7 +2455,7 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
      *                     a scrolled view back to the bottom ({@code mTopRow = 0}), which would
      *                     silently throw away the user's scroll position.
      */
-    private void invalidateAllTerminalViews(@Nullable Typeface typeface, boolean resyncScreen) {
+    private void invalidateAllTerminalViews(@Nullable TerminalFontResolver.Result terminalFonts, boolean resyncScreen) {
         final TerminalView active = mActivity.getTerminalView();
         forEachBoundTerminalView(terminalView -> {
             terminalView.invalidate();
@@ -2465,8 +2464,9 @@ public class TermuxTerminalSessionActivityClient extends TermuxTerminalSessionCl
             if (resyncScreen && terminalView == active) {
                 terminalView.onScreenUpdated();
             }
-            if (typeface != null) {
-                terminalView.setTypeface(typeface);
+            if (terminalFonts != null) {
+                terminalView.setTypeface(terminalFonts.typeface);
+                terminalView.setTerminalFontSet(terminalFonts.fontSet);
             }
         });
     }

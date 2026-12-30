@@ -16,8 +16,8 @@ import android.widget.TextView;
 
 import androidx.annotation.Nullable;
 
-import com.termux.terminal.ScreenSnapshot;
 import com.termux.terminal.TerminalEmulator;
+import com.termux.terminal.TerminalLiveState;
 import com.termux.terminal.TerminalFuture;
 import com.termux.view.FiniteMath;
 import com.termux.view.R;
@@ -156,7 +156,7 @@ public class TextSelectionCursorController implements CursorController {
                 return;
             }
             int direction = emulator.getSelectionAutoscroll();
-            if (direction == ScreenSnapshot.SELECTION_AUTOSCROLL_NONE) {
+            if (direction == TerminalLiveState.SELECTION_AUTOSCROLL_NONE) {
                 return;
             }
             int columns = emulator.mColumns;
@@ -165,7 +165,7 @@ public class TextSelectionCursorController implements CursorController {
                 return;
             }
             int column = FiniteMath.clamp(terminalView.getColumnForX(mLastX), 0, columns - 1);
-            int viewportY = direction == ScreenSnapshot.SELECTION_AUTOSCROLL_DOWN
+            int viewportY = direction == TerminalLiveState.SELECTION_AUTOSCROLL_DOWN
                 ? rows - 1 : 0;
             emulator.selectionAutoscrollTick(column, viewportY, mLastX, mLastY, false,
                 columns, cellWidthPx(terminalView), gridOffsetXPx(terminalView),
@@ -370,7 +370,7 @@ public class TextSelectionCursorController implements CursorController {
         }
         updateAutoscrollTimer(mGestureDragActive && hasSelection
                 && ((mLineDragState == LINE_DRAG_ACTIVE && mLineDragEdge != 0)
-                    || emulator.getSelectionAutoscroll() != ScreenSnapshot.SELECTION_AUTOSCROLL_NONE));
+                    || emulator.getSelectionAutoscroll() != TerminalLiveState.SELECTION_AUTOSCROLL_NONE));
         return false;
     }
 

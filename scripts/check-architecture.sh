@@ -143,6 +143,32 @@ if [ -n "$app_renderers" ]; then
     printf '%s\n' "$app_renderers" >&2
 fi
 
+# 7. P8: the legacy snapshot/delta renderer and feature flag must stay removed.
+legacy_renderer_sources=$(find app/src/main terminal-view/src/main terminal-emulator/src/main \
+    -type f \( -name 'TerminalRenderer.java' -o -name 'ScreenSnapshot.java' \
+    -o -name 'FrameDelta.java' -o -name 'RenderFrameCache.java' \
+    -o -name 'NativeSnapshotBuffer.java' -o -name 'FramePublicationGate.java' \
+    -o -name 'TerminalRenderSnapshot.java' -o -name 'TerminalRenderSource.java' \
+    -o -name 'TerminalRow.java' -o -name 'KittyImageLayer.java' \
+    -o -name 'TerminalImageCache.java' -o -name 'KittyImageDecoder.java' \) -print)
+if [ -n "$legacy_renderer_sources" ]; then
+    fail "legacy snapshot/delta renderer files are back"
+    printf '%s\n' "$legacy_renderer_sources" >&2
+fi
+legacy_flag=$(grep -RIn 'termuxNativeRenderer\|-Dnative-renderer' \
+    terminal-emulator/build.gradle terminal-emulator/src/main/zig/build.zig \
+    ../ghostty-termux/build.zig 2>/dev/null || true)
+if [ -n "$legacy_flag" ]; then
+    fail "P8 feature flag is back"
+    printf '%s\n' "$legacy_flag" >&2
+fi
+legacy_fill=$(grep -RIn 'nativeFillSnapshot\|fillSnapshotCurrentViewport\|buildAndPublishSnapshot' \
+    terminal-emulator/src/main 2>/dev/null || true)
+if [ -n "$legacy_fill" ]; then
+    fail "legacy snapshot fill is back"
+    printf '%s\n' "$legacy_fill" >&2
+fi
+
 if [ "$status" -ne 0 ]; then
     exit 1
 fi

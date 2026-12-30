@@ -109,7 +109,6 @@ import com.termux.terminal.TerminalSession;
 import com.termux.terminal.TerminalSessionClient;
 import com.termux.terminal.TextStyle;
 import com.termux.view.ProgressTransition;
-import com.termux.view.TerminalRenderer;
 import com.termux.view.TerminalView;
 import com.termux.view.TerminalViewClient;
 import com.termux.app.terminal.overview.SessionOverviewTransitionMath;
@@ -1927,10 +1926,9 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
         trimTerminalImageCaches(true);
-        TerminalRenderer.trimBmpMeasuresCache();
         trimRendererCaches();
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE) {
-            TerminalRenderer.trimSharedShapedCaches();
+            com.termux.view.TerminalPreviewRenderer.trimCurrentThreadRendererCache();
         }
     }
 

@@ -9,12 +9,8 @@ import android.graphics.Typeface;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 
-import com.termux.terminal.ScreenSnapshot;
 import com.termux.terminal.TerminalEmulator;
-import com.termux.terminal.TerminalRenderSnapshot;
 import com.termux.terminal.TerminalSession;
-import com.termux.view.KittyImageFrame;
-import com.termux.view.TerminalImageCache;
 import com.termux.view.TerminalPreviewRenderer;
 
 /**
@@ -22,9 +18,9 @@ import com.termux.view.TerminalPreviewRenderer;
  * screen.
  *
  * <p>The first frame is painted synchronously in the constructor so the flight never starts with
- * an empty bitmap. Later repaints are submitted to the frame raster lane as immutable
- * {@link TerminalRenderSnapshot}s captured on the main thread; the expensive
- * {@link TerminalPreviewRenderer} work happens off main. Three buffers rotate so the bitmap being
+ * an empty bitmap. Later repaints are submitted to the frame raster lane, where
+ * {@link TerminalPreviewRenderer} builds and replays a native preview scene at the requested
+ * top row. Three buffers rotate so the bitmap being
  * sampled by RenderThread is never the one being painted: {@code mFront} is drawn, {@code mBack}
  * is the raster target (or in flight), and {@code mSpare} is the retired front. No bitmap is
  * allocated per frame and no PTY is resized.</p>
@@ -48,12 +44,6 @@ public final class TerminalFrameSource {
     @NonNull
     private final Typeface mTypeface;
     private final int mBackgroundTransparencyPercent;
-    /**
-     * Kitty bitmaps for this session, shared with the live view through the session cache.
-     * Image ids are session-local, so the cache is looked up by session, never global.
-     */
-    @NonNull
-    private final TerminalImageCache mImageCache;
     /** True on the live-terminal side of a flight, where the grid fills the whole bitmap. */
     private boolean mStretchToFill;
     /**
@@ -125,7 +115,6 @@ public final class TerminalFrameSource {
         mStretchToFill = stretchToFill;
         setStretchedPreviewTargetSize(stretchedPreviewTargetWidth, stretchedPreviewTargetHeight);
         mTopRowProvider = topRowProvider;
-        mImageCache = TerminalImageCache.forSession(session);
         // Flight frames use the same 8-bit format as resting cards: RGB_565 would tint their
         // light greys green and the colour would pop when the frame lands. The back buffer is
         // allocated lazily by obtainBack() only when a second (in-flight) raster is needed.
@@ -271,20 +260,6 @@ public final class TerminalFrameSource {
         mInvalidationCallback = callback;
     }
 
-    /**
-     * Capture a render snapshot, or null when the emulator was resized while the copy was being
-     * made. Callers keep their dirty flag and retry on the next output or layout callback.
-     */
-    @Nullable
-    static TerminalRenderSnapshot captureSnapshotOrNull(@NonNull TerminalEmulator emulator,
-                                                       int topRow) {
-        try {
-            return TerminalRenderSnapshot.capture(emulator, topRow);
-        } catch (RuntimeException ignored) {
-            return null;
-        }
-    }
-
     @Nullable
     private TerminalEmulator liveEmulator() {
         return mReleased ? null : mSession.getEmulator();
@@ -392,11 +367,10 @@ public final class TerminalFrameSource {
             return;
         }
         final int topRow = mTopRowProvider.getTopRow();
-        final KittyImageFrame images = snapshotImages(emulator);
         try {
-            TerminalPreviewRenderer.renderDpForFlight(emulator, mFront, mTextSizeDp,
+            TerminalPreviewRenderer.renderDpForFlight(mSession, mFront, mTextSizeDp,
                     mDensity, mTypeface, topRow, mBackgroundTransparencyPercent,
-                    mStretchToFill, cardWidth, cardHeight, images);
+                    mStretchToFill, cardWidth, cardHeight);
         } catch (RuntimeException ignored) {
             // A terminal that cannot be drawn leaves the freshly allocated bitmap blank.
         }
@@ -424,14 +398,7 @@ public final class TerminalFrameSource {
         }
 
         final int topRow = mTopRowProvider.getTopRow();
-        final TerminalRenderSnapshot snapshot = captureSnapshotOrNull(emulator, topRow);
-        if (snapshot == null) {
-            // The emulator may have been resized between the geometry read and the copy. Keep the
-            // dirty flag; the next output or layout callback requests another snapshot.
-            return;
-        }
         clearExpectedGrid();
-        final KittyImageFrame images = snapshotImages(emulator);
         recordTransientState(emulator, topRow);
         mDirty = false;
         mInFlight = true;
@@ -441,9 +408,9 @@ public final class TerminalFrameSource {
         final int cardHeight = cardFrame ? mStretchedPreviewTargetHeight : 0;
         final int renderWidth = cardFrame ? cardWidth : mWidth;
         final int renderHeight = cardFrame ? cardHeight : mHeight;
-        final boolean submitted = mRasterizer.submitFrame(snapshot, target, mTextSizeDp,
-                mDensity, mTypeface, mBackgroundTransparencyPercent, mStretchToFill,
-                cardWidth, cardHeight, images, generation,
+        final boolean submitted = mRasterizer.submitFrame(mSession, target, mTextSizeDp,
+                mDensity, mTypeface, topRow, mBackgroundTransparencyPercent, mStretchToFill,
+                cardWidth, cardHeight, generation,
                 completedGeneration -> onFrameRendered(target, completedGeneration,
                         renderWidth, renderHeight));
         if (!submitted) {
@@ -540,11 +507,6 @@ public final class TerminalFrameSource {
         mSpare = oldFront;
         mInFlight = false;
         notifyInvalidationCallback();
-    }
-
-    private KittyImageFrame snapshotImages(@NonNull TerminalEmulator emulator) {
-        final ScreenSnapshot imageSnapshot = emulator.getPublishedSnapshot();
-        return mImageCache.snapshotFrame(imageSnapshot, Math.max(mWidth, mHeight));
     }
 
     private void recordTransientState(@NonNull TerminalEmulator emulator, int topRow) {
