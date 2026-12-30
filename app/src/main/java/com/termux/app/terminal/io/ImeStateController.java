@@ -424,15 +424,32 @@ public final class ImeStateController {
      * intent is updated immediately so a switch transaction sees the user override.
      */
     public void showFromUserDeferred(@Nullable View target) {
+        showFromUserDeferred(target, false);
+    }
+
+    /**
+     * Explicit user show after returning from an external activity (for example the document
+     * picker), where the visibility probe can still report the pre-background visible state while
+     * the real IME is gone. The next hide event then belongs to that old state and must not close
+     * the just-opened input panel.
+     *
+     * <p>Only use this when a stale probe is actually possible: for an ordinary foreground show
+     * the guard would outlive the request and turn the user's next Back press into a false
+     * {@link Cause#STALE_HIDE} that immediately restores the keyboard.</p>
+     */
+    public void showFromUserDeferredToleratingStaleVisibleProbe(@Nullable View target) {
+        showFromUserDeferred(target, true);
+    }
+
+    private void showFromUserDeferred(@Nullable View target,
+                                      boolean tolerateStaleVisibleProbe) {
         if (!mPlatform.canShowForUser() || target == null) {
             return;
         }
         markUserOverride(true);
-        // Guard the whole show request, even when the visibility probe currently says visible:
-        // on API 21-22 (and while returning from the picker) that reading can be stale, and the
-        // first hide event after the request then represents the old state. Recording it as
-        // pending keeps that transition from being classified as a user hide that closes the
-        // just-opened input panel.
+        // Guard the whole show request while a stale transition may still arrive. When the
+        // probe is trustworthy, a request that finds the IME already visible has no transition
+        // to wait for and clears the guard right after it runs.
         mUserShowPending = true;
         final long guardSeq = ++mUserShowGuardSeq;
         target.post(() -> {
@@ -444,11 +461,19 @@ public final class ImeStateController {
                 if (!target.hasFocus()) {
                     target.requestFocus();
                 }
-                // Issue even when the visibility probe currently says visible: on some API
-                // levels (notably 21-22 without stable insets) or during a transition that
-                // reading is a false positive, and skipping the request leaves the keyboard
-                // hidden after the panel was explicitly shown.
-                issueRequest(true, target, Cause.USER_ACTION);
+                // Keep issuing the request when the probe says visible: in the stale-probe
+                // case (notably API 21-22 on picker return) skipping it leaves the keyboard
+                // hidden. In the ordinary case the request below is a no-op transition and
+                // the unneeded guard is cleared immediately.
+                final boolean transitionRequested =
+                        issueRequest(true, target, Cause.USER_ACTION);
+                if (!tolerateStaleVisibleProbe && !transitionRequested) {
+                    // Nothing is outstanding, so a later hide is a real user action (Back),
+                    // not the stale pre-show transition.
+                    if (mUserShowGuardSeq == guardSeq) {
+                        mUserShowPending = false;
+                    }
+                }
             } else {
                 mUserShowPending = false;
             }
@@ -551,18 +576,19 @@ public final class ImeStateController {
         issueRequest(desired, target, cause);
     }
 
-    private void issueRequest(boolean visible, @Nullable View target, Cause cause) {
+    /** @return true when the request actually asks the platform to change IME visibility. */
+    private boolean issueRequest(boolean visible, @Nullable View target, Cause cause) {
         if (!visible) {
             clearUserShowPending();
         }
         final View resolved = mPlatform.resolveIssueTarget(target);
         if (resolved == null) {
-            return;
+            return false;
         }
         final boolean currentlyVisible = mPlatform.computeImeVisibility();
         if (visible) {
             if (!mPlatform.canShowForUser()) {
-                return;
+                return false;
             }
             mPlatform.prepareAdjustResize();
             mPlatform.showKeyboard(resolved);
@@ -573,7 +599,9 @@ public final class ImeStateController {
             mPolicyActionPending = true;
             mPolicyActionVisibility = visible;
             mPolicyActionCause = cause;
+            return true;
         }
+        return false;
     }
 
     /** Called after the activity confirms a real, foreground user IME change. */

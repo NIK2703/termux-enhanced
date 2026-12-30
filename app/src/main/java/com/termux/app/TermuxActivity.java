@@ -4928,7 +4928,7 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
             return;
         }
         mPendingAttachmentInsertion = null;
-        insertTextIntoTextInput(pending);
+        insertTextIntoTextInput(pending, true);
     }
 
     private boolean isAttachmentInsertionReady() {
@@ -4980,8 +4980,13 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * Insert {@code text} into the text input field at the cursor, replacing any active selection.
      * Shows the panel first when it is hidden. The inserted range stays selected so it can be
      * replaced or formatted immediately. Shared by the clipboard paste and the attachment picker.
+     *
+     * <p>Only the picker-return path tolerates a stale "visible" IME probe: an ordinary foreground
+     * insertion must not keep a pending-show guard alive, otherwise the next Back press is
+     * mistaken for a stale hide and restores the keyboard once before it can be hidden.</p>
      */
-    private void insertTextIntoTextInput(@NonNull String text) {
+    private void insertTextIntoTextInput(@NonNull String text,
+                                         boolean tolerateStaleImeProbe) {
         // Insertion is an explicit user open of the panel: when the panel was already stored as
         // visible (for example returning from the system picker with the keyboard down), still
         // request the keyboard so a pending resume restore cannot collapse the panel.
@@ -4992,7 +4997,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
                 insertedStart = 0;
             }
             editText.setSelection(insertedStart, insertedStart + text.length());
-        }, true);
+        }, true, tolerateStaleImeProbe);
+    }
+
+    private void insertTextIntoTextInput(@NonNull String text) {
+        insertTextIntoTextInput(text, false);
     }
 
     /**
@@ -5678,6 +5687,11 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
      * immediately here.</p>
      */
     private void updateTextInputText(@NonNull Consumer<EditText> edit, boolean showKeyboard) {
+        updateTextInputText(edit, showKeyboard, false);
+    }
+
+    private void updateTextInputText(@NonNull Consumer<EditText> edit, boolean showKeyboard,
+                                     boolean tolerateStaleImeProbe) {
         final EditText editText = prepareTextInputForInsertion();
         if (editText == null) {
             return;
@@ -5689,8 +5703,12 @@ if (!TermuxInstaller.isBootstrapInstalled(this)) {
         if (showKeyboard && mImeController != null) {
             // Request the keyboard after the edit and focus, whether the panel was already open
             // or was just shown by prepareTextInputForInsertion(). The controller owns the
-            // logical intent and ignores stale hide readings while this request is pending.
-            mImeController.showFromUserDeferred(editText);
+            // logical intent and ignores stale hide readings while a real transition is pending.
+            if (tolerateStaleImeProbe) {
+                mImeController.showFromUserDeferredToleratingStaleVisibleProbe(editText);
+            } else {
+                mImeController.showFromUserDeferred(editText);
+            }
             // The inserted selection is only highlighted while the field is focused and its
             // cursor blink is armed. Re-assert that after layout (and again on window focus).
             editText.post(this::refreshTextInputSelectionAndCursor);

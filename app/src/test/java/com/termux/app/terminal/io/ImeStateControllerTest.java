@@ -909,7 +909,8 @@ public class ImeStateControllerTest {
         platform.imeVisible = true; // stale/false-positive reading from before the picker return
         controller = new ImeStateController(platform, store);
 
-        controller.showFromUserDeferred(attachedPostingView());
+        // The picker-return path explicitly opts into absorbing the stale transition.
+        controller.showFromUserDeferredToleratingStaleVisibleProbe(attachedPostingView());
         assertEquals(Arrays.asList("show"), platform.requests);
 
         // A stale visible=true reading from before the show landed must not clear the guard.
@@ -925,6 +926,25 @@ public class ImeStateControllerTest {
         assertEquals(ImeStateController.Cause.USER_ACTION,
                 controller.onPhysicalVisibilityChanged(true, true));
         assertTrue(controller.isDesiredVisible());
+    }
+
+    @Test
+    public void foregroundDeferredShowWithVisibleProbeDoesNotArmStaleHideGuard() {
+        store.setSoftKeyboardVisibleIntent(false);
+        platform.imeVisible = true;
+        controller = new ImeStateController(platform, store);
+
+        // Restoring an input-history item while the panel and keyboard are already visible is an
+        // ordinary foreground show, not a picker return with a stale visibility probe.
+        controller.showFromUserDeferred(attachedPostingView());
+        assertEquals(Arrays.asList("show"), platform.requests);
+        assertTrue(controller.isDesiredVisible());
+        assertTrue(controller.hasUserVisibleOverride());
+
+        // The user's later Back press hides the keyboard for real and must not be reclassified as
+        // a stale hide that instantly restores the panel and keyboard once.
+        assertEquals(ImeStateController.Cause.USER_ACTION,
+                controller.onPhysicalVisibilityChanged(false, true));
     }
 
     @Test
